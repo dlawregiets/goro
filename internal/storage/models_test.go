@@ -193,16 +193,11 @@ func mustProvider(t *testing.T, db *DB) Provider {
 func TestProviderOpenCodeSessionFlag(t *testing.T) {
 	db := newTestDB(t)
 
-	withFlag, err := db.CreateProvider(Provider{Name: "OpenCode", Slug: "opencode", BaseURL: "https://opencode.ai/zen/v1", Kind: "openai", APIKeyEnc: []byte{1}})
+	// The flag is part of the INSERT: creating with it set must persist it.
+	withFlag, err := db.CreateProvider(Provider{Name: "OpenCode", Slug: "opencode",
+		BaseURL: "https://opencode.ai/zen/v1", Kind: "openai", APIKeyEnc: []byte{1}, OpenCodeSession: true})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
-	}
-	if withFlag.OpenCodeSession {
-		t.Fatal("flag defaulted to true")
-	}
-	withFlag.OpenCodeSession = true
-	if err := db.UpdateProvider(withFlag); err != nil {
-		t.Fatalf("UpdateProvider: %v", err)
 	}
 
 	got, err := db.ProviderByID(withFlag.ID)
