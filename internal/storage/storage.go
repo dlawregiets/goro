@@ -67,7 +67,18 @@ func migrate(conn *sql.DB) error {
 			return err
 		}
 	}
-	_, err = conn.Exec(`PRAGMA user_version = 1`)
+	hasOpenCode, err := columnExists(conn, "providers", "opencode_session")
+	if err != nil {
+		return err
+	}
+	if !hasOpenCode {
+		if _, err := conn.Exec(
+			`ALTER TABLE providers ADD COLUMN opencode_session INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
+	_, err = conn.Exec(`PRAGMA user_version = 2`)
 	return err
 }
 

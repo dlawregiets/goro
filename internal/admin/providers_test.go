@@ -533,3 +533,48 @@ func priceyCatalog(t *testing.T, prompt float64) http.Handler {
 			"pricing":{"prompt":"`+strconv.FormatFloat(prompt, 'g', -1, 64)+`","completion":"0.000000712"}}]}`)
 	})
 }
+
+// TestProviderOpenCodeCheckbox covers creating and editing a provider with the
+// OpenCode session header enabled.
+func TestProviderOpenCodeCheckbox(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenCode"}, "slug": {"opencode"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-oc"},
+		"opencode_session": {"1"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want 303", resp.StatusCode)
+	}
+
+	providers, err := f.db.ListProviders()
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("providers = %v, %v", providers, err)
+	}
+	p := providers[0]
+	if !p.OpenCodeSession {
+		t.Fatal("opencode_session checkbox was ignored on create")
+	}
+
+	// The edit page shows the box ticked, and unsetting it persists.
+	page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/edit", session))
+	if !strings.Contains(page, `name="opencode_session"`) {
+		t.Fatalf("edit page lacks the checkbox: %s", page)
+	}
+
+	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID), url.Values{
+		"csrf_token": {token}, "name": {"OpenCode"}, "slug": {"opencode"},
+		"base_url": {upstream.URL}, "kind": {"openai"},
+	}, session)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("edit status = %d, want 303", resp2.StatusCode)
+	}
+	if got, _ := f.db.ProviderByID(p.ID); got.OpenCodeSession {
+		t.Fatal("unchecking the box did not clear the flag")
+	}
+}

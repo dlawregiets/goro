@@ -11,8 +11,9 @@ CREATE TABLE IF NOT EXISTS providers (
 	name        TEXT NOT NULL,
 	slug        TEXT NOT NULL UNIQUE,
 	base_url    TEXT NOT NULL,
-	api_key_enc BLOB NOT NULL,
-	kind        TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter'))
+	api_key_enc       BLOB NOT NULL,
+	kind              TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter')),
+	opencode_session  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS models (

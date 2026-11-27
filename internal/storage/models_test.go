@@ -189,3 +189,43 @@ func mustProvider(t *testing.T, db *DB) Provider {
 	}
 	return p
 }
+
+func TestProviderOpenCodeSessionFlag(t *testing.T) {
+	db := newTestDB(t)
+
+	withFlag, err := db.CreateProvider("OpenCode", "opencode", "https://opencode.ai/zen/v1", "openai", []byte{1})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if withFlag.OpenCodeSession {
+		t.Fatal("flag defaulted to true")
+	}
+	withFlag.OpenCodeSession = true
+	if err := db.UpdateProvider(withFlag); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+
+	got, err := db.ProviderByID(withFlag.ID)
+	if err != nil {
+		t.Fatalf("ProviderByID: %v", err)
+	}
+	if !got.OpenCodeSession {
+		t.Fatal("flag did not survive the round-trip")
+	}
+
+	plain, err := db.CreateProvider("Other", "other", "https://example.com/v1", "openai", []byte{2})
+	if err != nil {
+		t.Fatalf("CreateProvider other: %v", err)
+	}
+	listed, err := db.ListProviders()
+	if err != nil {
+		t.Fatalf("ListProviders: %v", err)
+	}
+	for _, p := range listed {
+		want := p.ID == withFlag.ID
+		if p.OpenCodeSession != want {
+			t.Fatalf("provider %s: flag = %v, want %v", p.Slug, p.OpenCodeSession, want)
+		}
+	}
+	_ = plain
+}

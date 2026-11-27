@@ -20,6 +20,10 @@ Goro serves HTTPS on `https://localhost:8443` using a self-signed certificate it
 generates on first run (kept as `cert.pem` / `key.pem` beside the database).
 Browsers will warn about it; that is expected for a self-signed cert.
 
+When adding an **OpenCode** provider, tick *OpenCode (x-opencode-session)*: Goro
+then sends an `x-opencode-session` header on every request to it, which OpenCode
+requires. The value is a fresh UUID per request.
+
 Sign in as `admin` with that starter password. Goro locks everything except the
 account page until you choose your own password, then lets you through.
 

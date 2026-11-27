@@ -15,6 +15,9 @@
       </select>
     </div>
     <div><label for="api_key">API key</label><input id="api_key" name="api_key" type="password" required></div>
+    <div><label for="opencode_session">Session header</label>
+      <label class="check"><input id="opencode_session" name="opencode_session" type="checkbox" value="1"> OpenCode (x-opencode-session)</label>
+    </div>
     <button type="submit">Add provider</button>
   </form>
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}

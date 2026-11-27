@@ -148,6 +148,7 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	provider.Slug = slug
 	provider.BaseURL = strings.TrimSuffix(baseURL, "/")
 	provider.Kind = kind
+	provider.OpenCodeSession = wantsOpenCodeSession(r)
 	if apiKey != "" {
 		sealed, err := a.cipher.Seal([]byte(apiKey))
 		if err != nil {
@@ -187,6 +188,11 @@ func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "model-deleted"), http.StatusSeeOther)
 }
 
+// wantsOpenCodeSession reports whether the form asked for the OpenCode header.
+func wantsOpenCodeSession(r *http.Request) bool {
+	return r.PostFormValue("opencode_session") != ""
+}
+
 // parseAllowlist accepts both repeated form values (checkboxes) and one
 // comma-separated field (the edit form), trimming blanks.
 func parseAllowlist(values []string) []string {
@@ -219,9 +225,17 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot encrypt the API key.")
 		return
 	}
-	if _, err := a.db.CreateProvider(name, slug, strings.TrimSuffix(baseURL, "/"), kind, sealed); err != nil {
+	created, err := a.db.CreateProvider(name, slug, strings.TrimSuffix(baseURL, "/"), kind, sealed)
+	if err != nil {
 		a.renderProviders(w, http.StatusBadRequest, r, "That slug is already in use.")
 		return
+	}
+	if wantsOpenCodeSession(r) {
+		created.OpenCodeSession = true
+		if err := a.db.UpdateProvider(created); err != nil {
+			a.renderProviders(w, http.StatusInternalServerError, r, "Cannot save the provider.")
+			return
+		}
 	}
 	http.Redirect(w, r, okWith("/admin/providers", "provider-added"), http.StatusSeeOther)
 }

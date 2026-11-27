@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"time"
+	"uuid"
 
 	"goro/internal/storage"
 )
@@ -162,6 +163,11 @@ func (p *Proxy) openUpstream(ctx context.Context, provider storage.Provider, bod
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+string(apiKey))
+	if provider.OpenCodeSession {
+		// OpenCode expects a session id per conversation; Goro has no view into
+		// the client's session, so each request gets its own.
+		req.Header.Set("x-opencode-session", uuid.New().String())
+	}
 
 	return p.client.Do(req)
 }

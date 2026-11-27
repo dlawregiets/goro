@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"uuid"
 
 	"goro/internal/storage"
 )
@@ -15,19 +17,31 @@ import (
 // upstream is a fake OpenAI-compatible server that records what it received.
 type upstream struct {
 	*httptest.Server
+	mu        sync.Mutex
 	gotBody   []byte
 	gotAuth   string
 	gotModel  string
+	headers   http.Header
 	status    int
 	respBody  string
 	callCount int
+}
+
+// gotHeader returns a header recorded from the last upstream request.
+func (u *upstream) gotHeader(name string) string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.headers.Get(name)
 }
 
 func newUpstream(t *testing.T, status int, respBody string) *upstream {
 	t.Helper()
 	u := &upstream{status: status, respBody: respBody}
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u.mu.Lock()
 		u.callCount++
+		u.headers = r.Header.Clone()
+		u.mu.Unlock()
 		body, _ := io.ReadAll(r.Body)
 		u.gotBody = body
 		u.gotAuth = r.Header.Get("Authorization")
@@ -215,5 +229,68 @@ func TestChatCompletionsUpstreamError(t *testing.T) {
 	}
 	if requests[0].Status != 500 || requests[0].TokensIn != 0 || requests[0].TokensOut != 0 {
 		t.Fatalf("audit row = %+v", requests[0])
+	}
+}
+
+// TestOpenCodeSessionHeader covers providers that require x-opencode-session.
+func TestOpenCodeSessionHeader(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+
+	sealed, err := f.p.cipher.Seal([]byte("sk-oc"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	oc, err := f.db.CreateProvider("OpenCode", "opencode", u.URL, "openai", sealed)
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	oc.OpenCodeSession = true
+	if err := f.db.UpdateProvider(oc); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+	if _, err := f.db.CreateModel(oc.ID, "m", "opencode/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	plain, err := f.db.CreateProvider("Plain", "plain", u.URL, "openai", sealed)
+	if err != nil {
+		t.Fatalf("CreateProvider plain: %v", err)
+	}
+	if _, err := f.db.CreateModel(plain.ID, "m", "plain/m", nil); err != nil {
+		t.Fatalf("CreateModel plain: %v", err)
+	}
+
+	// The OpenCode provider gets a session id.
+	resp, err := f.post(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+	session := u.gotHeader("X-Opencode-Session")
+	if session == "" {
+		t.Fatal("x-opencode-session header not sent")
+	}
+	if _, err := uuid.Parse(session); err != nil {
+		t.Fatalf("x-opencode-session = %q, want a UUID: %v", session, err)
+	}
+
+	// Each request gets its own session id.
+	resp2, err := f.post(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`)
+	if err != nil {
+		t.Fatalf("second post: %v", err)
+	}
+	resp2.Body.Close()
+	if again := u.gotHeader("X-Opencode-Session"); again == session {
+		t.Fatalf("session id reused across requests: %q", again)
+	}
+
+	// A plain provider must not receive the header.
+	resp3, err := f.post(t, "/v1/chat/completions", `{"model":"plain/m","messages":[]}`)
+	if err != nil {
+		t.Fatalf("third post: %v", err)
+	}
+	resp3.Body.Close()
+	if got := u.gotHeader("X-Opencode-Session"); got != "" {
+		t.Fatalf("plain provider received x-opencode-session = %q", got)
 	}
 }

@@ -15,6 +15,9 @@
       </select>
     </div>
     <div><label for="api_key">New API key</label><input id="api_key" name="api_key" type="password" placeholder="leave blank to keep the current key"></div>
+    <div><label for="opencode_session">Session header</label>
+      <label class="check"><input id="opencode_session" name="opencode_session" type="checkbox" value="1" {{if .Data.OpenCodeSession}}checked{{end}}> OpenCode (x-opencode-session)</label>
+    </div>
     <button type="submit">Save</button>
   </form>
   <p class="muted">Leaving the key blank keeps the stored key. Changing the slug does not rename existing aliases.</p>
