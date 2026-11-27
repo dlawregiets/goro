@@ -26,6 +26,7 @@ type sseUpstream struct {
 	slow               bool // emit slowly so the client can disconnect
 	crlf               bool // terminate SSE lines with CRLF
 	usageOnFinalChoice bool // attach usage to the last choice-bearing chunk
+	bigChunk           int  // size of one oversized single-event payload
 }
 
 func newSSEUpstream(t *testing.T) *sseUpstream {
@@ -37,6 +38,7 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		u.bodies = append(u.bodies, string(body))
 		rejectOpts, rejectOther, slow := u.rejectOpts, u.rejectOther, u.slow
 		crlf, usageOnFinalChoice := u.crlf, u.usageOnFinalChoice
+		bigChunk := u.bigChunk
 		u.mu.Unlock()
 
 		var payload struct {
@@ -69,6 +71,11 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		if payload.StreamOptions != nil {
 			events = append(events,
 				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":40,\"prompt_tokens_details\":{\"cached_tokens\":25}}}\n\n")
+		}
+		if bigChunk > 0 {
+			// One event whose payload dwarfs any sane line buffer.
+			events = append(events,
+				"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\""+strings.Repeat("B", bigChunk)+"\"}}]}\n\n")
 		}
 		if usageOnFinalChoice {
 			// The final choice-bearing chunk carries usage; no usage-only chunk.
@@ -401,5 +408,36 @@ func TestStreamCapturesUsageOnContentChunk(t *testing.T) {
 	r := requests[0]
 	if r.ModelID != m.ID || r.TokensIn != 100 || r.TokensOut != 40 {
 		t.Fatalf("audit row did not capture usage from a choice-bearing chunk: %+v", r)
+	}
+}
+
+// TestStreamLargeEvent covers a single SSE event larger than the old 4 MiB
+// scanner limit: it must be forwarded whole, not silently end the stream.
+func TestStreamLargeEvent(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	f.addSSEModel(t, u)
+	const size = 5 << 20
+	u.mu.Lock()
+	u.bigChunk = size
+	u.mu.Unlock()
+
+	got, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d", status)
+	}
+	if n := strings.Count(got, "B"); n != size {
+		t.Fatalf("forwarded %d of %d payload bytes: the large event truncated the stream", n, size)
+	}
+	if !strings.HasSuffix(got, "data: [DONE]\n\n") {
+		t.Fatalf("stream ended before [DONE]: %q", got[len(got)-80:])
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 || requests[0].TokensIn != 100 {
+		t.Fatalf("audit row = %+v, want the usage chunk after the large event", requests)
 	}
 }

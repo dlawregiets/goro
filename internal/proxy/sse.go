@@ -3,7 +3,9 @@ package proxy
 import (
 	"bufio"
 	"encoding/json/v2"
+	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -15,13 +17,12 @@ import (
 // that carries it. A usage-only chunk is dropped unless the client asked for it.
 func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (usage, bool) {
 	var (
-		got     usage
-		found   bool
-		rc      = http.NewResponseController(w)
-		scanner = bufio.NewScanner(body)
-		event   strings.Builder
+		got    usage
+		found  bool
+		rc     = http.NewResponseController(w)
+		reader = bufio.NewReaderSize(body, 64<<10)
+		event  strings.Builder
 	)
-	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
 
 	// flushEvent writes one event followed by the blank line that terminates it.
 	// SSE clients dispatch an event only on that blank line.
@@ -44,18 +45,29 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 		return true
 	}
 
-	for scanner.Scan() {
-		// Upstreams may terminate lines with CRLF; the blank line must still be
-		// recognised.
-		line := strings.TrimSuffix(scanner.Text(), "\r")
-		if line == "" {
-			if !flushEvent() {
-				return got, found
+	for {
+		// A reader, not a scanner: an SSE event is as large as the model's chunk,
+		// and a fixed token limit would silently end the stream mid-response.
+		line, err := reader.ReadString('\n')
+		if line != "" {
+			line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+			if line == "" {
+				if !flushEvent() {
+					return got, found
+				}
+			} else {
+				event.WriteString(line)
+				event.WriteString("\n")
 			}
-			continue
 		}
-		event.WriteString(line)
-		event.WriteString("\n")
+		if err != nil {
+			// A transport failure mid-stream is worth a line in the log: the
+			// client sees the response end normally.
+			if !errors.Is(err, io.EOF) {
+				log.Printf("goro: upstream stream ended early: %v", err)
+			}
+			break
+		}
 	}
 	flushEvent()
 	return got, found
