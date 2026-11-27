@@ -1,4 +1,4 @@
-BINARY := goro
+BINARY := build/goro
 
 .PHONY: build test race vet run clean
 
@@ -19,4 +19,4 @@ run:
 	GORO_HTTP_LOOPBACK=1 go run ./cmd/goro
 
 clean:
-	rm -f $(BINARY)
+	rm -rf build

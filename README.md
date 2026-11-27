@@ -13,7 +13,7 @@ See `docs/superpowers/specs/2026-11-26-goro-design.md` for the design and
 export GORO_MASTER_KEY=$(head -c32 /dev/urandom | xxd -p -c32)   # keep this safe
 export GORO_ADMIN_PASSWORD=choose-something                       # first run only
 make build
-./goro
+./build/goro
 ```
 
 Goro serves HTTPS on `https://localhost:8443` using a self-signed certificate it
