@@ -1,0 +1,31 @@
+{{define "login.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Goro</title>
+<style>
+body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:#f5f6f8; color:#1c1c1e; }
+main { max-width:340px; margin:12vh auto; background:#fff; border:1px solid #e5e7eb; border-radius:8px; padding:1.5rem; }
+h1 { font-size:1.2rem; margin:0 0 1.25rem; }
+label { display:block; font-size:.8rem; color:#6b7280; margin:.75rem 0 .2rem; }
+input { width:100%; padding:.5rem .6rem; border:1px solid #e5e7eb; border-radius:4px; font:inherit; }
+button { width:100%; margin-top:1.25rem; padding:.55rem; border:0; border-radius:4px; background:#2563eb; color:#fff; font:inherit; cursor:pointer; }
+.error { color:#b91c1c; font-size:.85rem; margin-top:.75rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Goro</h1>
+  <form method="post" action="/login">
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username" autofocus required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+    {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  </form>
+</main>
+</body>
+</html>
+{{end}}
