@@ -72,8 +72,9 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 	})
 }
 
-// validateProvider checks the create form.
-func validateProvider(name, slug, baseURL, kind, apiKey string) string {
+// validateProvider checks the fields both provider forms share. The API key is
+// not one of them: it is required on create and optional on edit.
+func validateProvider(name, slug, baseURL, kind string) string {
 	switch {
 	case name == "":
 		return "A name is required."
@@ -90,9 +91,6 @@ func validateProvider(name, slug, baseURL, kind, apiKey string) string {
 	}
 	if kind != "openai" && kind != "openrouter" {
 		return "Kind must be openai or openrouter."
-	}
-	if apiKey == "" {
-		return "An API key is required."
 	}
 	return ""
 }
@@ -138,7 +136,7 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	kind := formValue(r, "kind")
 	apiKey := formValue(r, "api_key")
 
-	if msg := validateProvider(name, slug, baseURL, kind, "unchanged"); msg != "" {
+	if msg := validateProvider(name, slug, baseURL, kind); msg != "" {
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
 		return
 	}
@@ -214,8 +212,12 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 	kind := formValue(r, "kind")
 	apiKey := formValue(r, "api_key")
 
-	if msg := validateProvider(name, slug, baseURL, kind, apiKey); msg != "" {
+	if msg := validateProvider(name, slug, baseURL, kind); msg != "" {
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+	if apiKey == "" {
+		a.renderProviders(w, http.StatusBadRequest, r, "An API key is required.")
 		return
 	}
 
