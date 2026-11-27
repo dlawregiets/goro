@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -346,5 +347,18 @@ func TestRewriteBodyPreservesNumbers(t *testing.T) {
 	}
 	if !strings.Contains(string(out), `"model":"m"`) {
 		t.Fatalf("alias not swapped for the upstream id: %s", out)
+	}
+}
+
+// TestReadCapped refuses an oversized body instead of silently truncating it: a
+// cut-off JSON body would reach the client as a 200 with broken JSON.
+func TestReadCapped(t *testing.T) {
+	body, err := readCapped(strings.NewReader("12345"), 8)
+	if err != nil || string(body) != "12345" {
+		t.Fatalf("readCapped = %q, %v; want the body unchanged", body, err)
+	}
+
+	if _, err := readCapped(strings.NewReader("123456789"), 8); !errors.Is(err, errResponseTooLarge) {
+		t.Fatalf("readCapped err = %v, want errResponseTooLarge", err)
 	}
 }

@@ -81,6 +81,21 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 // maxRequestBody bounds how much of a client request is buffered.
 const maxRequestBody = 32 << 20
 
+// errResponseTooLarge reports an upstream answer bigger than Goro will buffer.
+var errResponseTooLarge = errors.New("upstream response too large")
+
+// readCapped reads at most limit bytes, failing rather than truncating.
+func readCapped(r io.Reader, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, errResponseTooLarge
+	}
+	return body, nil
+}
+
 // route resolves an alias to its model and provider, rejecting disabled models.
 func (p *Proxy) route(alias string) (storage.Model, storage.Provider, error) {
 	model, err := p.db.ModelByAlias(alias)
@@ -144,7 +159,7 @@ func (p *Proxy) forward(ctx context.Context, model storage.Model, provider stora
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readCapped(resp.Body, maxRequestBody)
 	if err != nil {
 		return 0, nil, err
 	}

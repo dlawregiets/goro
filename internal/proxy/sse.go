@@ -127,7 +127,8 @@ func (p *Proxy) stream(w http.ResponseWriter, r *http.Request, model storage.Mod
 // streamError passes an upstream error through verbatim, retrying once without
 // stream_options when Goro injected the field and the upstream rejected it.
 func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.APIKey, model storage.Model, provider storage.Provider, resp *http.Response, upstreamBody []byte, injected bool, start time.Time) {
-	body, _ := io.ReadAll(resp.Body)
+	// An error body is small; the cap only stops a hostile one from filling memory.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
 
 	if injected && rejectsStreamOptions(resp.StatusCode, body) {
