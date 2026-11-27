@@ -12,3 +12,4 @@ key.pem
 *.swp
 .superpowers/
 .env
+dist/
