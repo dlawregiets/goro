@@ -77,8 +77,9 @@ func TestSVGBarChartUsesCSSClasses(t *testing.T) {
 	}
 }
 
-// TestSVGBarChartShowsValueOnInteraction covers the value label each bar must
-// reveal on hover and on click (which focuses it, so touch works too).
+// TestSVGBarChartShowsValueOnInteraction covers how a day's value is reachable:
+// no label sits on the bar, the value comes from the header readout that a
+// click or tap (which focuses the column) reveals, with the title as fallback.
 func TestSVGBarChartShowsValueOnInteraction(t *testing.T) {
 	days := []storage.DayUsage{
 		{Day: "2026-11-25", TokensIn: 10},
@@ -92,13 +93,14 @@ func TestSVGBarChartShowsValueOnInteraction(t *testing.T) {
 	if !strings.Contains(svg, `tabindex="0"`) {
 		t.Fatalf("column group is not focusable, so a click or tap cannot reveal the value: %s", svg)
 	}
-	// One value label per bar, carrying the number for that day.
-	if got := strings.Count(svg, `class="tip"`); got != len(days) {
-		t.Fatalf("value labels = %d, want %d: %s", got, len(days), svg)
+	// Nothing is drawn on the bars themselves.
+	if got := strings.Count(svg, `class="tip"`); got != 0 {
+		t.Fatalf("bars carry %d value labels, want none: %s", got, svg)
 	}
-	for _, want := range []string{">10<", ">40<"} {
+	// The number is still reachable: a title per column, and the share readout.
+	for _, want := range []string{"11-25: 10", "11-26: 40", ">10 &middot; 20.0%<", ">40 &middot; 80.0%<"} {
 		if !strings.Contains(svg, want) {
-			t.Fatalf("value label %s missing: %s", want, svg)
+			t.Fatalf("value %q missing: %s", want, svg)
 		}
 	}
 }
