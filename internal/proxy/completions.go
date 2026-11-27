@@ -70,12 +70,7 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u, _ := extractUsage(respBody)
-	prices, err := p.db.PricesAt(model.ID, start)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
-		return
-	}
-	p.audit(key, model, u, costOf(u, prices), start, status, "")
+	p.audit(key, model, u, p.priceAt(model.ID, start, u), start, status, "")
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

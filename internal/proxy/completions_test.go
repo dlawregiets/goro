@@ -294,3 +294,39 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 		t.Fatalf("plain provider received x-opencode-session = %q", got)
 	}
 }
+
+// TestChatCompletionsWithoutPrices covers the cheapest case of a price lookup
+// that yields nothing: the answer must still reach the client and be audited,
+// with cost left blank. A pricing failure must never fail a paid request.
+func TestChatCompletionsWithoutPrices(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != upstreamOK {
+		t.Fatalf("status = %d, body = %s; want the upstream answer untouched", resp.StatusCode, body)
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(requests))
+	}
+	if requests[0].Cost != nil {
+		t.Fatalf("audit Cost = %v, want nil when no price snapshot exists", *requests[0].Cost)
+	}
+	if requests[0].TokensIn != 100 || requests[0].TokensOut != 40 {
+		t.Fatalf("tokens = %d/%d, want 100/40", requests[0].TokensIn, requests[0].TokensOut)
+	}
+}
