@@ -141,3 +141,72 @@ func TestResetAdminPassword(t *testing.T) {
 		t.Fatal("ResetAdminPassword accepted an empty password")
 	}
 }
+
+// TestChangePasswordSignsOutOtherSessions covers the point of changing a
+// password: whoever else holds a cookie stops working, while the browser that
+// made the change stays signed in.
+func TestChangePasswordSignsOutOtherSessions(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "first-password")
+
+	stolen := f.login(t, "admin", "first-password")
+	changing := f.login(t, "admin", "first-password")
+
+	token := f.csrfFromGET(t, "/account", changing)
+	resp := f.post(t, "/account/password", url.Values{
+		"csrf_token": {token}, "current": {"first-password"}, "new": {"second-password"}, "confirm": {"second-password"},
+	}, changing)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("change password: status = %d", resp.StatusCode)
+	}
+
+	// A fresh cookie was issued, so the changing browser is still signed in.
+	fresh := f.sessionFrom(resp)
+	if fresh == nil {
+		t.Fatal("password change issued no new session cookie; the user is logged out")
+	}
+	if page := f.get(t, "/account", fresh); page.StatusCode != http.StatusOK {
+		t.Fatalf("new session: status = %d, want 200", page.StatusCode)
+	}
+
+	for name, cookie := range map[string]*http.Cookie{"stolen": stolen, "old": changing} {
+		page := f.get(t, "/account", cookie)
+		page.Body.Close()
+		if page.StatusCode != http.StatusSeeOther {
+			t.Fatalf("%s session: status = %d, want a redirect to login", name, page.StatusCode)
+		}
+	}
+}
+
+// TestAdminResetSignsTheUserOut covers an admin-set temporary password ending
+// the user's open sessions.
+func TestAdminResetSignsTheUserOut(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password")
+	if _, err := f.db.CreateUser("bob", "$2a$10$"+strings.Repeat("x", 53), "user"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	bob, err := f.db.UserByUsername("bob")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	bobSession, err := f.db.CreateSession(bob.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	admin := f.login(t, "admin", "admin-password")
+	token := f.csrfFromGET(t, "/admin/users", admin)
+	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/password", url.Values{
+		"csrf_token": {token}, "password": {"temporary-one"},
+	}, admin)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("reset password: status = %d", resp.StatusCode)
+	}
+
+	if _, err := f.db.SessionUser(bobSession); err == nil {
+		t.Fatal("bob's session survived an admin password reset")
+	}
+}

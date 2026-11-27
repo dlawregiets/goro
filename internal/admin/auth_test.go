@@ -62,6 +62,16 @@ func (f *fixture) client() *http.Client {
 	}
 }
 
+// sessionFrom returns the session cookie a response issued, if any.
+func (f *fixture) sessionFrom(resp *http.Response) *http.Cookie {
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie {
+			return c
+		}
+	}
+	return nil
+}
+
 // loginAfterChange signs in with a temporary password, satisfies the forced
 // change, and returns the resulting session cookie.
 func (f *fixture) loginAfterChange(t *testing.T, username, temporary, next string) *http.Cookie {
@@ -74,6 +84,10 @@ func (f *fixture) loginAfterChange(t *testing.T, username, temporary, next strin
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("forced password change: status = %d; body %s", resp.StatusCode, f.body(t, resp))
+	}
+	// The change rotates the session cookie, so keep the new one.
+	if fresh := f.sessionFrom(resp); fresh != nil {
+		session = fresh
 	}
 	return session
 }
@@ -412,7 +426,11 @@ func TestBootstrapAdminRequiresPasswordChange(t *testing.T) {
 		t.Fatalf("change status = %d, want 303; body %s", resp2.StatusCode, f.body(t, resp2))
 	}
 
-	// The gate lifts and the new password is what counts.
+	// The gate lifts and the new password is what counts. The change rotated the
+	// cookie, so the dashboard needs the one just issued.
+	if fresh := f.sessionFrom(resp2); fresh != nil {
+		session = fresh
+	}
 	dash := f.get(t, "/", session)
 	defer dash.Body.Close()
 	if dash.StatusCode != http.StatusOK {

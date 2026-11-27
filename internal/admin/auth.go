@@ -48,6 +48,10 @@ func (a *Admin) ResetAdminPassword(password string) error {
 	if err := a.db.SetMustChangePassword(admin.ID, true); err != nil {
 		return err
 	}
+	// Recovery means the old password is gone: every open session goes with it.
+	if err := a.db.DeleteUserSessions(admin.ID); err != nil {
+		return err
+	}
 	log.Printf("goro: admin password reset; a new password must be chosen at next sign-in")
 	return nil
 }

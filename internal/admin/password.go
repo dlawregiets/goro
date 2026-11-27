@@ -51,6 +51,12 @@ func (a *Admin) changePassword(w http.ResponseWriter, r *http.Request) {
 		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
+	// Every other browser holding a session for this user is now stale; this
+	// one gets a fresh cookie so the change does not log its own author out.
+	if err := a.renewSession(w, r, user.ID); err != nil {
+		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
+		return
+	}
 	http.Redirect(w, r, okWith("/account", "password-changed"), http.StatusSeeOther)
 }
 
@@ -75,7 +81,27 @@ func (a *Admin) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
+	// Sign the user out everywhere: the old password may have leaked, and that
+	// is usually why an admin resets it.
+	if err := a.db.DeleteUserSessions(id); err != nil {
+		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot update the password.")
+		return
+	}
 	http.Redirect(w, r, okWith("/admin/users", "password-reset"), http.StatusSeeOther)
+}
+
+// renewSession drops every session of a user and issues a new one for this
+// browser, so a password change signs out everyone else.
+func (a *Admin) renewSession(w http.ResponseWriter, r *http.Request, userID int64) error {
+	if err := a.db.DeleteUserSessions(userID); err != nil {
+		return err
+	}
+	token, err := a.db.CreateSession(userID)
+	if err != nil {
+		return err
+	}
+	a.setSessionCookie(w, r, token)
+	return nil
 }
 
 // setPassword hashes and stores a new password for a user.
