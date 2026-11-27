@@ -1,0 +1,79 @@
+name: Bug report
+description: Something broke, or does not do what the README says
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report.
+
+        **Do not paste API keys, `GORO_MASTER_KEY` values, or your database.**
+        Redact them, and redact upstream URLs you would rather not share.
+
+        For a security problem, stop here and use
+        [SECURITY.md](https://github.com/dlawregiets/goro/blob/main/SECURITY.md)
+        instead of this form.
+
+  - type: input
+    id: version
+    attributes:
+      label: Goro version
+      description: The release tag, or the commit you built from.
+      placeholder: v0.1.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options:
+        - Docker image from ghcr.io
+        - Release binary
+        - Built from source
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: OS and architecture
+      placeholder: Ubuntu 24.04 / amd64
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add provider X with base URL ...
+        2. Expose model ...
+        3. Call /v1/chat/completions with ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Redacted. Server output is enough for most bugs.
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed every API key, master key, and password from this report.
+          required: true

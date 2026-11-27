@@ -1,10 +1,29 @@
 # Goro
 
+[![CI](https://github.com/dlawregiets/goro/actions/workflows/ci.yml/badge.svg)](https://github.com/dlawregiets/goro/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/dlawregiets/goro)](https://github.com/dlawregiets/goro/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Go](https://img.shields.io/github/go-mod/go-version/dlawregiets/goro)](go.mod)
+
 A self-hosted LLM API proxy. One OpenAI-compatible endpoint for your coding
 harnesses (Pi, OpenCode, anything OpenAI-compatible), backed by the upstream
 providers you configure, with per-request usage accounting.
 
 See [`DESIGN.md`](DESIGN.md) for the requirements Goro was built against.
+
+## Read this first
+
+> [!WARNING]
+> **This is vibe-coded software. Use with caution.**
+>
+> Goro was written mostly by AI agents under human direction. It has a test
+> suite and it does what the README says, but it has **not** had a security
+> audit and it has not been battle-tested. It holds your upstream provider API
+> keys.
+>
+> Read the code before you trust it with real credentials, and do not put it on
+> the public internet without your own review and a TLS-terminating proxy in
+> front of it. Reports and fixes are welcome — see [SECURITY.md](SECURITY.md).
 
 ## Quick start
 

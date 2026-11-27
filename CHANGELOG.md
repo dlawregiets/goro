@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-26
+
+First public release.
+
+### Added
+
+- OpenAI-compatible `/v1` endpoint, so any OpenAI-compatible client or coding
+  harness can point at one URL.
+- Upstream providers: base URL, API key, slug, and kind, with the models you
+  choose to expose selected per provider.
+- Per-request token accounting (input, output, cached) with a daily dashboard,
+  per-model summaries, and an audit log.
+- API keys for clients, and multi-user access with `admin` and regular roles.
+- Upstream API keys sealed at rest with AES-256-GCM under `GORO_MASTER_KEY`.
+- Streaming pass-through that still records usage, dropping the extra usage
+  chunk unless the client asked for it.
+- Self-signed TLS certificate generated on first run, or your own via
+  `GORO_TLS_CERT` / `GORO_TLS_KEY`.
+- `GORO_HTTP_LOOPBACK` for local plain HTTP and `GORO_INSECURE_HTTP` for a
+  trusted private network.
+- `-reset-admin-password` flag for recovering a locked-out admin account.
+- Docker image and static binaries for Linux, macOS, and Windows on amd64 and
+  arm64.
