@@ -132,6 +132,17 @@ button:focus-visible { outline:1px solid var(--acc2); outline-offset:1px; }
   transition:opacity .08s; pointer-events:none; }
 .chart .col:hover .tip, .chart .col:focus .tip, .chart .col:focus-visible .tip { opacity:1; }
 .chart .col:focus-visible .bar { stroke:var(--acc2); stroke-width:1; }
+.chart .totalcap { fill:var(--dim); font-size:9px; letter-spacing:.08em; text-transform:uppercase;
+  font-family:var(--mono); }
+.chart .total { fill:var(--fg); font-family:var(--mono); font-size:18px; font-weight:600;
+  font-variant-numeric:tabular-nums; }
+.chart .share { fill:var(--acc2); font-family:var(--mono); font-size:11px; opacity:0;
+  transition:opacity .08s; pointer-events:none; }
+.chart .col:focus .share { opacity:1; }
+/* Clicking a bar selects it, so the rest of that chart fades and the selected
+   day stands out. :has() is the only way CSS can style a parent's other
+   children; without it the readout still works, only the dimming is missing. */
+.chart svg:has(.col:focus) .col:not(:focus) { opacity:.3; }
 
 /* Phones: the nav becomes a scrollable strip, forms stack, tables keep their
    actions reachable, and the low-value columns drop out. */

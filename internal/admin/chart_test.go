@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -98,6 +99,76 @@ func TestSVGBarChartShowsValueOnInteraction(t *testing.T) {
 	for _, want := range []string{">10<", ">40<"} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("value label %s missing: %s", want, svg)
+		}
+	}
+}
+
+// TestSVGBarChartShowsTotalAndShare covers the header band: the series total in
+// big type, and per column the day's value as a share of it, revealed only for
+// the column that has focus.
+func TestSVGBarChartShowsTotalAndShare(t *testing.T) {
+	days := []storage.DayUsage{
+		{Day: "2026-11-25", TokensIn: 10},
+		{Day: "2026-11-26", TokensIn: 30},
+	}
+	svg := string(svgBarChart(days, "Tokens", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
+
+	if !strings.Contains(svg, `class="total"`) || !strings.Contains(svg, `>40<`) {
+		t.Fatalf("chart lacks the series total 40: %s", svg)
+	}
+	if got := strings.Count(svg, `class="share"`); got != len(days) {
+		t.Fatalf("share readouts = %d, want %d: %s", got, len(days), svg)
+	}
+	for _, want := range []string{">10 &middot; 25.0%<", ">30 &middot; 75.0%<"} {
+		if !strings.Contains(svg, want) {
+			t.Fatalf("share readout %s missing: %s", want, svg)
+		}
+	}
+	// The readout must sit after the total, not on top of it.
+	var totalX, shareX int
+	fmt.Sscanf(svg[strings.Index(svg, `class="total"`):], `class="total" x="%d"`, &totalX)
+	fmt.Sscanf(svg[strings.Index(svg, `class="share"`):], `class="share" x="%d"`, &shareX)
+	if shareX <= totalX {
+		t.Fatalf("share x = %d, total x = %d; the readout overlaps the total", shareX, totalX)
+	}
+}
+
+// TestShareOf covers the percentage formatting edges: a zero total, a sliver too
+// small for one decimal, and a whole.
+func TestShareOf(t *testing.T) {
+	cases := []struct {
+		value, total float64
+		want         string
+	}{
+		{5, 0, "0%"},
+		{1, 10000, "<0.1%"},
+		{1, 3, "33.3%"},
+		{4, 4, "100.0%"},
+	}
+	for _, c := range cases {
+		if got := shareOf(c.value, c.total); got != c.want {
+			t.Fatalf("shareOf(%v, %v) = %q, want %q", c.value, c.total, got, c.want)
+		}
+	}
+}
+
+// TestChartCSSSelectsAndDims pins the stylesheet contract the markup relies on:
+// the share is hidden until its column has focus, and focus fades the other
+// columns.
+func TestChartCSSSelectsAndDims(t *testing.T) {
+	page, err := templateFS.ReadFile("templates/layout.html")
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	css := string(page)
+	for _, want := range []string{
+		".chart .share {",
+		".chart .col:focus .share { opacity:1; }",
+		".chart svg:has(.col:focus) .col:not(:focus) { opacity:.3; }",
+		".chart .total {",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("stylesheet lacks %q", want)
 		}
 	}
 }
