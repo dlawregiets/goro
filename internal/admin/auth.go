@@ -105,13 +105,3 @@ func (a *Admin) logout(w http.ResponseWriter, r *http.Request) {
 	a.clearSessionCookie(w, r)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
-
-// dashboard is the landing page; charts arrive in a later task.
-func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
-	user, _ := userFrom(r)
-	a.render(w, http.StatusOK, "dashboard.html", viewData{
-		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
-		Active: "dashboard",
-	})
-}

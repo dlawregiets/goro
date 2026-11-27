@@ -73,6 +73,8 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("POST /logout", a.requireUser(http.HandlerFunc(a.logout)))
 	mux.Handle("GET /", a.requireUser(http.HandlerFunc(a.dashboard)))
 
+	mux.Handle("GET /audit", a.requireUser(http.HandlerFunc(a.auditPage)))
+
 	mux.Handle("GET /keys", a.requireUser(http.HandlerFunc(a.keysPage)))
 	mux.Handle("POST /keys", a.requireUser(http.HandlerFunc(a.createKey)))
 	mux.Handle("POST /keys/{id}/revoke", a.requireUser(http.HandlerFunc(a.revokeKey)))

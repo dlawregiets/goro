@@ -1,0 +1,36 @@
+{{define "audit.html"}}{{template "header" .}}
+<h1>Usage</h1>
+
+{{if eq .User.Role "admin"}}
+<form class="row" method="get" action="/audit">
+  <div><label for="user">User</label>
+    <select id="user" name="user">
+      <option value="">All users</option>
+      {{range .Data.Users}}
+      <option value="{{.ID}}" {{if eq $.Data.Scope (printf "%d" .ID)}}selected{{end}}>{{.Username}}</option>
+      {{end}}
+    </select>
+  </div>
+  <button class="secondary" type="submit">Filter</button>
+</form>
+{{end}}
+
+<table>
+  <thead><tr><th>When</th><th>User</th><th>Model</th><th>Tokens in / out / cache</th><th>Cost</th><th>ms</th><th>Status</th></tr></thead>
+  <tbody>
+  {{range .Data.Rows}}
+    <tr>
+      <td class="muted">{{.TS.Format "2006-01-02 15:04"}}</td>
+      <td>{{.Username}}</td>
+      <td><code>{{.Alias}}</code></td>
+      <td>{{.TokensIn}} / {{.TokensOut}} / {{.TokensCacheRead}}</td>
+      <td>{{if .CostText}}{{.CostText}}{{end}}</td>
+      <td class="muted">{{.LatencyMS}}</td>
+      <td>{{if eq .Status 200}}<span class="ok">{{.Status}}</span>{{else}}<span class="error">{{.Status}}</span>{{end}}</td>
+    </tr>
+  {{else}}
+    <tr><td colspan="7" class="muted">No requests yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{template "footer" .}}{{end}}
