@@ -13,6 +13,10 @@ import (
 	"goro/internal/storage"
 )
 
+// dummyPasswordHash is a bcrypt hash of a throwaway password, compared when no
+// user matches so an unknown username costs the same as a known one.
+const dummyPasswordHash = "$2a$10$i1IG5bFhv3g6RCI0ngu67OezkbOgQ/ynlB5xfYb/nhUNkG2/OmKSS"
+
 // userKey is the context key holding the authenticated user.
 type userKey struct{}
 
@@ -143,7 +147,13 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		a.render(w, http.StatusInternalServerError, "login.html", viewData{Error: "Internal error."})
 		return
 	}
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
+	// An unknown username is compared against a throwaway hash, so the response
+	// takes as long as a wrong password and cannot reveal which accounts exist.
+	hash := user.PasswordHash
+	if err != nil {
+		hash = dummyPasswordHash
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
 		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"goro/internal/crypto"
 	"goro/internal/storage"
@@ -529,5 +530,32 @@ func TestCSRFTokenSurvivesRestart(t *testing.T) {
 	keys, err := f.db.ListAPIKeys(0)
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("keys = %v, %v; want the key created", keys, err)
+	}
+}
+
+// TestLoginHidesUnknownUsernames covers account enumeration: an unknown name must
+// cost the same wall-clock time as a known one, because the password comparison
+// is what dominates a real login.
+func TestLoginHidesUnknownUsernames(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+
+	measure := func(username string) time.Duration {
+		start := time.Now()
+		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
+			"username": {username}, "password": {"wrong-guess"},
+		})
+		if err != nil {
+			t.Fatalf("login %s: %v", username, err)
+		}
+		resp.Body.Close()
+		return time.Since(start)
+	}
+
+	// Warm up the bcrypt cost clock and ignore that first run.
+	measure("admin")
+	known, unknown := measure("admin"), measure("no-such-user")
+	if unknown*2 < known {
+		t.Fatalf("unknown username answered in %v, known username in %v; the gap leaks which accounts exist", unknown, known)
 	}
 }
