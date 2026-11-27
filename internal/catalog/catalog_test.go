@@ -1,0 +1,139 @@
+package catalog
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"goro/internal/storage"
+)
+
+func TestListModelsOpenRouter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/models" {
+			t.Errorf("path = %q, want /api/v1/models", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer sk-test" {
+			t.Errorf("Authorization = %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"deepseek/deepseek-chat","name":"DeepSeek V3","context_length":163840,
+			 "pricing":{"prompt":"0.000000256","completion":"0.000000712","input_cache_read":"0.0000000256"}},
+			{"id":"free/model","context_length":8192}
+		]}`))
+	}))
+	defer srv.Close()
+
+	models, err := ListModels(t.Context(), srv.URL+"/api/v1", "sk-test")
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("len = %d, want 2", len(models))
+	}
+
+	got := models[0]
+	if got.ID != "deepseek/deepseek-chat" || got.ContextLength != 163840 {
+		t.Fatalf("model = %+v", got)
+	}
+	want := storage.Prices{Prompt: 0.000000256, Completion: 0.000000712, CacheRead: 0.0000000256}
+	if got.Prices != want {
+		t.Fatalf("prices = %+v, want %+v", got.Prices, want)
+	}
+	if models[1].Prices != (storage.Prices{}) {
+		t.Fatalf("model without pricing = %+v, want zero prices", models[1].Prices)
+	}
+}
+
+func TestListModelsPlainOpenAI(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-x","object":"model","owned_by":"system"}]}`))
+	}))
+	defer srv.Close()
+
+	models, err := ListModels(t.Context(), srv.URL, "sk-test")
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 1 || models[0].ID != "gpt-x" {
+		t.Fatalf("models = %+v", models)
+	}
+	if models[0].Prices != (storage.Prices{}) {
+		t.Fatalf("prices = %+v, want zero", models[0].Prices)
+	}
+}
+
+func TestListModelsErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
+	}))
+	defer srv.Close()
+
+	if _, err := ListModels(t.Context(), srv.URL, "bad"); err == nil {
+		t.Fatal("ListModels accepted a 401")
+	}
+
+	if _, err := ListModels(t.Context(), "http://127.0.0.1:1", ""); err == nil {
+		t.Fatal("ListModels accepted an unreachable base URL")
+	}
+}
+
+func TestOpenRouterEndpoints(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if want := "/api/v1/models/deepseek/deepseek-chat/endpoints"; r.URL.Path != want {
+			t.Errorf("path = %q, want %q", r.URL.Path, want)
+		}
+		_, _ = w.Write([]byte(`{"data":{"id":"deepseek/deepseek-chat","endpoints":[
+			{"name":"DeepInfra | deepseek/deepseek-chat-v3","provider_name":"DeepInfra","tag":"deepinfra/fp4/flex",
+			 "context_length":163840,"pricing":{"prompt":"0.000000256","completion":"0.000000712"},
+			 "throughput_last_30m":42.5},
+			{"name":"StreamLake","provider_name":"StreamLake","tag":"streamlake",
+			 "context_length":128000,"pricing":{"prompt":"0.0000002574","completion":"0.0000010287"},
+			 "throughput_last_30m":null}
+		]}}`))
+	}))
+	defer srv.Close()
+
+	endpoints, err := OpenRouterEndpointsAt(t.Context(), srv.URL+"/api/v1", "deepseek/deepseek-chat")
+	if err != nil {
+		t.Fatalf("OpenRouterEndpointsAt: %v", err)
+	}
+	if len(endpoints) != 2 {
+		t.Fatalf("len = %d, want 2", len(endpoints))
+	}
+
+	first := endpoints[0]
+	if first.ProviderSlug != "deepinfra" || first.ProviderName != "DeepInfra" {
+		t.Fatalf("first endpoint = %+v, want slug deepinfra", first)
+	}
+	if first.ContextLength != 163840 {
+		t.Fatalf("ContextLength = %d", first.ContextLength)
+	}
+	if first.Prices.Prompt != 0.000000256 || first.Prices.Completion != 0.000000712 {
+		t.Fatalf("prices = %+v", first.Prices)
+	}
+	if first.Throughput == nil || *first.Throughput != 42.5 {
+		t.Fatalf("Throughput = %v, want 42.5", first.Throughput)
+	}
+
+	if endpoints[1].ProviderSlug != "streamlake" {
+		t.Fatalf("second slug = %q", endpoints[1].ProviderSlug)
+	}
+	if endpoints[1].Throughput != nil {
+		t.Fatalf("null throughput decoded as %v, want nil", *endpoints[1].Throughput)
+	}
+}
+
+func TestOpenRouterEndpointsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"message":"not found"}}`))
+	}))
+	defer srv.Close()
+
+	if _, err := OpenRouterEndpointsAt(t.Context(), srv.URL, "nope/nope"); err == nil {
+		t.Fatal("OpenRouterEndpointsAt accepted a 404")
+	}
+}
