@@ -1,0 +1,111 @@
+// Package proxy serves the OpenAI-compatible client API.
+package proxy
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"strings"
+
+	"goro/internal/crypto"
+	"goro/internal/storage"
+)
+
+// Proxy forwards OpenAI-compatible requests to upstream providers.
+type Proxy struct {
+	db     *storage.DB
+	cipher *crypto.Cipher
+	client *http.Client
+}
+
+// New builds a Proxy.
+func New(db *storage.DB, c *crypto.Cipher) *Proxy {
+	return &Proxy{db: db, cipher: c, client: &http.Client{}}
+}
+
+// Handler returns the client-facing API routes.
+func (p *Proxy) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/models", p.auth(http.HandlerFunc(p.listModels)))
+	return mux
+}
+
+// ctxKey is the private context key type for request-scoped values.
+type ctxKey int
+
+const (
+	ctxAPIKey ctxKey = iota
+)
+
+// auth resolves the bearer key and stashes it in the request context.
+func (p *Proxy) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || token == "" {
+			writeError(w, http.StatusUnauthorized, "missing API key", "invalid_request_error", "invalid_api_key")
+			return
+		}
+		key, err := p.db.LookupAPIKey(token)
+		if errors.Is(err, storage.ErrNotFound) {
+			writeError(w, http.StatusUnauthorized, "invalid API key", "invalid_request_error", "invalid_api_key")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxAPIKey, key)))
+	})
+}
+
+// apiKeyFrom returns the authenticated key stashed by auth.
+func apiKeyFrom(r *http.Request) storage.APIKey {
+	return r.Context().Value(ctxAPIKey).(storage.APIKey)
+}
+
+// listModels returns the enabled aliases in OpenAI list shape.
+func (p *Proxy) listModels(w http.ResponseWriter, r *http.Request) {
+	models, err := p.db.ListModels(true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
+
+	type model struct {
+		ID      string `json:"id"`
+		Object  string `json:"object"`
+		OwnedBy string `json:"owned_by"`
+	}
+	out := struct {
+		Object string  `json:"object"`
+		Data   []model `json:"data"`
+	}{Object: "list", Data: make([]model, 0, len(models))}
+	for _, m := range models {
+		out.Data = append(out.Data, model{ID: m.Alias, Object: "model", OwnedBy: "goro"})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// errorBody is the OpenAI error envelope.
+type errorBody struct {
+	Error errorDetail `json:"error"`
+}
+
+type errorDetail struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    string `json:"code,omitempty"`
+}
+
+// writeError writes an OpenAI-shaped error response.
+func writeError(w http.ResponseWriter, status int, msg, typ, code string) {
+	writeJSON(w, status, errorBody{Error: errorDetail{Message: msg, Type: typ, Code: code}})
+}
+
+// writeJSON encodes v as JSON with the given status.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.MarshalWrite(w, v)
+}
