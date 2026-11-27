@@ -60,7 +60,7 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := a.db.CreateUser(username, string(hash), role); err != nil {
-		a.renderUsers(w, http.StatusBadRequest, r, "That username is already taken.")
+		a.renderUsers(w, http.StatusBadRequest, r, saveError(err, "That username is already taken."))
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/users", "user-added"), http.StatusSeeOther)

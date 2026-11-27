@@ -27,7 +27,7 @@ func (db *DB) CreateProvider(p Provider) (Provider, error) {
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession)
 	if err != nil {
-		return Provider{}, fmt.Errorf("create provider %q: %w", p.Slug, err)
+		return Provider{}, fmt.Errorf("create provider %q: %w", p.Slug, asConflict(err))
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -44,7 +44,7 @@ func (db *DB) UpdateProvider(p Provider) error {
 			opencode_session = ? WHERE id = ?`,
 		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, p.ID)
 	if err != nil {
-		return err
+		return asConflict(err)
 	}
 	return requireAffected(res)
 }

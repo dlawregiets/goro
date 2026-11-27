@@ -23,7 +23,7 @@ func (db *DB) CreateUser(username, passwordHash, role string) (User, error) {
 		`INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)`,
 		username, passwordHash, role)
 	if err != nil {
-		return User{}, fmt.Errorf("create user %q: %w", username, err)
+		return User{}, fmt.Errorf("create user %q: %w", username, asConflict(err))
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -24,6 +25,18 @@ func parseTime(s string) (time.Time, error) { return time.Parse(timeLayout, s) }
 
 // ErrNotFound is returned when a lookup matches no row.
 var ErrNotFound = errors.New("not found")
+
+// ErrConflict is returned when a write breaks a uniqueness rule, so callers can
+// tell "that name is taken" from a real failure.
+var ErrConflict = errors.New("already exists")
+
+// asConflict labels a driver-level uniqueness error as ErrConflict.
+func asConflict(err error) error {
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		return fmt.Errorf("%w: %w", ErrConflict, err)
+	}
+	return err
+}
 
 //go:embed schema.sql
 var schema string

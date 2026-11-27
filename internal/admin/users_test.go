@@ -207,3 +207,22 @@ func TestCreateUserRequiresMinimumPassword(t *testing.T) {
 		t.Fatalf("valid password: status = %d, want 303", resp2.StatusCode)
 	}
 }
+
+// TestDuplicateUserStillSaysTaken keeps the common case readable: a real name
+// clash must still name the clash, not a generic failure.
+func TestDuplicateUserStillSaysTaken(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/admin/users", session)
+
+	form := url.Values{"csrf_token": {token}, "username": {"admin"}, "password": {"long-enough"}, "role": {"user"}}
+	resp := f.post(t, "/admin/users", form, session)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("duplicate username: status = %d, want 400", resp.StatusCode)
+	}
+	if body := f.body(t, resp); !strings.Contains(body, "already taken") {
+		t.Fatalf("duplicate username lost its message: %s", body)
+	}
+}

@@ -62,3 +62,16 @@ func TestUserCRUD(t *testing.T) {
 		t.Fatalf("after delete: err = %v, want ErrNotFound", err)
 	}
 }
+
+// TestDuplicateUserIsAConflict covers the distinction the UI needs: a taken
+// username is the caller's problem, any other write error is not.
+func TestDuplicateUserIsAConflict(t *testing.T) {
+	db := newTestDB(t)
+	if _, err := db.CreateUser("alice", "hash", "user"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, err := db.CreateUser("alice", "hash", "user")
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate username err = %v, want ErrConflict", err)
+	}
+}

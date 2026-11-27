@@ -35,7 +35,7 @@ func (db *DB) CreateModel(providerID int64, upstreamID, alias string, allowlist 
 		`INSERT INTO models (provider_id, upstream_id, alias, enabled, allowlist) VALUES (?, ?, ?, 1, ?)`,
 		providerID, upstreamID, alias, encoded)
 	if err != nil {
-		return Model{}, fmt.Errorf("create model %q: %w", alias, err)
+		return Model{}, fmt.Errorf("create model %q: %w", alias, asConflict(err))
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

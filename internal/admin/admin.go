@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"html/template"
 	"io/fs"
 	"log"
@@ -242,6 +243,17 @@ func (a *Admin) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// saveError turns a failed write into the message the form shows. A duplicate
+// name is the user's to fix; anything else is logged and kept vague, because the
+// screen cannot tell a full disk from a locked database.
+func saveError(err error, taken string) string {
+	if errors.Is(err, storage.ErrConflict) {
+		return taken
+	}
+	log.Printf("goro: save: %v", err)
+	return "Cannot save. See the server log for the cause."
 }
 
 // flashes maps a redirect code to the confirmation shown on the next page. Only

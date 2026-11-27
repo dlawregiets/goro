@@ -156,7 +156,7 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := a.db.UpdateProvider(provider); err != nil {
-		a.renderProviders(w, http.StatusBadRequest, r, "That slug is already in use.")
+		a.renderProviders(w, http.StatusBadRequest, r, saveError(err, "That slug is already in use."))
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/providers", "provider-updated"), http.StatusSeeOther)
@@ -236,7 +236,7 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		APIKeyEnc:       sealed,
 		OpenCodeSession: wantsOpenCodeSession(r),
 	}); err != nil {
-		a.renderProviders(w, http.StatusBadRequest, r, "That slug is already in use.")
+		a.renderProviders(w, http.StatusBadRequest, r, saveError(err, "That slug is already in use."))
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/providers", "provider-added"), http.StatusSeeOther)
@@ -367,7 +367,7 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 
 	model, err := a.db.CreateModel(provider.ID, upstreamID, alias, allowlist)
 	if err != nil {
-		a.renderModels(w, http.StatusBadRequest, r, provider, "That alias is already in use.", "")
+		a.renderModels(w, http.StatusBadRequest, r, provider, saveError(err, "That alias is already in use."), "")
 		return
 	}
 
