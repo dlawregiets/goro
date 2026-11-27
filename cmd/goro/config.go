@@ -19,6 +19,7 @@ type config struct {
 	certDir      string
 	adminPW      string
 	httpLoopback bool
+	insecureHTTP bool
 }
 
 // loadConfig reads configuration via getenv, which is os.Getenv in production
@@ -32,6 +33,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		tlsKey:       getenv("GORO_TLS_KEY"),
 		adminPW:      getenv("GORO_ADMIN_PASSWORD"),
 		httpLoopback: getenv("GORO_HTTP_LOOPBACK") == "1",
+		insecureHTTP: getenv("GORO_INSECURE_HTTP") == "1",
 	}
 
 	if cfg.masterKey == "" {
@@ -51,6 +53,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 
 	if (cfg.tlsCert == "") != (cfg.tlsKey == "") {
 		return config{}, fmt.Errorf("GORO_TLS_CERT and GORO_TLS_KEY must be set together")
+	}
+
+	if cfg.httpLoopback && cfg.insecureHTTP {
+		return config{}, fmt.Errorf("GORO_HTTP_LOOPBACK and GORO_INSECURE_HTTP are mutually exclusive")
 	}
 
 	if cfg.httpLoopback {

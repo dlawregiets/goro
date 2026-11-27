@@ -57,6 +57,11 @@ func run() int {
 			errCh <- srv.ListenAndServe()
 			return
 		}
+		if cfg.insecureHTTP {
+			log.Printf("goro: WARNING serving plain HTTP on http://%s without TLS (GORO_INSECURE_HTTP=1): API keys and prompts travel unencrypted", cfg.listen)
+			errCh <- srv.ListenAndServe()
+			return
+		}
 
 		cert, err := app.tlsConfig()
 		if err != nil {

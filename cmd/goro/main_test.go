@@ -306,3 +306,64 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("models body = %s", modelsBody)
 	}
 }
+
+func TestInsecureHTTPFlag(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+
+	// Without the flag, a non-loopback listen stays on TLS.
+	cfg, err := loadConfig(func(k string) string {
+		switch k {
+		case "GORO_MASTER_KEY":
+			return key
+		case "GORO_LISTEN":
+			return "0.0.0.0:9000"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.insecureHTTP {
+		t.Fatal("insecureHTTP defaulted to true")
+	}
+	if cfg.listen != "0.0.0.0:9000" {
+		t.Fatalf("listen = %q, want 0.0.0.0:9000", cfg.listen)
+	}
+
+	// With the flag, the same listen address is served over plain HTTP.
+	cfg, err = loadConfig(func(k string) string {
+		switch k {
+		case "GORO_MASTER_KEY":
+			return key
+		case "GORO_LISTEN":
+			return "0.0.0.0:9000"
+		case "GORO_INSECURE_HTTP":
+			return "1"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("loadConfig with GORO_INSECURE_HTTP: %v", err)
+	}
+	if !cfg.insecureHTTP {
+		t.Fatal("GORO_INSECURE_HTTP was not honoured")
+	}
+	if cfg.listen != "0.0.0.0:9000" {
+		t.Fatalf("listen = %q, want the address unchanged", cfg.listen)
+	}
+
+	// The two plain-HTTP flags conflict and must not silently pick one.
+	if _, err := loadConfig(func(k string) string {
+		switch k {
+		case "GORO_MASTER_KEY":
+			return key
+		case "GORO_HTTP_LOOPBACK":
+			return "1"
+		case "GORO_INSECURE_HTTP":
+			return "1"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("loadConfig accepted both GORO_HTTP_LOOPBACK and GORO_INSECURE_HTTP")
+	}
+}

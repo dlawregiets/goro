@@ -34,6 +34,7 @@ models to expose, then create an API key and point your harness at
 | `GORO_TLS_CERT`, `GORO_TLS_KEY` | unset | Use your own certificate instead of the self-signed one. Set both. |
 | `GORO_ADMIN_PASSWORD` | unset | First-run admin password. Unset means one is generated and printed once. |
 | `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy or during development. |
+| `GORO_INSECURE_HTTP=1` | off | Serve plain HTTP on any `GORO_LISTEN` address, including non-localhost. Only for networks you already trust (a private LAN or a container network); keys and prompts are unencrypted on the wire. Mutually exclusive with `GORO_HTTP_LOOPBACK`. |
 
 ## Roles
 
