@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/x509"
 	"io"
 	"net/http"
@@ -458,5 +459,36 @@ func TestRunResetAdminPassword(t *testing.T) {
 	}
 	if !adminUser.MustChangePassword {
 		t.Fatal("reset did not re-arm the forced change")
+	}
+}
+
+// TestLoadOrCreateCertRegeneratesWhenKeyIsMissing covers a half-deleted pair: the
+// certificate is useless without its key, so the pair is regenerated instead of
+// failing startup.
+func TestLoadOrCreateCertRegeneratesWhenKeyIsMissing(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := loadOrCreateCert(dir); err != nil {
+		t.Fatalf("first loadOrCreateCert: %v", err)
+	}
+	certBefore, err := os.ReadFile(filepath.Join(dir, certFileName))
+	if err != nil {
+		t.Fatalf("read cert: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, keyFileName)); err != nil {
+		t.Fatalf("remove key: %v", err)
+	}
+
+	if _, err := loadOrCreateCert(dir); err != nil {
+		t.Fatalf("loadOrCreateCert with the key missing: %v", err)
+	}
+	certAfter, err := os.ReadFile(filepath.Join(dir, certFileName))
+	if err != nil {
+		t.Fatalf("read regenerated cert: %v", err)
+	}
+	if bytes.Equal(certBefore, certAfter) {
+		t.Fatal("certificate not regenerated after its key was deleted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, keyFileName)); err != nil {
+		t.Fatalf("key not regenerated: %v", err)
 	}
 }

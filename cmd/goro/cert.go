@@ -29,8 +29,12 @@ func loadOrCreateCert(dir string) (tls.Certificate, error) {
 	certPath := filepath.Join(dir, certFileName)
 	keyPath := filepath.Join(dir, keyFileName)
 
+	// Both files must be there: a certificate without its key cannot serve, and
+	// is cheaper to regenerate than to explain.
 	if _, err := os.Stat(certPath); err == nil {
-		return loadCert(certPath, keyPath)
+		if _, err := os.Stat(keyPath); err == nil {
+			return loadCert(certPath, keyPath)
+		}
 	}
 
 	certPEM, keyPEM, err := generateSelfSigned()
