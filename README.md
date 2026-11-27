@@ -4,8 +4,7 @@ A self-hosted LLM API proxy. One OpenAI-compatible endpoint for your coding
 harnesses (Pi, OpenCode, anything OpenAI-compatible), backed by the upstream
 providers you configure, with per-request usage accounting.
 
-See `docs/superpowers/specs/2026-11-26-goro-design.md` for the design and
-`docs/superpowers/plans/2026-11-26-goro.md` for the build plan.
+See [`DESIGN.md`](DESIGN.md) for the requirements Goro was built against.
 
 ## Quick start
 
