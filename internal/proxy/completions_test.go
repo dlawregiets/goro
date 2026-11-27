@@ -1,0 +1,219 @@
+package proxy
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"goro/internal/storage"
+)
+
+// upstream is a fake OpenAI-compatible server that records what it received.
+type upstream struct {
+	*httptest.Server
+	gotBody   []byte
+	gotAuth   string
+	gotModel  string
+	status    int
+	respBody  string
+	callCount int
+}
+
+func newUpstream(t *testing.T, status int, respBody string) *upstream {
+	t.Helper()
+	u := &upstream{status: status, respBody: respBody}
+	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u.callCount++
+		body, _ := io.ReadAll(r.Body)
+		u.gotBody = body
+		u.gotAuth = r.Header.Get("Authorization")
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &req)
+		u.gotModel = req.Model
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(u.status)
+		_, _ = io.WriteString(w, u.respBody)
+	}))
+	t.Cleanup(u.Close)
+	return u
+}
+
+// addProvider registers an upstream provider with a sealed key.
+func (f *fixture) addProvider(t *testing.T, u *upstream) storage.Provider {
+	t.Helper()
+	sealed, err := f.p.cipher.Seal([]byte("sk-upstream"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p, err := f.db.CreateProvider("Upstream", "up", u.URL, "openai", sealed)
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	return p
+}
+
+func (f *fixture) post(t *testing.T, path, body string) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+f.key)
+	req.Header.Set("Content-Type", "application/json")
+	return http.DefaultClient.Do(req)
+}
+
+const completionBody = `{"model":"up/m","messages":[{"role":"user","content":"hi"}]}`
+
+const upstreamOK = `{"id":"chatcmpl-1","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":40,"prompt_tokens_details":{"cached_tokens":25}}}`
+
+func TestChatCompletionsForwardsAndAudits(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	p := f.addProvider(t, u)
+	m, err := f.db.CreateModel(p.ID, "m", "up/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6}); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", resp.StatusCode, body)
+	}
+	if string(body) != upstreamOK {
+		t.Fatalf("response body not passed through verbatim: %s", body)
+	}
+	if u.gotModel != "m" {
+		t.Fatalf("upstream model = %q, want m", u.gotModel)
+	}
+	if u.gotAuth != "Bearer sk-upstream" {
+		t.Fatalf("upstream Authorization = %q, want decrypted key", u.gotAuth)
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(requests))
+	}
+	r := requests[0]
+	if r.Alias != "up/m" || r.UpstreamModel != "m" || r.ModelID != m.ID || r.Status != 200 {
+		t.Fatalf("audit row = %+v", r)
+	}
+	if r.TokensIn != 100 || r.TokensOut != 40 || r.TokensCacheRead != 25 {
+		t.Fatalf("tokens = in %d/out %d/cache %d, want 100/40/25", r.TokensIn, r.TokensOut, r.TokensCacheRead)
+	}
+	wantCost := 75*1e-6 + 25*0.1e-6 + 40*2e-6
+	if r.Cost == nil {
+		t.Fatal("audit Cost = nil, want a value")
+	}
+	if diff := *r.Cost - wantCost; diff > 1e-12 || diff < -1e-12 {
+		t.Fatalf("audit Cost = %v, want %v", *r.Cost, wantCost)
+	}
+	if r.UserID == 0 || r.APIKeyID == 0 {
+		t.Fatalf("audit row missing user/key: %+v", r)
+	}
+}
+
+func TestChatCompletionsUnknownAlias(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	f.addProvider(t, u)
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+	var body errorBody
+	if err := json.UnmarshalRead(resp.Body, &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.Error.Code != "model_not_found" {
+		t.Fatalf("error code = %q, want model_not_found", body.Error.Code)
+	}
+	if u.callCount != 0 {
+		t.Fatalf("upstream called %d times, want 0", u.callCount)
+	}
+	if requests, _ := f.db.ListRequests(0, 10); len(requests) != 0 {
+		t.Fatalf("audit rows = %d, want 0 for an unrouted request", len(requests))
+	}
+}
+
+func TestChatCompletionsDisabledAlias(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	p := f.addProvider(t, u)
+	m, err := f.db.CreateModel(p.ID, "m", "up/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SetModelEnabled(m.ID, false); err != nil {
+		t.Fatalf("SetModelEnabled: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+	if u.callCount != 0 {
+		t.Fatalf("upstream called %d times, want 0", u.callCount)
+	}
+}
+
+func TestChatCompletionsUpstreamError(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusInternalServerError, `{"error":{"message":"upstream boom","type":"server_error"}}`)
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+	if !bytes.Contains(body, []byte("upstream boom")) {
+		t.Fatalf("body = %s, want upstream error passed through", body)
+	}
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(requests))
+	}
+	if requests[0].Status != 500 || requests[0].TokensIn != 0 || requests[0].TokensOut != 0 {
+		t.Fatalf("audit row = %+v", requests[0])
+	}
+}

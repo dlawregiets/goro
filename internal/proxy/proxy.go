@@ -28,6 +28,7 @@ func New(db *storage.DB, c *crypto.Cipher) *Proxy {
 func (p *Proxy) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/models", p.auth(http.HandlerFunc(p.listModels)))
+	mux.Handle("POST /v1/chat/completions", p.auth(http.HandlerFunc(p.chatCompletions)))
 	return mux
 }
 
@@ -57,6 +58,11 @@ func (p *Proxy) auth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxAPIKey, key)))
 	})
+}
+
+// upstreamURL joins a provider base URL with an API path.
+func upstreamURL(baseURL, path string) string {
+	return strings.TrimSuffix(baseURL, "/") + "/" + path
 }
 
 // apiKeyFrom returns the authenticated key stashed by auth.
