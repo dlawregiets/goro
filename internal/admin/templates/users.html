@@ -1,0 +1,39 @@
+{{define "users.html"}}{{template "header" .}}
+<h1>Users</h1>
+
+<div class="card">
+  <form class="row" method="post" action="/admin/users">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div><label for="username">Username</label><input id="username" name="username" type="text" required></div>
+    <div><label for="password">Password</label><input id="password" name="password" type="password" required></div>
+    <div><label for="role">Role</label>
+      <select id="role" name="role">
+        <option value="user">user</option>
+        <option value="admin">admin</option>
+      </select>
+    </div>
+    <button type="submit">Add user</button>
+  </form>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+</div>
+
+<table>
+  <thead><tr><th>Username</th><th>Role</th><th></th></tr></thead>
+  <tbody>
+  {{range .Data.Users}}
+    <tr>
+      <td>{{.Username}}</td>
+      <td>{{.Role}}</td>
+      <td>
+        {{if ne .Username $.User.Username}}
+        <form class="inline" method="post" action="/admin/users/{{.ID}}/delete">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button class="danger" type="submit">Delete</button>
+        </form>
+        {{else}}<span class="muted">current user</span>{{end}}
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{template "footer" .}}{{end}}

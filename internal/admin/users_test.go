@@ -1,0 +1,187 @@
+package admin
+
+import (
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"goro/internal/storage"
+)
+
+// addUser creates a user directly so tests can log in as a non-admin.
+func (f *fixture) addUser(t *testing.T, username, password, role string) storage.User {
+	t.Helper()
+	hash, err := bcryptHash(password)
+	if err != nil {
+		t.Fatalf("bcryptHash: %v", err)
+	}
+	u, err := f.db.CreateUser(username, hash, role)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	return u
+}
+
+func (f *fixture) body(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return string(b)
+}
+
+func TestUsersPageRequiresAdmin(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	f.addUser(t, "bob", "pw", "user")
+
+	adminSession := f.login(t, "admin", "pw")
+	if resp := f.get(t, "/admin/users", adminSession); resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		t.Fatalf("admin /admin/users status = %d, want 200", resp.StatusCode)
+	} else {
+		resp.Body.Close()
+	}
+
+	userSession := f.login(t, "bob", "pw")
+	resp := f.get(t, "/admin/users", userSession)
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("regular user /admin/users status = %d, want 403; body %s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, "bob") && strings.Contains(body, "<table") {
+		t.Fatal("regular user received the user list")
+	}
+
+	token := f.csrfFromGET(t, "/", userSession)
+	resp2 := f.post(t, "/admin/users", url.Values{
+		"csrf_token": {token}, "username": {"eve"}, "password": {"pw"}, "role": {"admin"},
+	}, userSession)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusForbidden {
+		t.Fatalf("regular user create status = %d, want 403", resp2.StatusCode)
+	}
+	if _, err := f.db.UserByUsername("eve"); err == nil {
+		t.Fatal("regular user created an account")
+	}
+}
+
+func TestAdminCreatesAndDeletesUsers(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	adminSession := f.login(t, "admin", "pw")
+	token := f.csrfFromGET(t, "/admin/users", adminSession)
+
+	resp := f.post(t, "/admin/users", url.Values{
+		"csrf_token": {token}, "username": {"carol"}, "password": {"carol-pw"}, "role": {"user"},
+	}, adminSession)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create user status = %d, want 303; body %s", resp.StatusCode, f.body(t, resp))
+	}
+
+	carol, err := f.db.UserByUsername("carol")
+	if err != nil {
+		t.Fatalf("UserByUsername carol: %v", err)
+	}
+	if carol.Role != "user" || carol.PasswordHash == "carol-pw" {
+		t.Fatalf("carol = %+v", carol)
+	}
+
+	// Duplicate usernames are rejected with a re-rendered form.
+	resp2 := f.post(t, "/admin/users", url.Values{
+		"csrf_token": {token}, "username": {"carol"}, "password": {"x"}, "role": {"user"},
+	}, adminSession)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("duplicate status = %d, want 400", resp2.StatusCode)
+	}
+
+	resp3 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/delete", url.Values{"csrf_token": {token}}, adminSession)
+	defer resp3.Body.Close()
+	if resp3.StatusCode != http.StatusSeeOther {
+		t.Fatalf("delete status = %d, want 303", resp3.StatusCode)
+	}
+	if _, err := f.db.UserByUsername("carol"); err == nil {
+		t.Fatal("user still exists after delete")
+	}
+}
+
+func TestKeysAreScopedToTheirOwner(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	bob := f.addUser(t, "bob", "pw", "user")
+
+	adminSession := f.login(t, "admin", "pw")
+	adminToken := f.csrfFromGET(t, "/keys", adminSession)
+	resp := f.post(t, "/keys", url.Values{"csrf_token": {adminToken}, "name": {"admin-laptop"}}, adminSession)
+	plaintext := f.body(t, resp)
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create key status = %d; body %s", resp.StatusCode, plaintext)
+	}
+	if !strings.Contains(plaintext, "goro-") {
+		t.Fatalf("plaintext key not shown once: %s", plaintext)
+	}
+
+	adminKeys, err := f.db.ListAPIKeys(0)
+	if err != nil || len(adminKeys) != 1 {
+		t.Fatalf("keys = %v, %v", adminKeys, err)
+	}
+	adminKey := adminKeys[0]
+
+	// The plaintext must not be recoverable from the page afterwards.
+	listPage := f.body(t, f.get(t, "/keys", adminSession))
+	if idx := strings.Index(listPage, "goro-"); idx >= 0 {
+		t.Fatalf("key list shows a plaintext key: %s", listPage[idx:idx+20])
+	}
+
+	// Bob sees no keys of his own and cannot revoke the admin's key.
+	bobSession := f.login(t, "bob", "pw")
+	bobPage := f.body(t, f.get(t, "/keys", bobSession))
+	if strings.Contains(bobPage, "admin-laptop") {
+		t.Fatal("bob sees the admin's key")
+	}
+
+	bobToken := f.csrfFromGET(t, "/", bobSession)
+	revoke := f.post(t, "/keys/"+itoa(adminKey.ID)+"/revoke", url.Values{"csrf_token": {bobToken}}, bobSession)
+	defer revoke.Body.Close()
+	if revoke.StatusCode != http.StatusNotFound {
+		t.Fatalf("cross-user revoke status = %d, want 404", revoke.StatusCode)
+	}
+	if keys, _ := f.db.ListAPIKeys(bob.ID); len(keys) != 0 {
+		t.Fatalf("bob's keys = %v", keys)
+	}
+
+	// The admin's key is still active.
+	if _, err := f.db.LookupAPIKey(strings.TrimSpace(extractKey(plaintext))); err != nil {
+		t.Fatalf("admin key no longer valid: %v", err)
+	}
+
+	// Bob can revoke his own key.
+	bobToken2 := f.csrfFromGET(t, "/keys", bobSession)
+	created := f.body(t, f.post(t, "/keys", url.Values{"csrf_token": {bobToken2}, "name": {"bob-key"}}, bobSession))
+	bobKeys, err := f.db.ListAPIKeys(bob.ID)
+	if err != nil || len(bobKeys) != 1 {
+		t.Fatalf("bob keys = %v, %v", bobKeys, err)
+	}
+	bobToken3 := f.csrfFromGET(t, "/keys", bobSession)
+	own := f.post(t, "/keys/"+itoa(bobKeys[0].ID)+"/revoke", url.Values{"csrf_token": {bobToken3}}, bobSession)
+	defer own.Body.Close()
+	if own.StatusCode != http.StatusSeeOther {
+		t.Fatalf("own revoke status = %d, want 303", own.StatusCode)
+	}
+	if keys, _ := f.db.ListAPIKeys(bob.ID); len(keys) != 1 || keys[0].RevokedAt == nil {
+		t.Fatalf("bob key not revoked: %v", keys)
+	}
+	_ = created
+}

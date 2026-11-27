@@ -1,0 +1,46 @@
+{{define "keys.html"}}{{template "header" .}}
+<h1>My API keys</h1>
+<p class="muted">Point your harness at this endpoint with one of these keys. The plaintext is shown once, at creation.</p>
+
+<div class="card">
+  <form class="row" hx-post="/keys" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div><label for="name">Key name</label><input id="name" name="name" type="text" placeholder="laptop" required></div>
+    <button type="submit">Create key</button>
+  </form>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+</div>
+
+<div id="keys-panel">{{template "keys-panel" .}}</div>
+{{template "footer" .}}{{end}}
+
+{{define "keys-panel"}}
+{{if .Data.Plaintext}}
+<div class="card">
+  <p class="ok">New key created. Copy it now — it will not be shown again.</p>
+  <p><code class="key">{{.Data.Plaintext}}</code></p>
+</div>
+{{end}}
+<table>
+  <thead><tr><th>Name</th><th>Created</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {{range .Data.Keys}}
+    <tr>
+      <td>{{.Name}}</td>
+      <td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td>
+      <td>{{if .RevokedAt}}<span class="muted">revoked</span>{{else}}<span class="ok">active</span>{{end}}</td>
+      <td>
+        {{if not .RevokedAt}}
+        <form class="inline" hx-post="/keys/{{.ID}}/revoke" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys/{{.ID}}/revoke">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button class="danger" type="submit">Revoke</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="4" class="muted">No keys yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
