@@ -73,6 +73,9 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("POST /logout", a.requireUser(http.HandlerFunc(a.logout)))
 	mux.Handle("GET /", a.requireUser(http.HandlerFunc(a.dashboard)))
 
+	mux.Handle("GET /account", a.requireUser(http.HandlerFunc(a.accountPage)))
+	mux.Handle("POST /account/password", a.requireUser(http.HandlerFunc(a.changePassword)))
+
 	mux.Handle("GET /audit", a.requireUser(http.HandlerFunc(a.auditPage)))
 
 	mux.Handle("GET /keys", a.requireUser(http.HandlerFunc(a.keysPage)))
@@ -81,13 +84,17 @@ func (a *Admin) Handler() http.Handler {
 
 	mux.Handle("GET /admin/users", a.requireAdmin(http.HandlerFunc(a.usersPage)))
 	mux.Handle("POST /admin/users", a.requireAdmin(http.HandlerFunc(a.createUser)))
+	mux.Handle("POST /admin/users/{id}/password", a.requireAdmin(http.HandlerFunc(a.resetUserPassword)))
 	mux.Handle("POST /admin/users/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteUser)))
 
 	mux.Handle("GET /admin/providers", a.requireAdmin(http.HandlerFunc(a.providersPage)))
 	mux.Handle("POST /admin/providers", a.requireAdmin(http.HandlerFunc(a.createProvider)))
+	mux.Handle("GET /admin/providers/{id}/edit", a.requireAdmin(http.HandlerFunc(a.editProviderPage)))
+	mux.Handle("POST /admin/providers/{id}", a.requireAdmin(http.HandlerFunc(a.updateProvider)))
 	mux.Handle("POST /admin/providers/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteProvider)))
 	mux.Handle("GET /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.providerModelsPage)))
 	mux.Handle("POST /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.createModel)))
+	mux.Handle("POST /admin/models/{id}/allowlist", a.requireAdmin(http.HandlerFunc(a.setModelAllowlist)))
 	mux.Handle("POST /admin/models/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleModel)))
 	mux.Handle("POST /admin/models/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteModel)))
 	return mux

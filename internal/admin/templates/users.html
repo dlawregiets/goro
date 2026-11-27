@@ -25,6 +25,11 @@
       <td>{{.Username}}</td>
       <td>{{.Role}}</td>
       <td>
+        <form class="inline" method="post" action="/admin/users/{{.ID}}/password">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input name="password" type="password" placeholder="new password" minlength="8" size="14" required>
+          <button class="secondary" type="submit">Reset</button>
+        </form>
         {{if ne .Username $.User.Username}}
         <form class="inline" method="post" action="/admin/users/{{.ID}}/delete">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">

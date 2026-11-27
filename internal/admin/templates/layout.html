@@ -48,7 +48,7 @@ code.key { background:#f3f4f6; padding:.15rem .35rem; border-radius:3px; word-br
     <a href="/admin/users" {{if eq .Active "users"}}class="active"{{end}}>Users</a>
     {{end}}
   </nav>
-  <span class="muted">{{.User.Username}}</span>
+  <a href="/account" {{if eq .Active "account"}}class="active"{{end}}>{{.User.Username}}</a>
   <form class="inline" method="post" action="/logout">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <button class="secondary" type="submit">Log out</button>

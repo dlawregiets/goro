@@ -1,0 +1,22 @@
+{{define "provider-edit.html"}}{{template "header" .}}
+<p class="muted"><a href="/admin/providers">&larr; Providers</a></p>
+<h1>Edit {{.Data.Name}}</h1>
+
+<div class="card">
+  <form class="row" method="post" action="/admin/providers/{{.Data.ID}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div><label for="name">Name</label><input id="name" name="name" type="text" value="{{.Data.Name}}" required></div>
+    <div><label for="slug">Slug</label><input id="slug" name="slug" type="text" value="{{.Data.Slug}}" required></div>
+    <div><label for="base_url">Base URL</label><input id="base_url" name="base_url" type="url" size="34" value="{{.Data.BaseURL}}" required></div>
+    <div><label for="kind">Kind</label>
+      <select id="kind" name="kind">
+        <option value="openai" {{if eq .Data.Kind "openai"}}selected{{end}}>openai</option>
+        <option value="openrouter" {{if eq .Data.Kind "openrouter"}}selected{{end}}>openrouter</option>
+      </select>
+    </div>
+    <div><label for="api_key">New API key</label><input id="api_key" name="api_key" type="password" placeholder="leave blank to keep the current key"></div>
+    <button type="submit">Save</button>
+  </form>
+  <p class="muted">Leaving the key blank keeps the stored key. Changing the slug does not rename existing aliases.</p>
+</div>
+{{template "footer" .}}{{end}}

@@ -63,6 +63,15 @@ func (db *DB) ListUsers() ([]User, error) {
 	return users, rows.Err()
 }
 
+// SetPasswordHash replaces a user's password hash.
+func (db *DB) SetPasswordHash(id int64, hash string) error {
+	res, err := db.sql.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, hash, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
 // DeleteUser removes a user and, by cascade, their keys, sessions and requests.
 func (db *DB) DeleteUser(id int64) error {
 	res, err := db.sql.Exec(`DELETE FROM users WHERE id = ?`, id)

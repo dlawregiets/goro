@@ -19,11 +19,13 @@ import (
 type sseUpstream struct {
 	*httptest.Server
 
-	mu          sync.Mutex
-	bodies      []string
-	rejectOpts  bool // reject stream_options with 400
-	rejectOther bool // reject with an unrelated 400
-	slow        bool // emit slowly so the client can disconnect
+	mu                 sync.Mutex
+	bodies             []string
+	rejectOpts         bool // reject stream_options with 400
+	rejectOther        bool // reject with an unrelated 400
+	slow               bool // emit slowly so the client can disconnect
+	crlf               bool // terminate SSE lines with CRLF
+	usageOnFinalChoice bool // attach usage to the last choice-bearing chunk
 }
 
 func newSSEUpstream(t *testing.T) *sseUpstream {
@@ -34,6 +36,7 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		u.mu.Lock()
 		u.bodies = append(u.bodies, string(body))
 		rejectOpts, rejectOther, slow := u.rejectOpts, u.rejectOther, u.slow
+		crlf, usageOnFinalChoice := u.crlf, u.usageOnFinalChoice
 		u.mu.Unlock()
 
 		var payload struct {
@@ -67,9 +70,16 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 			events = append(events,
 				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":40,\"prompt_tokens_details\":{\"cached_tokens\":25}}}\n\n")
 		}
+		if usageOnFinalChoice {
+			// The final choice-bearing chunk carries usage; no usage-only chunk.
+			events[len(events)-1] = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":40}}\n\n"
+		}
 		events = append(events, "data: [DONE]\n\n")
 
 		for _, event := range events {
+			if crlf {
+				event = strings.ReplaceAll(event, "\n", "\r\n")
+			}
 			if _, err := io.WriteString(w, event); err != nil {
 				return
 			}
@@ -313,5 +323,83 @@ func TestStreamForwardedChunksMatchUpstreamBytes(t *testing.T) {
 	got, _ := f.streamGet(t, streamBody)
 	if !bytes.Contains([]byte(got), []byte(`{"choices":[{"index":0,"delta":{"content":"he"}}]}`)) {
 		t.Fatalf("content chunk bytes were rewritten: %q", got)
+	}
+}
+
+// TestStreamEventFraming pins the exact bytes a spec-compliant SSE client must
+// receive: each event ends with a blank line, and stripping must not merge
+// events.
+func TestStreamEventFraming(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	f.addSSEModel(t, u)
+
+	got, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d", status)
+	}
+
+	want := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"he\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"llo\"}}]}\n\n" +
+		"data: [DONE]\n\n"
+	if got != want {
+		t.Fatalf("stream framing wrong\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// TestStreamCRLFUpstream covers upstreams that terminate lines with CRLF.
+func TestStreamCRLFUpstream(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	f.addSSEModel(t, u)
+	u.mu.Lock()
+	u.crlf = true
+	u.mu.Unlock()
+
+	got, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d", status)
+	}
+	want := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"he\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"llo\"}}]}\n\n" +
+		"data: [DONE]\n\n"
+	if got != want {
+		t.Fatalf("CRLF stream framing wrong\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// TestStreamCapturesUsageOnContentChunk covers upstreams that attach usage to
+// the final chunk that still carries choices.
+func TestStreamCapturesUsageOnContentChunk(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	m := f.addSSEModel(t, u)
+	u.mu.Lock()
+	u.usageOnFinalChoice = true
+	u.mu.Unlock()
+
+	got, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d", status)
+	}
+	// The chunk carries content, so it passes through byte-for-byte: Goro only
+	// strips the usage-only chunk it caused.
+	if !strings.Contains(got, `"finish_reason":"stop"`) {
+		t.Fatalf("content chunk was rewritten: %q", got)
+	}
+	if strings.Count(got, `"usage"`) != 1 {
+		t.Fatalf("stream framing disturbed the chunk: %q", got)
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(requests))
+	}
+	r := requests[0]
+	if r.ModelID != m.ID || r.TokensIn != 100 || r.TokensOut != 40 {
+		t.Fatalf("audit row did not capture usage from a choice-bearing chunk: %+v", r)
 	}
 }

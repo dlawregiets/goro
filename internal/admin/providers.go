@@ -97,6 +97,109 @@ func validateProvider(name, slug, baseURL, kind, apiKey string) string {
 	return ""
 }
 
+// editProviderPage renders the edit form for one provider.
+func (a *Admin) editProviderPage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown provider.")
+		return
+	}
+	provider, err := a.db.ProviderByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown provider.")
+		return
+	}
+	user, _ := userFrom(r)
+	a.render(w, http.StatusOK, "provider-edit.html", viewData{
+		User:   user,
+		CSRF:   a.csrfToken(sessionToken(r)),
+		Active: "providers",
+		Data:   provider,
+	})
+}
+
+// updateProvider rewrites a provider, re-sealing its key only when a new one was
+// supplied. Models and price snapshots are untouched.
+func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown provider.")
+		return
+	}
+	provider, err := a.db.ProviderByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown provider.")
+		return
+	}
+
+	name := formValue(r, "name")
+	slug := formValue(r, "slug")
+	baseURL := formValue(r, "base_url")
+	kind := formValue(r, "kind")
+	apiKey := formValue(r, "api_key")
+
+	if msg := validateProvider(name, slug, baseURL, kind, "unchanged"); msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+
+	provider.Name = name
+	provider.Slug = slug
+	provider.BaseURL = strings.TrimSuffix(baseURL, "/")
+	provider.Kind = kind
+	if apiKey != "" {
+		sealed, err := a.cipher.Seal([]byte(apiKey))
+		if err != nil {
+			a.renderProviders(w, http.StatusInternalServerError, r, "Cannot encrypt the API key.")
+			return
+		}
+		provider.APIKeyEnc = sealed
+	}
+
+	if err := a.db.UpdateProvider(provider); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "That slug is already in use.")
+		return
+	}
+	http.Redirect(w, r, "/admin/providers", http.StatusSeeOther)
+}
+
+// setModelAllowlist replaces an exposed model's upstream provider allowlist.
+func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	model, err := a.db.ModelByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	if err := a.db.SetModelAllowlist(id, parseAllowlist(r.PostForm["allowlist"])); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the allowlist.")
+		return
+	}
+	http.Redirect(w, r, "/admin/providers/"+itoa(model.ProviderID)+"/models", http.StatusSeeOther)
+}
+
+// parseAllowlist accepts both repeated form values (checkboxes) and one
+// comma-separated field (the edit form), trimming blanks.
+func parseAllowlist(values []string) []string {
+	var out []string
+	for _, value := range values {
+		for slug := range strings.SplitSeq(value, ",") {
+			if slug = strings.TrimSpace(slug); slug != "" {
+				out = append(out, slug)
+			}
+		}
+	}
+	return out
+}
+
 // createProvider seals the key and stores the provider.
 func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 	name := formValue(r, "name")
@@ -179,6 +282,7 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 
 	if models, err := catalog.ListModels(r.Context(), provider.BaseURL, string(apiKey)); err == nil {
 		data.Upstream = models
+		a.refreshPrices(data.Models, models)
 	} else if data.Err == "" {
 		data.Err = "Cannot reach the provider's model list: " + err.Error()
 	}
@@ -198,6 +302,23 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 		Error:  data.Err,
 		Data:   data,
 	})
+}
+
+// refreshPrices records a new price snapshot for any exposed model whose
+// upstream pricing changed. SavePrices is a no-op when nothing changed, so this
+// keeps the audit trail current without writing duplicates.
+func (a *Admin) refreshPrices(exposed []storage.Model, upstream []catalog.UpstreamModel) {
+	for _, m := range exposed {
+		for _, u := range upstream {
+			if u.ID != m.UpstreamID {
+				continue
+			}
+			if err := a.db.SavePrices(m.ID, u.Prices); err != nil {
+				log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
+			}
+			break
+		}
+	}
 }
 
 // createModel exposes an upstream model under an alias, snapshotting its prices.
@@ -224,7 +345,7 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 		a.renderModels(w, http.StatusBadRequest, r, provider, "Malformed form submission.", "")
 		return
 	}
-	allowlist := r.PostForm["allowlist"]
+	allowlist := parseAllowlist(r.PostForm["allowlist"])
 
 	model, err := a.db.CreateModel(provider.ID, upstreamID, alias, allowlist)
 	if err != nil {

@@ -11,8 +11,8 @@ import (
 	"goro/internal/storage"
 )
 
-// streamCopy forwards SSE events as they arrive, capturing usage from the
-// usage-only chunk. That chunk is dropped unless the client asked for it.
+// streamCopy forwards SSE events as they arrive, capturing usage from any chunk
+// that carries it. A usage-only chunk is dropped unless the client asked for it.
 func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (usage, bool) {
 	var (
 		got     usage
@@ -23,28 +23,35 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 	)
 	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
 
-	flushEvent := func() {
+	// flushEvent writes one event followed by the blank line that terminates it.
+	// SSE clients dispatch an event only on that blank line.
+	flushEvent := func() bool {
 		raw := event.String()
 		event.Reset()
 		if raw == "" {
-			return
+			return true
 		}
-		if u, ok := usageOnlyChunk(raw); ok {
+		if u, hasUsage, usageOnly := streamChunk(raw); hasUsage {
 			got, found = u, true
-			if !clientWantsUsage {
-				return
+			if usageOnly && !clientWantsUsage {
+				return true
 			}
 		}
-		if _, err := io.WriteString(w, raw); err != nil {
-			return
+		if _, err := io.WriteString(w, raw+"\n"); err != nil {
+			return false
 		}
 		_ = rc.Flush()
+		return true
 	}
 
 	for scanner.Scan() {
-		line := scanner.Text()
+		// Upstreams may terminate lines with CRLF; the blank line must still be
+		// recognised.
+		line := strings.TrimSuffix(scanner.Text(), "\r")
 		if line == "" {
-			flushEvent()
+			if !flushEvent() {
+				return got, found
+			}
 			continue
 		}
 		event.WriteString(line)
@@ -54,27 +61,21 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 	return got, found
 }
 
-// usageOnlyChunk reports whether an SSE event is the usage-bearing final chunk
-// (usage present, no choices) and returns its token counts.
-func usageOnlyChunk(event string) (usage, bool) {
+// streamChunk reports the usage carried by an SSE event and whether the chunk is
+// the usage-only terminator (usage present, no choices).
+func streamChunk(event string) (usage, bool, bool) {
 	payload, ok := strings.CutPrefix(strings.TrimSpace(event), "data: ")
-	if !ok {
-		return usage{}, false
-	}
-	if payload == "[DONE]" {
-		return usage{}, false
+	if !ok || !strings.Contains(payload, `"usage"`) {
+		return usage{}, false, false
 	}
 	var chunk struct {
-		Choices []struct{} `json:"choices"`
-		Usage   any        `json:"usage"`
+		Choices []struct{}   `json:"choices"`
+		Usage   *usageFields `json:"usage"`
 	}
-	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-		return usage{}, false
+	if err := json.Unmarshal([]byte(payload), &chunk); err != nil || chunk.Usage == nil {
+		return usage{}, false, false
 	}
-	if len(chunk.Choices) != 0 || chunk.Usage == nil {
-		return usage{}, false
-	}
-	return extractUsage([]byte(payload))
+	return chunk.Usage.usage(), true, len(chunk.Choices) == 0
 }
 
 // stream performs the streaming call, including the stream_options compat
@@ -98,6 +99,8 @@ func (p *Proxy) stream(w http.ResponseWriter, r *http.Request, model storage.Mod
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	// Reverse proxies buffer responses by default; SSE needs them not to.
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(resp.StatusCode)
 
 	u, _ := streamCopy(w, resp.Body, !injected)
@@ -118,10 +121,11 @@ func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.
 					defer retry.Body.Close()
 					w.Header().Set("Content-Type", "text/event-stream")
 					w.Header().Set("Cache-Control", "no-cache")
+					w.Header().Set("X-Accel-Buffering", "no")
 					w.WriteHeader(retry.StatusCode)
 					u, _ := streamCopy(w, retry.Body, false)
-					// Usage is unavailable: the upstream call carried no
-					// stream_options. Record the request with zero tokens.
+					// Usage may be absent: the upstream call carried no
+					// stream_options, so nothing forced a usage chunk.
 					p.audit(key, model, u, nil, start, retry.StatusCode, "")
 					return
 				}

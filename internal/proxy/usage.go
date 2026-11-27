@@ -13,18 +13,37 @@ type usage struct {
 	CacheRead int
 }
 
-// usagePayload covers the field names used by OpenAI, DeepSeek and OpenRouter.
+// usageFields covers the token fields reported by OpenAI, DeepSeek and
+// OpenRouter.
+type usageFields struct {
+	PromptTokens         int `json:"prompt_tokens"`
+	CompletionTokens     int `json:"completion_tokens"`
+	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
+	PromptTokensDetails  *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	// OpenRouter reports cache reads here.
+	CacheReadInputTokens int `json:"cache_read_input_tokens"`
+}
+
+// usage converts the wire form to token counts, preferring the most specific
+// cache-read field the upstream sent.
+func (f usageFields) usage() usage {
+	u := usage{In: f.PromptTokens, Out: f.CompletionTokens}
+	switch {
+	case f.PromptTokensDetails != nil && f.PromptTokensDetails.CachedTokens > 0:
+		u.CacheRead = f.PromptTokensDetails.CachedTokens
+	case f.PromptCacheHitTokens > 0:
+		u.CacheRead = f.PromptCacheHitTokens
+	default:
+		u.CacheRead = f.CacheReadInputTokens
+	}
+	return u
+}
+
+// usagePayload is the envelope of a non-streaming response body.
 type usagePayload struct {
-	Usage *struct {
-		PromptTokens         int `json:"prompt_tokens"`
-		CompletionTokens     int `json:"completion_tokens"`
-		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
-		PromptTokensDetails  *struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details"`
-		// OpenRouter reports cache reads here.
-		CacheReadInputTokens int `json:"cache_read_input_tokens"`
-	} `json:"usage"`
+	Usage *usageFields `json:"usage"`
 }
 
 // extractUsage reads token counts from a response body or stream chunk.
@@ -33,16 +52,7 @@ func extractUsage(body []byte) (usage, bool) {
 	if err := json.Unmarshal(body, &payload); err != nil || payload.Usage == nil {
 		return usage{}, false
 	}
-	u := usage{In: payload.Usage.PromptTokens, Out: payload.Usage.CompletionTokens}
-	switch {
-	case payload.Usage.PromptTokensDetails != nil && payload.Usage.PromptTokensDetails.CachedTokens > 0:
-		u.CacheRead = payload.Usage.PromptTokensDetails.CachedTokens
-	case payload.Usage.PromptCacheHitTokens > 0:
-		u.CacheRead = payload.Usage.PromptCacheHitTokens
-	default:
-		u.CacheRead = payload.Usage.CacheReadInputTokens
-	}
-	return u, true
+	return payload.Usage.usage(), true
 }
 
 // costOf prices a request from a snapshot, returning nil when the upstream

@@ -11,7 +11,16 @@
     <tr>
       <td><code>{{.Alias}}</code></td>
       <td class="muted">{{.UpstreamID}}</td>
-      <td class="muted">{{if .Allowlist}}{{range .Allowlist}}<code>{{.}}</code> {{end}}{{else}}any{{end}}</td>
+      <td class="muted">
+        {{if eq $.Data.Provider.Kind "openrouter"}}
+        <form method="post" action="/admin/models/{{.ID}}/allowlist">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input name="allowlist" type="text" size="22" placeholder="any provider" value="{{range .Allowlist}}{{.}},{{end}}">
+          <button class="secondary" type="submit">Set</button>
+        </form>
+        <span class="muted">comma-separated provider slugs</span>
+        {{else}}{{if .Allowlist}}{{range .Allowlist}}<code>{{.}}</code> {{end}}{{else}}any{{end}}{{end}}
+      </td>
       <td>{{if .Enabled}}<span class="ok">enabled</span>{{else}}<span class="muted">disabled</span>{{end}}</td>
       <td>
         <form class="inline" method="post" action="/admin/models/{{.ID}}/toggle">

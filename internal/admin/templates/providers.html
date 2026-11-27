@@ -31,6 +31,7 @@
       <td>{{.Models}}</td>
       <td>
         <a href="/admin/providers/{{.ID}}/models">Models</a>
+        <a href="/admin/providers/{{.ID}}/edit">Edit</a>
         <form class="inline" method="post" action="/admin/providers/{{.ID}}/delete">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="danger" type="submit">Delete</button>

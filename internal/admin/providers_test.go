@@ -5,10 +5,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"goro/internal/storage"
 )
+
+// storagePrices builds a price snapshot with only the prompt price set.
+func storagePrices(prompt float64) storage.Prices {
+	return storage.Prices{Prompt: prompt}
+}
 
 // catalogServer fakes an OpenRouter-shaped upstream: /models plus per-model
 // endpoints with prices and throughput.
@@ -302,4 +310,230 @@ func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 	if providers, _ := f.db.ListProviders(); len(providers) != 1 {
 		t.Fatalf("providers = %d, want 1 (regular user must not add or delete)", len(providers))
 	}
+}
+
+// TestEditProviderRotatesKey proves a provider's key and base URL can change
+// without losing its models or price snapshots.
+func TestEditProviderRotatesKey(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk-old"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+
+	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storagePrices(0.000001)); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+
+	editPage := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/edit", session))
+	if !strings.Contains(editPage, "OpenRouter") || !strings.Contains(editPage, `action="/admin/providers/`+itoa(p.ID)+`"`) {
+		t.Fatalf("edit page is missing the provider form: %s", editPage)
+	}
+
+	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID), url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter EU"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk-new"},
+	}, session)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("edit status = %d, want 303; body %s", resp2.StatusCode, f.body(t, resp2))
+	}
+
+	updated, err := f.db.ProviderByID(p.ID)
+	if err != nil {
+		t.Fatalf("ProviderByID: %v", err)
+	}
+	if updated.Name != "OpenRouter EU" {
+		t.Fatalf("name = %q, want the edited value", updated.Name)
+	}
+	plaintext, err := f.admin.cipher.Open(updated.APIKeyEnc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if string(plaintext) != "sk-new" {
+		t.Fatalf("key = %q, want the rotated key", plaintext)
+	}
+
+	// Models and prices survive the edit.
+	if _, err := f.db.ModelByAlias("openrouter/deepseek"); err != nil {
+		t.Fatalf("model lost on edit: %v", err)
+	}
+	if prices, _ := f.db.PricesAt(m.ID, time.Now().UTC()); prices.Prompt == 0 {
+		t.Fatal("price snapshot lost on edit")
+	}
+}
+
+// TestEditProviderKeepsKeyWhenBlank proves an empty key field leaves the stored
+// key untouched.
+func TestEditProviderKeepsKeyWhenBlank(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Up"}, "slug": {"up"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-keep"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+
+	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID), url.Values{
+		"csrf_token": {token}, "name": {"Up 2"}, "slug": {"up"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {""},
+	}, session)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("edit status = %d, want 303", resp2.StatusCode)
+	}
+
+	updated, _ := f.db.ProviderByID(p.ID)
+	plaintext, err := f.admin.cipher.Open(updated.APIKeyEnc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if string(plaintext) != "sk-keep" {
+		t.Fatalf("key = %q, want the original key kept", plaintext)
+	}
+}
+
+// TestSetModelAllowlistFromUI covers changing an exposed model's provider
+// allowlist without deleting the alias.
+func TestSetModelAllowlistFromUI(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp2 := f.post(t, "/admin/models/"+itoa(m.ID)+"/allowlist", url.Values{
+		"csrf_token": {token}, "allowlist": {"deepinfra"},
+	}, session)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("allowlist status = %d, want 303", resp2.StatusCode)
+	}
+
+	got, err := f.db.ModelByAlias("openrouter/deepseek")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if len(got.Allowlist) != 1 || got.Allowlist[0] != "deepinfra" {
+		t.Fatalf("allowlist = %v, want [deepinfra]", got.Allowlist)
+	}
+}
+
+// TestSetModelAllowlistAcceptsCommaSeparated covers the single text field the
+// models page renders.
+func TestSetModelAllowlistAcceptsCommaSeparated(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	m, err := f.db.CreateModel(providers[0].ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp2 := f.post(t, "/admin/models/"+itoa(m.ID)+"/allowlist", url.Values{
+		"csrf_token": {token}, "allowlist": {" deepinfra, streamlake,"},
+	}, session)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", resp2.StatusCode)
+	}
+
+	got, _ := f.db.ModelByAlias("openrouter/deepseek")
+	if len(got.Allowlist) != 2 || got.Allowlist[0] != "deepinfra" || got.Allowlist[1] != "streamlake" {
+		t.Fatalf("allowlist = %v, want [deepinfra streamlake]", got.Allowlist)
+	}
+}
+
+// TestModelsPagePersistsPriceChanges proves a price change reported by the
+// upstream is snapshotted on the next visit, with the old price still in effect
+// for earlier requests.
+func TestModelsPagePersistsPriceChanges(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Up"}, "slug": {"up"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+
+	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID)+"/models", url.Values{
+		"csrf_token": {token}, "upstream_id": {"deepseek/deepseek-chat"}, "alias": {"up/deepseek"},
+	}, session)
+	resp2.Body.Close()
+	m, err := f.db.ModelByAlias("up/deepseek")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	before := time.Now().UTC()
+
+	// The upstream doubles its prices, then the admin opens the models page.
+	upstream.Config.Handler = priceyCatalog(t, 0.000000512)
+	time.Sleep(2 * time.Millisecond)
+	f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session).Body.Close()
+
+	after := time.Now().UTC()
+	old, err := f.db.PricesAt(m.ID, before)
+	if err != nil {
+		t.Fatalf("PricesAt(before): %v", err)
+	}
+	if old.Prompt != 0.000000256 {
+		t.Fatalf("historical price = %v, want the original 2.56e-07", old.Prompt)
+	}
+	now, err := f.db.PricesAt(m.ID, after)
+	if err != nil {
+		t.Fatalf("PricesAt(after): %v", err)
+	}
+	if now.Prompt != 0.000000512 {
+		t.Fatalf("current price = %v, want the refreshed 5.12e-07", now.Prompt)
+	}
+}
+
+// priceyCatalog returns a handler serving a catalog with an overridden price.
+func priceyCatalog(t *testing.T, prompt float64) http.Handler {
+	t.Helper()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"deepseek/deepseek-chat","context_length":163840,
+			"pricing":{"prompt":"`+strconv.FormatFloat(prompt, 'g', -1, 64)+`","completion":"0.000000712"}}]}`)
+	})
 }
