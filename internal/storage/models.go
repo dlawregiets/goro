@@ -1,0 +1,173 @@
+package storage
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Prices are USD per token. A zero field means the upstream did not report it.
+type Prices struct {
+	Prompt     float64
+	Completion float64
+	CacheRead  float64
+}
+
+// Model is an upstream model exposed to clients under an alias.
+type Model struct {
+	ID         int64
+	ProviderID int64
+	UpstreamID string
+	Alias      string
+	Enabled    bool
+	Allowlist  []string // nil means every upstream provider is allowed
+}
+
+// CreateModel exposes an upstream model under a client-facing alias.
+func (db *DB) CreateModel(providerID int64, upstreamID, alias string, allowlist []string) (Model, error) {
+	encoded, err := encodeAllowlist(allowlist)
+	if err != nil {
+		return Model{}, err
+	}
+	res, err := db.sql.Exec(
+		`INSERT INTO models (provider_id, upstream_id, alias, enabled, allowlist) VALUES (?, ?, ?, 1, ?)`,
+		providerID, upstreamID, alias, encoded)
+	if err != nil {
+		return Model{}, fmt.Errorf("create model %q: %w", alias, err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Model{}, err
+	}
+	return Model{ID: id, ProviderID: providerID, UpstreamID: upstreamID, Alias: alias, Enabled: true, Allowlist: allowlist}, nil
+}
+
+// ModelByAlias resolves a client-facing alias.
+func (db *DB) ModelByAlias(alias string) (Model, error) {
+	return scanModel(db.sql.QueryRow(
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist FROM models WHERE alias = ?`,
+		alias))
+}
+
+// ListModels returns all models, or only enabled ones.
+func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
+	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist FROM models`
+	if enabledOnly {
+		query += ` WHERE enabled = 1`
+	}
+	query += ` ORDER BY alias`
+
+	rows, err := db.sql.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var models []Model
+	for rows.Next() {
+		m, err := scanModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		models = append(models, m)
+	}
+	return models, rows.Err()
+}
+
+// SetModelEnabled turns an alias on or off.
+func (db *DB) SetModelEnabled(id int64, enabled bool) error {
+	res, err := db.sql.Exec(`UPDATE models SET enabled = ? WHERE id = ?`, enabled, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
+// SetModelAllowlist replaces the upstream provider allowlist.
+func (db *DB) SetModelAllowlist(id int64, allowlist []string) error {
+	encoded, err := encodeAllowlist(allowlist)
+	if err != nil {
+		return err
+	}
+	res, err := db.sql.Exec(`UPDATE models SET allowlist = ? WHERE id = ?`, encoded, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
+// DeleteModel removes an alias.
+func (db *DB) DeleteModel(id int64) error {
+	res, err := db.sql.Exec(`DELETE FROM models WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
+// SavePrices records a price snapshot, skipping the insert when the pricing has
+// not changed since the latest snapshot.
+func (db *DB) SavePrices(modelID int64, p Prices) error {
+	latest, err := db.PricesAt(modelID, time.Now().UTC().Add(time.Second))
+	if err != nil {
+		return err
+	}
+	if latest == p {
+		return nil
+	}
+	_, err = db.sql.Exec(
+		`INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read) VALUES (?, ?, ?, ?, ?)`,
+		modelID, time.Now().UTC().Format(time.RFC3339Nano), p.Prompt, p.Completion, p.CacheRead)
+	return err
+}
+
+// PricesAt returns the pricing in effect at ts, or the zero Prices if none.
+func (db *DB) PricesAt(modelID int64, ts time.Time) (Prices, error) {
+	var p Prices
+	err := db.sql.QueryRow(
+		`SELECT prompt, completion, cache_read FROM price_snapshots
+		 WHERE model_id = ? AND ts <= ? ORDER BY ts DESC LIMIT 1`,
+		modelID, ts.UTC().Format(time.RFC3339Nano)).Scan(&p.Prompt, &p.Completion, &p.CacheRead)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Prices{}, nil
+	}
+	return p, err
+}
+
+// rowScanner is satisfied by both *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanModel(s rowScanner) (Model, error) {
+	var (
+		m         Model
+		allowlist sql.NullString
+	)
+	err := s.Scan(&m.ID, &m.ProviderID, &m.UpstreamID, &m.Alias, &m.Enabled, &allowlist)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Model{}, ErrNotFound
+	}
+	if err != nil {
+		return Model{}, err
+	}
+	if allowlist.Valid && allowlist.String != "" {
+		if err := json.Unmarshal([]byte(allowlist.String), &m.Allowlist); err != nil {
+			return Model{}, fmt.Errorf("decode allowlist: %w", err)
+		}
+	}
+	return m, nil
+}
+
+func encodeAllowlist(allowlist []string) (sql.NullString, error) {
+	if len(allowlist) == 0 {
+		return sql.NullString{}, nil
+	}
+	encoded, err := json.Marshal(allowlist)
+	if err != nil {
+		return sql.NullString{}, err
+	}
+	return sql.NullString{String: string(encoded), Valid: true}, nil
+}
