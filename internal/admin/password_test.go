@@ -22,9 +22,6 @@ func TestChangeOwnPassword(t *testing.T) {
 	if body := f.body(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "current password") {
 		t.Fatalf("wrong current password: status = %d; body %s", resp.StatusCode, body)
 	}
-	if err := f.admin.BootstrapAdmin("x"); err != nil {
-		t.Fatalf("bootstrap: %v", err)
-	}
 
 	// Mismatched confirmation is rejected.
 	resp = f.post(t, "/account/password", url.Values{

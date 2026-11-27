@@ -133,8 +133,8 @@ func TestBootstrapAdmin(t *testing.T) {
 		t.Fatalf("password not bcrypt-hashed: %q", user.PasswordHash)
 	}
 
-	// Second call must not create another admin or change the password.
-	if err := f.admin.BootstrapAdmin("different"); err != nil {
+	// Re-running with the same password must not rewrite the hash.
+	if err := f.admin.BootstrapAdmin("s3cret-password"); err != nil {
 		t.Fatalf("second BootstrapAdmin: %v", err)
 	}
 	users, err := f.db.ListUsers()
@@ -280,5 +280,86 @@ func TestUnauthenticatedRedirectsToLogin(t *testing.T) {
 	defer login.Body.Close()
 	if login.StatusCode != http.StatusOK {
 		t.Fatalf("login page status = %d, want 200", login.StatusCode)
+	}
+}
+
+// TestBootstrapAdminReappliesPassword covers the restart case: the password in
+// the environment must win over whatever is stored.
+func TestBootstrapAdminReappliesPassword(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("first-password"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+
+	if err := f.admin.BootstrapAdmin("second-password"); err != nil {
+		t.Fatalf("second BootstrapAdmin: %v", err)
+	}
+
+	// The new password works and the old one no longer does.
+	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"second-password"}})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("new password rejected after restart: status = %d", resp.StatusCode)
+	}
+
+	old, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"first-password"}})
+	if err != nil {
+		t.Fatalf("login old: %v", err)
+	}
+	old.Body.Close()
+	if old.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old password still accepted: status = %d", old.StatusCode)
+	}
+
+	users, err := f.db.ListUsers()
+	if err != nil || len(users) != 1 {
+		t.Fatalf("users = %v, %v; want exactly one admin", users, err)
+	}
+}
+
+// TestBootstrapAdminRestoresMissingAdmin covers a deleted or demoted admin.
+func TestBootstrapAdminRestoresMissingAdmin(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin(""); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if err := f.db.DeleteUser(admin.ID); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+	f.addUser(t, "bob", "bob-password", "user")
+
+	// With no admin and no configured password, nothing is invented.
+	if err := f.admin.BootstrapAdmin(""); err != nil {
+		t.Fatalf("BootstrapAdmin without password: %v", err)
+	}
+	if _, err := f.db.UserByUsername("admin"); err == nil {
+		t.Fatal("created an admin without a configured password")
+	}
+
+	// With a configured password, the admin is restored.
+	if err := f.admin.BootstrapAdmin("restored-password"); err != nil {
+		t.Fatalf("BootstrapAdmin restore: %v", err)
+	}
+	restored, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("admin not restored: %v", err)
+	}
+	if restored.Role != "admin" {
+		t.Fatalf("role = %q, want admin", restored.Role)
+	}
+	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"restored-password"}})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("restored admin cannot log in: status = %d", resp.StatusCode)
 	}
 }

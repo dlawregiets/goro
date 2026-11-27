@@ -27,14 +27,35 @@ func userFrom(r *http.Request) (storage.User, bool) {
 	return u, ok
 }
 
-// BootstrapAdmin creates the first admin when the database has no users. An
-// empty password generates one and prints it to stdout once.
+// BootstrapAdmin makes sure an admin account exists. A non-empty password is
+// authoritative: it is applied at every start, so a restart with a new
+// GORO_ADMIN_PASSWORD always yields a working login. An empty password leaves an
+// existing admin untouched and, on a fresh database, generates one and prints it
+// once.
 func (a *Admin) BootstrapAdmin(password string) error {
 	users, err := a.db.ListUsers()
 	if err != nil {
 		return err
 	}
-	if len(users) > 0 {
+
+	if admin, found := findAdmin(users); found {
+		if password == "" {
+			return nil
+		}
+		// Comparing first keeps the common case free of writes.
+		if bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password)) == nil {
+			return nil
+		}
+		if err := a.setPassword(admin.ID, password); err != nil {
+			return err
+		}
+		log.Printf("goro: admin password updated from GORO_ADMIN_PASSWORD")
+		return nil
+	}
+
+	// No admin yet: only invent one when asked, so an operator who renamed or
+	// removed the admin is not silently given a second one.
+	if len(users) > 0 && password == "" {
 		return nil
 	}
 
@@ -59,6 +80,16 @@ func (a *Admin) BootstrapAdmin(password string) error {
 		log.Printf("goro: created admin user with generated password: %s", password)
 	}
 	return nil
+}
+
+// findAdmin returns the first admin account, if there is one.
+func findAdmin(users []storage.User) (storage.User, bool) {
+	for _, u := range users {
+		if u.Role == "admin" {
+			return u, true
+		}
+	}
+	return storage.User{}, false
 }
 
 // loginPage renders the login form.
