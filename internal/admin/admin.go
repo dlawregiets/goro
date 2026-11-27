@@ -2,9 +2,8 @@
 package admin
 
 import (
-	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"html/template"
@@ -35,7 +34,6 @@ type Admin struct {
 	db        *storage.DB
 	cipher    *crypto.Cipher
 	templates *template.Template
-	csrfKey   []byte // per-process HMAC key for CSRF tokens
 
 	// openRouterBase is the API root used for per-model endpoint lookups.
 	// Tests point it at a fake upstream.
@@ -44,17 +42,12 @@ type Admin struct {
 
 // New builds the admin UI.
 func New(db *storage.DB, c *crypto.Cipher) *Admin {
-	csrfKey := make([]byte, 32)
-	if _, err := rand.Read(csrfKey); err != nil {
-		panic("admin: cannot read random bytes: " + err.Error())
-	}
 	return &Admin{
 		db:     db,
 		cipher: c,
 		templates: template.Must(template.New("goro").
 			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt}).
 			ParseFS(templateFS, "templates/*.html")),
-		csrfKey:        csrfKey,
 		openRouterBase: defaultOpenRouterBase,
 	}
 }
@@ -101,16 +94,18 @@ func (a *Admin) Handler() http.Handler {
 	return mux
 }
 
-// csrfToken derives the CSRF token for a session.
+// csrfToken derives the CSRF token for a session from the session token itself.
+// Deriving it per process instead would break every open form on restart, since
+// sessions outlive the process that created them.
 func (a *Admin) csrfToken(sessionToken string) string {
-	mac := hmac.New(sha256.New, a.csrfKey)
-	mac.Write([]byte(sessionToken))
-	return hex.EncodeToString(mac.Sum(nil))
+	sum := sha256.Sum256([]byte("goro-csrf:" + sessionToken))
+	return hex.EncodeToString(sum[:])
 }
 
 // validCSRF reports whether the posted token belongs to this session.
 func (a *Admin) validCSRF(r *http.Request, sessionToken string) bool {
-	return hmac.Equal([]byte(r.PostFormValue("csrf_token")), []byte(a.csrfToken(sessionToken)))
+	return subtle.ConstantTimeCompare(
+		[]byte(r.PostFormValue("csrf_token")), []byte(a.csrfToken(sessionToken))) == 1
 }
 
 // mtok formats a per-token price as a per-million-token figure, trimming float

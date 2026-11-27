@@ -502,3 +502,32 @@ func TestStaleSessionCookieIsCleared(t *testing.T) {
 		t.Fatal("stale session cookie was not expired, so the browser will keep sending it")
 	}
 }
+
+// TestCSRFTokenSurvivesRestart covers a deploy with a form still open: the
+// session lives in the database, so its CSRF token must not die with the
+// process that minted it.
+func TestCSRFTokenSurvivesRestart(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/keys", session)
+
+	// A second Admin over the same database stands in for a restart: fresh
+	// in-memory state, same sessions.
+	restarted := New(f.db, f.admin.cipher)
+	req := httptest.NewRequest(http.MethodPost, "/keys", strings.NewReader(url.Values{
+		"csrf_token": {token}, "name": {"from-an-old-form"},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(session)
+	rec := httptest.NewRecorder()
+	restarted.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("token minted before the restart: status = %d, want 200; body %s", rec.Code, rec.Body)
+	}
+	keys, err := f.db.ListAPIKeys(0)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("keys = %v, %v; want the key created", keys, err)
+	}
+}
