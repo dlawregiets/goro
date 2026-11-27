@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"html/template"
 	"io/fs"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -175,6 +176,11 @@ func (a *Admin) requireUser(next http.Handler) http.Handler {
 		}
 		user, err := a.db.SessionUser(token)
 		if err != nil {
+			// A cookie that no longer resolves (a recreated database, a deleted
+			// session) has to be dropped, or the browser keeps sending it and
+			// every page bounces to the login form.
+			log.Printf("goro: rejected session cookie: %v; clearing it", err)
+			a.clearSessionCookie(w, r)
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}

@@ -457,3 +457,30 @@ func TestBootstrapAdminNeverInventsASecondAdmin(t *testing.T) {
 		t.Fatal("a non-empty database must never get a second bootstrapped admin")
 	}
 }
+
+// TestStaleSessionCookieIsCleared covers a browser holding a session from a
+// database that no longer exists: it must be told to drop the cookie instead of
+// looping between / and /login.
+func TestStaleSessionCookieIsCleared(t *testing.T) {
+	f := newFixture(t)
+	stale := &http.Cookie{Name: sessionCookie, Value: "stale-session-token"}
+
+	resp := f.get(t, "/", stale)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303 to /login", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/login" {
+		t.Fatalf("Location = %q, want /login", loc)
+	}
+
+	var cleared bool
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie && c.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("stale session cookie was not expired, so the browser will keep sending it")
+	}
+}
