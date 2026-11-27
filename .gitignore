@@ -1,7 +1,7 @@
 # Goro runtime artifacts: the database holds every sealed upstream key and
 # key.pem is the TLS private key, so neither is ever committed.
 /build/
-goro
+/goro
 goro.db
 goro.db-shm
 goro.db-wal

@@ -43,6 +43,10 @@ The volume holds the database and the self-signed certificate. Lose
 `GORO_MASTER_KEY` and every stored upstream key is unreadable. The container
 runs as uid 10001, so a bind-mounted host directory must be writable by it.
 
+The generated certificate is only valid for `localhost`, `127.0.0.1`, and `::1`.
+To reach Goro at any other hostname, set `GORO_TLS_CERT` and `GORO_TLS_KEY` to a
+real certificate.
+
 ### Prebuilt binary
 
 Download the archive for your platform from the
@@ -116,7 +120,19 @@ models to expose, then create an API key and point your harness at
 ### Locked out of the admin account?
 
 ```sh
-GORO_ADMIN_PASSWORD=new-password GORO_DB=/path/to/goro.db ./build/goro -reset-admin-password
+export GORO_MASTER_KEY=...                      # the key this database was created with
+export GORO_ADMIN_PASSWORD=new-password
+export GORO_DB=/path/to/goro.db
+
+./build/goro -reset-admin-password
+```
+
+With Docker, point it at the same volume:
+
+```sh
+docker run --rm -it -v goro-data:/data \
+  -e GORO_MASTER_KEY -e GORO_ADMIN_PASSWORD=new-password \
+  ghcr.io/dlawregiets/goro:latest -reset-admin-password
 ```
 
 This sets the admin password once and exits; the next sign-in must choose a new

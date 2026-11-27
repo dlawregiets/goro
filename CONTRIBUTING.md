@@ -25,6 +25,7 @@ gofmt -l .               # should print nothing
 Run it against a throwaway database so you never touch a real one:
 
 ```sh
+mkdir -p /tmp/goro-dev
 GORO_DB=/tmp/goro-dev/goro.db \
 GORO_MASTER_KEY=$(head -c32 /dev/urandom | xxd -p -c32) \
 GORO_ADMIN_PASSWORD=devpassword \
