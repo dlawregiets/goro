@@ -9,9 +9,7 @@ import (
 
 func TestChangeOwnPassword(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("old-password"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "old-password")
 	session := f.login(t, "admin", "old-password")
 	token := f.csrfFromGET(t, "/account", session)
 
@@ -54,9 +52,7 @@ func TestChangeOwnPassword(t *testing.T) {
 
 func TestAdminResetsUserPassword(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	bob := f.addUser(t, "bob", "bob-old-password", "user")
 
 	session := f.login(t, "admin", "pw")
@@ -70,11 +66,12 @@ func TestAdminResetsUserPassword(t *testing.T) {
 		t.Fatalf("reset status = %d, want 303", resp.StatusCode)
 	}
 
-	f.login(t, "bob", "bob-new-password")
+	// The reset password is temporary: bob lands on the account page and must
+	// change it before anything else.
+	bobSession := f.loginAfterChange(t, "bob", "bob-new-password", "bob-own-password")
 
 	// A regular user cannot reset anyone's password, including their own via
 	// this admin route.
-	bobSession := f.login(t, "bob", "bob-new-password")
 	bobToken := f.csrfFromGET(t, "/", bobSession)
 	resp = f.post(t, "/admin/users/"+itoa(bob.ID)+"/password", url.Values{
 		"csrf_token": {bobToken}, "password": {"hijack"},
@@ -83,5 +80,5 @@ func TestAdminResetsUserPassword(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("regular user reset status = %d, want 403", resp.StatusCode)
 	}
-	f.login(t, "bob", "bob-new-password")
+	f.login(t, "bob", "bob-own-password")
 }

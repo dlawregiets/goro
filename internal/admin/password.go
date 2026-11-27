@@ -46,6 +46,10 @@ func (a *Admin) changePassword(w http.ResponseWriter, r *http.Request) {
 		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
+	if err := a.db.SetMustChangePassword(user.ID, false); err != nil {
+		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
+		return
+	}
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
 }
 
@@ -63,6 +67,11 @@ func (a *Admin) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.setPassword(id, password); err != nil {
 		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+		return
+	}
+	// An admin-set password is temporary: the user picks their own next login.
+	if err := a.db.SetMustChangePassword(id, true); err != nil {
+		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
 	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)

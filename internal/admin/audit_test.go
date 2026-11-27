@@ -33,9 +33,7 @@ func (f *fixture) seedRequests(t *testing.T, user storage.User, m storage.Model,
 
 func TestAuditScopesRowsByUser(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	admin, err := f.db.UserByUsername("admin")
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
@@ -77,9 +75,7 @@ func TestAuditScopesRowsByUser(t *testing.T) {
 
 func TestAuditCostColumnBlankWhenUnknown(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	admin, _ := f.db.UserByUsername("admin")
 	p, err := f.db.CreateProvider("Up", "up", "http://127.0.0.1:1", "openai", []byte{1})
 	if err != nil {
@@ -99,9 +95,7 @@ func TestAuditCostColumnBlankWhenUnknown(t *testing.T) {
 
 func TestDashboardRendersCharts(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	admin, _ := f.db.UserByUsername("admin")
 	p, err := f.db.CreateProvider("Up", "up", "http://127.0.0.1:1", "openai", []byte{1})
 	if err != nil {
@@ -126,9 +120,7 @@ func TestDashboardRendersCharts(t *testing.T) {
 
 func TestDashboardEmptyState(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
 	if !strings.Contains(page, "<svg") {
 		t.Fatalf("dashboard with no traffic has no chart: %s", page)

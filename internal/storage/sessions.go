@@ -28,9 +28,9 @@ func (db *DB) CreateSession(userID int64) (string, error) {
 func (db *DB) SessionUser(token string) (User, error) {
 	var u User
 	err := db.sql.QueryRow(
-		`SELECT u.id, u.username, u.password_hash, u.role FROM sessions s
+		`SELECT u.id, u.username, u.password_hash, u.role, u.must_change_password FROM sessions s
 		 JOIN users u ON u.id = s.user_id WHERE s.token = ?`, token).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role)
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.MustChangePassword)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}

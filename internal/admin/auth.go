@@ -27,35 +27,16 @@ func userFrom(r *http.Request) (storage.User, bool) {
 	return u, ok
 }
 
-// BootstrapAdmin makes sure an admin account exists. A non-empty password is
-// authoritative: it is applied at every start, so a restart with a new
-// GORO_ADMIN_PASSWORD always yields a working login. An empty password leaves an
-// existing admin untouched and, on a fresh database, generates one and prints it
-// once.
+// BootstrapAdmin creates the first admin on a fresh database, using the
+// configured password or a generated one printed to stdout. The new admin must
+// change that password before using anything else. On later starts it does
+// nothing: GORO_ADMIN_PASSWORD is a first-start value, never a live reset.
 func (a *Admin) BootstrapAdmin(password string) error {
 	users, err := a.db.ListUsers()
 	if err != nil {
 		return err
 	}
-
-	if admin, found := findAdmin(users); found {
-		if password == "" {
-			return nil
-		}
-		// Comparing first keeps the common case free of writes.
-		if bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password)) == nil {
-			return nil
-		}
-		if err := a.setPassword(admin.ID, password); err != nil {
-			return err
-		}
-		log.Printf("goro: admin password updated from GORO_ADMIN_PASSWORD")
-		return nil
-	}
-
-	// No admin yet: only invent one when asked, so an operator who renamed or
-	// removed the admin is not silently given a second one.
-	if len(users) > 0 && password == "" {
+	if len(users) > 0 {
 		return nil
 	}
 
@@ -73,23 +54,18 @@ func (a *Admin) BootstrapAdmin(password string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := a.db.CreateUser("admin", string(hash), "admin"); err != nil {
+	admin, err := a.db.CreateUser("admin", string(hash), "admin")
+	if err != nil {
 		return err
 	}
+	if err := a.db.SetMustChangePassword(admin.ID, true); err != nil {
+		return err
+	}
+	log.Printf("goro: created admin user; you must choose a new password at first login")
 	if generated {
-		log.Printf("goro: created admin user with generated password: %s", password)
+		log.Printf("goro: first-start admin password: %s (change it after signing in)", password)
 	}
 	return nil
-}
-
-// findAdmin returns the first admin account, if there is one.
-func findAdmin(users []storage.User) (storage.User, bool) {
-	for _, u := range users {
-		if u.Role == "admin" {
-			return u, true
-		}
-	}
-	return storage.User{}, false
 }
 
 // loginPage renders the login form.
@@ -122,6 +98,10 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setSessionCookie(w, r, token)
+	if user.MustChangePassword {
+		http.Redirect(w, r, "/account", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

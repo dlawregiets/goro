@@ -184,6 +184,9 @@ func TestEndToEnd(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("login status = %d, want 303", resp.StatusCode)
 	}
+	if loc := resp.Header.Get("Location"); loc != "/account" {
+		t.Fatalf("first login redirected to %q, want /account", loc)
+	}
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
 		if c.Name == "goro_session" {
@@ -223,8 +226,20 @@ func TestEndToEnd(t *testing.T) {
 		return do(req)
 	}
 
+	// The first sign-in must change the starter password before anything else
+	// is reachable.
+	token := csrfFrom("/account")
+	resp = post("/account/password", url.Values{
+		"csrf_token": {token}, "current": {"admin-pw"},
+		"new": {"admin-own-password"}, "confirm": {"admin-own-password"},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("forced password change status = %d, want 303", resp.StatusCode)
+	}
+
 	// Create the provider.
-	token := csrfFrom("/admin/providers")
+	token = csrfFrom("/admin/providers")
 	resp = post("/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"Upstream"}, "slug": {"up"},
 		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-up"},

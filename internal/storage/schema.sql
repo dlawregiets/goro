@@ -1,8 +1,9 @@
 CREATE TABLE IF NOT EXISTS users (
 	id            INTEGER PRIMARY KEY AUTOINCREMENT,
 	username      TEXT NOT NULL UNIQUE,
-	password_hash TEXT NOT NULL,
-	role          TEXT NOT NULL CHECK (role IN ('admin', 'user'))
+	password_hash        TEXT NOT NULL,
+	role                 TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+	must_change_password INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS providers (

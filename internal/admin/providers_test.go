@@ -49,9 +49,7 @@ func catalogServer(t *testing.T) *httptest.Server {
 // setupProviders logs in as admin and points the catalog at the fake upstream.
 func setupProviders(t *testing.T, f *fixture) (*http.Cookie, string) {
 	t.Helper()
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	session := f.login(t, "admin", "pw")
 	return session, f.csrfFromGET(t, "/admin/providers", session)
 }
@@ -257,9 +255,7 @@ func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 	f := newFixture(t)
 	upstream := catalogServer(t)
 	f.admin.openRouterBase = upstream.URL
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	session, token := setupProviders(t, f)
 
 	resp := f.post(t, "/admin/providers", url.Values{

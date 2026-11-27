@@ -1,6 +1,13 @@
 {{define "account.html"}}{{template "header" .}}
 <h1>Account</h1>
 
+{{if .User.MustChangePassword}}
+<div class="card">
+  <p class="error"><strong>You must choose a new password before you can use Goro.</strong></p>
+  <p class="muted">You signed in with a starter password. Pick your own below; everything else stays locked until you do.</p>
+</div>
+{{end}}
+
 <div class="card">
   <h2 style="margin-top:0">Change password</h2>
   <form class="row" method="post" action="/account/password">

@@ -36,9 +36,7 @@ func (f *fixture) body(t *testing.T, resp *http.Response) string {
 
 func TestUsersPageRequiresAdmin(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	f.addUser(t, "bob", "pw", "user")
 
 	adminSession := f.login(t, "admin", "pw")
@@ -74,9 +72,7 @@ func TestUsersPageRequiresAdmin(t *testing.T) {
 
 func TestAdminCreatesAndDeletesUsers(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	adminSession := f.login(t, "admin", "pw")
 	token := f.csrfFromGET(t, "/admin/users", adminSession)
 
@@ -117,9 +113,7 @@ func TestAdminCreatesAndDeletesUsers(t *testing.T) {
 
 func TestKeysAreScopedToTheirOwner(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	bob := f.addUser(t, "bob", "pw", "user")
 
 	adminSession := f.login(t, "admin", "pw")

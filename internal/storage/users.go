@@ -12,6 +12,9 @@ type User struct {
 	Username     string
 	PasswordHash string
 	Role         string
+	// MustChangePassword forces the user to pick a new password before using
+	// anything else. Set for bootstrapped and admin-reset accounts.
+	MustChangePassword bool
 }
 
 // CreateUser inserts a user. The caller supplies the already-hashed password.
@@ -29,12 +32,21 @@ func (db *DB) CreateUser(username, passwordHash, role string) (User, error) {
 	return User{ID: id, Username: username, PasswordHash: passwordHash, Role: role}, nil
 }
 
+// SetMustChangePassword records whether a user must pick a new password.
+func (db *DB) SetMustChangePassword(id int64, mustChange bool) error {
+	res, err := db.sql.Exec(`UPDATE users SET must_change_password = ? WHERE id = ?`, mustChange, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
 // UserByUsername looks a user up by name.
 func (db *DB) UserByUsername(username string) (User, error) {
 	var u User
 	err := db.sql.QueryRow(
-		`SELECT id, username, password_hash, role FROM users WHERE username = ?`,
-		username).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role)
+		`SELECT id, username, password_hash, role, must_change_password FROM users WHERE username = ?`,
+		username).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.MustChangePassword)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -46,7 +58,8 @@ func (db *DB) UserByUsername(username string) (User, error) {
 
 // ListUsers returns all users ordered by name.
 func (db *DB) ListUsers() ([]User, error) {
-	rows, err := db.sql.Query(`SELECT id, username, password_hash, role FROM users ORDER BY username`)
+	rows, err := db.sql.Query(
+		`SELECT id, username, password_hash, role, must_change_password FROM users ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +68,7 @@ func (db *DB) ListUsers() ([]User, error) {
 	var users []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.MustChangePassword); err != nil {
 			return nil, err
 		}
 		users = append(users, u)

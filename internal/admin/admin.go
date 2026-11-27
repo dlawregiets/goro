@@ -177,6 +177,10 @@ func (a *Admin) requireUser(next http.Handler) http.Handler {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
+		if user.MustChangePassword && !passwordChangeAllowed(r.URL.Path) {
+			http.Redirect(w, r, "/account", http.StatusSeeOther)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if err := r.ParseForm(); err != nil || !a.validCSRF(r, token) {
 				a.render(w, http.StatusForbidden, "error.html", viewData{
@@ -189,6 +193,12 @@ func (a *Admin) requireUser(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(contextWithUser(r, user)))
 	})
+}
+
+// passwordChangeAllowed reports whether path is reachable while a user still has
+// to change their password.
+func passwordChangeAllowed(path string) bool {
+	return path == "/account" || path == "/account/password" || path == "/logout"
 }
 
 // requireAdmin additionally demands the admin role.

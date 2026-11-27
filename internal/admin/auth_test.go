@@ -19,6 +19,22 @@ type fixture struct {
 	srv   *httptest.Server
 }
 
+// bootstrapAdmin creates the first admin and clears the forced password change,
+// which is what an operator does at first sign-in.
+func (f *fixture) bootstrapAdmin(t *testing.T, password string) {
+	t.Helper()
+	if err := f.admin.BootstrapAdmin(password); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	u, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if err := f.db.SetMustChangePassword(u.ID, false); err != nil {
+		t.Fatalf("SetMustChangePassword: %v", err)
+	}
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, err := storage.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -44,6 +60,22 @@ func (f *fixture) client() *http.Client {
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// loginAfterChange signs in with a temporary password, satisfies the forced
+// change, and returns the resulting session cookie.
+func (f *fixture) loginAfterChange(t *testing.T, username, temporary, next string) *http.Cookie {
+	t.Helper()
+	session := f.login(t, username, temporary)
+	token := f.csrfFromGET(t, "/account", session)
+	resp := f.post(t, "/account/password", url.Values{
+		"csrf_token": {token}, "current": {temporary}, "new": {next}, "confirm": {next},
+	}, session)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("forced password change: status = %d; body %s", resp.StatusCode, f.body(t, resp))
+	}
+	return session
 }
 
 // login returns the session cookie for a successful login.
@@ -133,8 +165,8 @@ func TestBootstrapAdmin(t *testing.T) {
 		t.Fatalf("password not bcrypt-hashed: %q", user.PasswordHash)
 	}
 
-	// Re-running with the same password must not rewrite the hash.
-	if err := f.admin.BootstrapAdmin("s3cret-password"); err != nil {
+	// A restart must never rewrite an existing admin's password.
+	if err := f.admin.BootstrapAdmin("different-password"); err != nil {
 		t.Fatalf("second BootstrapAdmin: %v", err)
 	}
 	users, err := f.db.ListUsers()
@@ -151,9 +183,7 @@ func TestBootstrapAdmin(t *testing.T) {
 
 func TestLoginSuccess(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 
 	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"pw"}})
 	if err != nil {
@@ -190,9 +220,7 @@ func TestLoginSuccess(t *testing.T) {
 
 func TestLoginFailure(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 
 	for name, form := range map[string]url.Values{
 		"wrong password": {"username": {"admin"}, "password": {"nope"}},
@@ -218,9 +246,7 @@ func TestLoginFailure(t *testing.T) {
 
 func TestCSRFRequired(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	session := f.login(t, "admin", "pw")
 
 	// POST without a token is rejected.
@@ -243,9 +269,7 @@ func TestCSRFRequired(t *testing.T) {
 
 func TestLogoutDeletesSession(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin("pw"); err != nil {
-		t.Fatalf("BootstrapAdmin: %v", err)
-	}
+	f.bootstrapAdmin(t, "pw")
 	session := f.login(t, "admin", "pw")
 	token := f.csrfFromGET(t, "/", session)
 
@@ -283,26 +307,34 @@ func TestUnauthenticatedRedirectsToLogin(t *testing.T) {
 	}
 }
 
-// TestBootstrapAdminReappliesPassword covers the restart case: the password in
-// the environment must win over whatever is stored.
-func TestBootstrapAdminReappliesPassword(t *testing.T) {
+// TestBootstrapAdminOneShot covers restart: the stored password wins, the
+// environment value is not re-applied.
+func TestBootstrapAdminOneShot(t *testing.T) {
 	f := newFixture(t)
 	if err := f.admin.BootstrapAdmin("first-password"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
 
+	// Clear the forced change so the stored password is what login checks.
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if err := f.db.SetMustChangePassword(admin.ID, false); err != nil {
+		t.Fatalf("SetMustChangePassword: %v", err)
+	}
+	original := admin.PasswordHash
+
 	if err := f.admin.BootstrapAdmin("second-password"); err != nil {
 		t.Fatalf("second BootstrapAdmin: %v", err)
 	}
 
-	// The new password works and the old one no longer does.
-	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"second-password"}})
+	after, err := f.db.UserByUsername("admin")
 	if err != nil {
-		t.Fatalf("login: %v", err)
+		t.Fatalf("UserByUsername: %v", err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("new password rejected after restart: status = %d", resp.StatusCode)
+	if after.PasswordHash != original {
+		t.Fatal("BootstrapAdmin rewrote the stored password on a restart")
 	}
 
 	old, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"first-password"}})
@@ -310,20 +342,103 @@ func TestBootstrapAdminReappliesPassword(t *testing.T) {
 		t.Fatalf("login old: %v", err)
 	}
 	old.Body.Close()
-	if old.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("old password still accepted: status = %d", old.StatusCode)
-	}
-
-	users, err := f.db.ListUsers()
-	if err != nil || len(users) != 1 {
-		t.Fatalf("users = %v, %v; want exactly one admin", users, err)
+	if old.StatusCode != http.StatusSeeOther {
+		t.Fatalf("stored password rejected after restart: status = %d", old.StatusCode)
 	}
 }
 
-// TestBootstrapAdminRestoresMissingAdmin covers a deleted or demoted admin.
-func TestBootstrapAdminRestoresMissingAdmin(t *testing.T) {
+// TestBootstrapAdminRequiresPasswordChange covers a fresh install: the bootstrap
+// password works, but only for changing it.
+func TestBootstrapAdminRequiresPasswordChange(t *testing.T) {
 	f := newFixture(t)
-	if err := f.admin.BootstrapAdmin(""); err != nil {
+	if err := f.admin.BootstrapAdmin("from-env-password"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+
+	user, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if !user.MustChangePassword {
+		t.Fatal("bootstrapped admin was not flagged for a password change")
+	}
+
+	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"from-env-password"}})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("bootstrap password rejected: status = %d", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/account" {
+		t.Fatalf("login redirected to %q, want /account so the change is not missed", loc)
+	}
+
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("no session cookie")
+	}
+
+	// Every other page bounces back to the account page until the change happens.
+	for _, path := range []string{"/", "/keys", "/audit", "/admin/users", "/admin/providers"} {
+		resp := f.get(t, path, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("GET %s before the change: status = %d, want a redirect", path, resp.StatusCode)
+		}
+		if loc := resp.Header.Get("Location"); loc != "/account" {
+			t.Fatalf("GET %s before the change: Location = %q, want /account", path, loc)
+		}
+	}
+
+	page := f.body(t, f.get(t, "/account", session))
+	if !strings.Contains(page, "must") && !strings.Contains(page, "Must") {
+		t.Fatalf("account page does not explain the required change: %s", page)
+	}
+
+	token := f.csrfFromGET(t, "/account", session)
+	resp2 := f.post(t, "/account/password", url.Values{
+		"csrf_token": {token}, "current": {"from-env-password"},
+		"new": {"my-real-password"}, "confirm": {"my-real-password"},
+	}, session)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("change status = %d, want 303; body %s", resp2.StatusCode, f.body(t, resp2))
+	}
+
+	// The gate lifts and the new password is what counts.
+	dash := f.get(t, "/", session)
+	defer dash.Body.Close()
+	if dash.StatusCode != http.StatusOK {
+		t.Fatalf("dashboard after the change: status = %d, want 200", dash.StatusCode)
+	}
+	f.login(t, "admin", "my-real-password")
+	if !f.mustChange(t, "admin") == false {
+		t.Fatal("flag not cleared after the change")
+	}
+}
+
+// mustChange reports the stored flag for a user.
+func (f *fixture) mustChange(t *testing.T, username string) bool {
+	t.Helper()
+	u, err := f.db.UserByUsername(username)
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	return u.MustChangePassword
+}
+
+// TestBootstrapAdminNeverInventsASecondAdmin covers an operator who deleted the
+// admin: a restart must not quietly recreate one with the env password.
+func TestBootstrapAdminNeverInventsASecondAdmin(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("first-password"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
 	admin, err := f.db.UserByUsername("admin")
@@ -335,31 +450,10 @@ func TestBootstrapAdminRestoresMissingAdmin(t *testing.T) {
 	}
 	f.addUser(t, "bob", "bob-password", "user")
 
-	// With no admin and no configured password, nothing is invented.
-	if err := f.admin.BootstrapAdmin(""); err != nil {
-		t.Fatalf("BootstrapAdmin without password: %v", err)
+	if err := f.admin.BootstrapAdmin("second-password"); err != nil {
+		t.Fatalf("BootstrapAdmin after delete: %v", err)
 	}
 	if _, err := f.db.UserByUsername("admin"); err == nil {
-		t.Fatal("created an admin without a configured password")
-	}
-
-	// With a configured password, the admin is restored.
-	if err := f.admin.BootstrapAdmin("restored-password"); err != nil {
-		t.Fatalf("BootstrapAdmin restore: %v", err)
-	}
-	restored, err := f.db.UserByUsername("admin")
-	if err != nil {
-		t.Fatalf("admin not restored: %v", err)
-	}
-	if restored.Role != "admin" {
-		t.Fatalf("role = %q, want admin", restored.Role)
-	}
-	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"restored-password"}})
-	if err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("restored admin cannot log in: status = %d", resp.StatusCode)
+		t.Fatal("a non-empty database must never get a second bootstrapped admin")
 	}
 }

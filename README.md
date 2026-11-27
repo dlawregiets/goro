@@ -20,7 +20,10 @@ Goro serves HTTPS on `https://localhost:8443` using a self-signed certificate it
 generates on first run (kept as `cert.pem` / `key.pem` beside the database).
 Browsers will warn about it; that is expected for a self-signed cert.
 
-Sign in, add a provider (base URL, API key, slug, kind), pick the upstream
+Sign in as `admin` with that starter password. Goro locks everything except the
+account page until you choose your own password, then lets you through.
+
+Add a provider (base URL, API key, slug, kind), pick the upstream
 models to expose, then create an API key and point your harness at
 `https://localhost:8443/v1`.
 
@@ -32,7 +35,7 @@ models to expose, then create an API key and point your harness at
 | `GORO_DB` | `goro.db` | SQLite file. `cert.pem`/`key.pem` live in the same directory. |
 | `GORO_LISTEN` | `:8443` | Listen address. |
 | `GORO_TLS_CERT`, `GORO_TLS_KEY` | unset | Use your own certificate instead of the self-signed one. Set both. |
-| `GORO_ADMIN_PASSWORD` | unset | When set, the admin password is set to this value at every start, so a restart always yields a working login (this overrides a password changed in the UI). Unset it to keep a UI-changed password; on a fresh database an unset value generates one and prints it once. |
+| `GORO_ADMIN_PASSWORD` | unset | First start only: the password for the initial `admin` account. Goro forces a password change at first sign-in, and this value is never re-applied, so changing it later has no effect. Unset it and one is generated and printed once. |
 | `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy or during development. |
 | `GORO_INSECURE_HTTP=1` | off | Serve plain HTTP on any `GORO_LISTEN` address, including non-localhost. Only for networks you already trust (a private LAN or a container network); keys and prompts are unencrypted on the wire. Mutually exclusive with `GORO_HTTP_LOOPBACK`. |
 

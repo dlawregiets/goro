@@ -47,7 +47,48 @@ func Open(path string) (*DB, error) {
 		conn.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := migrate(conn); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &DB{sql: conn}, nil
+}
+
+// migrate brings databases created by an older schema up to date. schema.sql
+// only creates missing tables, so columns added later need an explicit step.
+func migrate(conn *sql.DB) error {
+	hasColumn, err := columnExists(conn, "users", "must_change_password")
+	if err != nil {
+		return err
+	}
+	if !hasColumn {
+		if _, err := conn.Exec(
+			`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	_, err = conn.Exec(`PRAGMA user_version = 1`)
+	return err
+}
+
+// columnExists reports whether table has a column, per SQLite's introspection.
+func columnExists(conn *sql.DB, table, column string) (bool, error) {
+	rows, err := conn.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // Close closes the database.
