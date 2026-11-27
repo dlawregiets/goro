@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"time"
 	"uuid"
@@ -199,10 +200,10 @@ func (p *Proxy) priceAt(modelID int64, start time.Time, u usage) *float64 {
 	return costOf(u, prices)
 }
 
-// audit records one request, swallowing write errors: auditing must never
-// change the client-visible outcome.
+// audit records one request. A write error is logged, never returned: auditing
+// must not change the client-visible outcome.
 func (p *Proxy) audit(key storage.APIKey, model storage.Model, u usage, cost *float64, start time.Time, status int, errMsg string) {
-	_ = p.db.InsertRequest(storage.Request{
+	err := p.db.InsertRequest(storage.Request{
 		TS:              start,
 		UserID:          key.UserID,
 		APIKeyID:        key.ID,
@@ -217,4 +218,8 @@ func (p *Proxy) audit(key storage.APIKey, model storage.Model, u usage, cost *fl
 		Status:          status,
 		Error:           errMsg,
 	})
+	if err != nil {
+		// Data loss worth a log line: usage history now has a hole.
+		log.Printf("goro: audit insert: %v", err)
+	}
 }
