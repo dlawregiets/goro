@@ -45,13 +45,13 @@ func svgBarChart(days []storage.DayUsage, label string, value func(storage.DayUs
 		}
 		x := i * (barWidth + gap)
 		y := chartHeight - barH
-		fmt.Fprintf(&b, `<rect x="%d" y="%.0f" width="%d" height="%.0f" fill="var(--accent)" rx="2"><title>%s: %s</title></rect>`,
+		fmt.Fprintf(&b, `<rect class="bar" x="%d" y="%.0f" width="%d" height="%.0f" rx="2"><title>%s: %s</title></rect>`,
 			x, y, barWidth, barH, d.Day, formatValue(v))
-		fmt.Fprintf(&b, `<text x="%d" y="%d" font-size="9" fill="var(--muted)">%s</text>`,
+		fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d">%s</text>`,
 			x, chartHeight+12, shortDay(d.Day))
 	}
 
-	fmt.Fprintf(&b, `<line x1="0" y1="%d" x2="%d" y2="%d" stroke="var(--line)"/></svg>`,
+	fmt.Fprintf(&b, `<line class="baseline" x1="0" y1="%d" x2="%d" y2="%d"/></svg>`,
 		chartHeight, width, chartHeight)
 	return template.HTML(b.String())
 }

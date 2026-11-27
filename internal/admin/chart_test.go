@@ -55,3 +55,23 @@ func TestSVGBarChartEmpty(t *testing.T) {
 		t.Fatalf("empty chart is broken: %s", svg)
 	}
 }
+
+// TestSVGBarChartUsesCSSClasses guards against var() in presentation attributes:
+// SVG attributes cannot resolve CSS variables, so an invalid fill renders black.
+func TestSVGBarChartUsesCSSClasses(t *testing.T) {
+	svg := string(svgBarChart([]storage.DayUsage{{Day: "2026-11-26", TokensIn: 5}}, "Tokens", func(d storage.DayUsage) float64 {
+		return float64(d.TokensIn)
+	}))
+
+	for _, bad := range []string{`fill="var(`, `stroke="var(`} {
+		if strings.Contains(svg, bad) {
+			t.Fatalf("chart uses %q, which browsers cannot resolve: %s", bad, svg)
+		}
+	}
+	if !strings.Contains(svg, `class="bar"`) {
+		t.Fatalf("bar has no class for styling: %s", svg)
+	}
+	if !strings.Contains(svg, `class="axis"`) {
+		t.Fatalf("axis label has no class for styling: %s", svg)
+	}
+}

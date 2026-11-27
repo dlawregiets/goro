@@ -100,6 +100,10 @@ button:focus-visible { outline:1px solid var(--acc2); outline-offset:1px; }
 .stat strong { font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; }
 .chart { padding:8px 10px; }
 .chart svg { display:block; width:100%; height:auto; }
+.chart .bar { fill:var(--acc); opacity:.85; }
+.chart .bar:hover { opacity:1; }
+.chart .axis { fill:var(--dim); font-size:9px; font-family:var(--mono); }
+.chart .baseline { stroke:var(--line); }
 
 /* Phones: the nav becomes a scrollable strip, forms stack, tables keep their
    actions reachable, and the low-value columns drop out. */
