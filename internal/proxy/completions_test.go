@@ -12,7 +12,7 @@ import (
 	"testing"
 	"uuid"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // upstream is a fake OpenAI-compatible server that records what it received.

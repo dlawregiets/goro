@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 func TestSVGBarChartScale(t *testing.T) {

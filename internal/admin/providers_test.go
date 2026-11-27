@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // storagePrices builds a price snapshot with only the prompt price set.

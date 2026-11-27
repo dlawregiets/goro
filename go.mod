@@ -1,4 +1,4 @@
-module goro
+module github.com/dlawregiets/goro
 
 go 1.27.4
 

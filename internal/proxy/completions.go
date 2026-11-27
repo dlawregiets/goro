@@ -12,7 +12,7 @@ import (
 	"time"
 	"uuid"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // upstreamTimeout bounds a whole non-streaming call.

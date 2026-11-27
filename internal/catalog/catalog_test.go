@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 func TestListModelsOpenRouter(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 func TestOpenRouterProviderAllowlist(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // keysData is the keys page payload.

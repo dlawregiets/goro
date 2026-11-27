@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // addUser creates a user directly so tests can log in as a non-admin.

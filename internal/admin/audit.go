@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // auditLimit caps how many rows the audit page returns.

@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // streamCopy forwards SSE events as they arrive, capturing usage from any chunk

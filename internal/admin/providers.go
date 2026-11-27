@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"goro/internal/catalog"
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/catalog"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // providersData is the providers page payload.

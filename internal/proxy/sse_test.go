@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // sseUpstream fakes a streaming OpenAI-compatible server.

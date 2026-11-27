@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // chartHeight is the bar chart's plot height in SVG units.

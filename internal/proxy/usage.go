@@ -3,7 +3,7 @@ package proxy
 import (
 	"encoding/json/v2"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // usage is the token accounting of one request.

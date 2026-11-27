@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"goro/internal/crypto"
+	"github.com/dlawregiets/goro/internal/crypto"
 )
 
 // config is Goro's runtime configuration, read from the environment.

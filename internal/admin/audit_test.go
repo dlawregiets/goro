@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // seedRequests inserts audit rows for a user.

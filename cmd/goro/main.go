@@ -15,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
-	"goro/internal/admin"
-	"goro/internal/crypto"
-	"goro/internal/proxy"
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/admin"
+	"github.com/dlawregiets/goro/internal/crypto"
+	"github.com/dlawregiets/goro/internal/proxy"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 func main() {

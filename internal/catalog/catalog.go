@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // timeout bounds a catalog lookup; these are UI-triggered, not hot path.

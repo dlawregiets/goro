@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"goro/internal/admin"
-	"goro/internal/crypto"
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/admin"
+	"github.com/dlawregiets/goro/internal/crypto"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // itoa formats an id for URL building in tests.

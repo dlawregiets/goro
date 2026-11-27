@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"goro/internal/crypto"
-	"goro/internal/storage"
+	"github.com/dlawregiets/goro/internal/crypto"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // defaultOpenRouterBase is OpenRouter's public API root.
