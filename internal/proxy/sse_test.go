@@ -1,0 +1,317 @@
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"goro/internal/storage"
+)
+
+// sseUpstream fakes a streaming OpenAI-compatible server.
+type sseUpstream struct {
+	*httptest.Server
+
+	mu          sync.Mutex
+	bodies      []string
+	rejectOpts  bool // reject stream_options with 400
+	rejectOther bool // reject with an unrelated 400
+	slow        bool // emit slowly so the client can disconnect
+}
+
+func newSSEUpstream(t *testing.T) *sseUpstream {
+	t.Helper()
+	u := &sseUpstream{}
+	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		u.mu.Lock()
+		u.bodies = append(u.bodies, string(body))
+		rejectOpts, rejectOther, slow := u.rejectOpts, u.rejectOther, u.slow
+		u.mu.Unlock()
+
+		var payload struct {
+			StreamOptions any `json:"stream_options"`
+		}
+		_ = json.Unmarshal(body, &payload)
+
+		switch {
+		case rejectOpts && payload.StreamOptions != nil:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"stream_options is not supported by this provider"}}`)
+			return
+		case rejectOther:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"messages: field required"}}`)
+			return
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		rc := http.NewResponseController(w)
+
+		events := []string{
+			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"he\"}}]}\n\n",
+			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"llo\"}}]}\n\n",
+		}
+		// A real upstream only reports usage when it was asked to.
+		if payload.StreamOptions != nil {
+			events = append(events,
+				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":40,\"prompt_tokens_details\":{\"cached_tokens\":25}}}\n\n")
+		}
+		events = append(events, "data: [DONE]\n\n")
+
+		for _, event := range events {
+			if _, err := io.WriteString(w, event); err != nil {
+				return
+			}
+			_ = rc.Flush()
+			if slow {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+		}
+	}))
+	t.Cleanup(u.Close)
+	return u
+}
+
+func (u *sseUpstream) calls() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.bodies...)
+}
+
+func (f *fixture) addSSEModel(t *testing.T, u *sseUpstream) storage.Model {
+	t.Helper()
+	p := f.addProvider(t, &upstream{Server: u.Server})
+	m, err := f.db.CreateModel(p.ID, "m", "up/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	return m
+}
+
+const streamBody = `{"model":"up/m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+
+// streamGet posts a streaming request and returns the full client-visible body.
+func (f *fixture) streamGet(t *testing.T, body string) (string, int) {
+	t.Helper()
+	resp, err := f.post(t, "/v1/chat/completions", body)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read stream: %v", err)
+	}
+	return string(raw), resp.StatusCode
+}
+
+func TestStreamStripsUsageChunk(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	m := f.addSSEModel(t, u)
+
+	got, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !strings.Contains(got, `"content":"he"`) || !strings.Contains(got, `"content":"llo"`) {
+		t.Fatalf("content chunks missing: %q", got)
+	}
+	if !strings.Contains(got, "[DONE]") {
+		t.Fatalf("[DONE] missing: %q", got)
+	}
+	if strings.Contains(got, `"usage"`) {
+		t.Fatalf("client received the injected usage chunk: %q", got)
+	}
+
+	calls := u.calls()
+	if len(calls) != 1 {
+		t.Fatalf("upstream called %d times, want 1", len(calls))
+	}
+	if !strings.Contains(calls[0], `"include_usage":true`) {
+		t.Fatalf("upstream body lacks stream_options injection: %s", calls[0])
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(requests))
+	}
+	r := requests[0]
+	if r.ModelID != m.ID || r.TokensIn != 100 || r.TokensOut != 40 || r.TokensCacheRead != 25 {
+		t.Fatalf("audit row = %+v", r)
+	}
+	if r.Status != 200 {
+		t.Fatalf("audit status = %d, want 200", r.Status)
+	}
+}
+
+func TestStreamKeepsUsageChunkWhenClientAsks(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	f.addSSEModel(t, u)
+
+	body := `{"model":"up/m","stream":true,"stream_options":{"include_usage":true},"messages":[]}`
+	got, status := f.streamGet(t, body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !strings.Contains(got, `"usage"`) {
+		t.Fatalf("client asked for usage but did not receive it: %q", got)
+	}
+
+	calls := u.calls()
+	if len(calls) != 1 {
+		t.Fatalf("upstream called %d times, want 1", len(calls))
+	}
+	if strings.Count(calls[0], "stream_options") != 1 {
+		t.Fatalf("stream_options set more than once: %s", calls[0])
+	}
+}
+
+func TestStreamRetriesWithoutStreamOptions(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.rejectOpts = true
+	f.addSSEModel(t, u)
+
+	got, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 after the compat retry; body %s", status, got)
+	}
+	if !strings.Contains(got, `"content":"he"`) || !strings.Contains(got, "[DONE]") {
+		t.Fatalf("content did not stream after retry: %q", got)
+	}
+
+	calls := u.calls()
+	if len(calls) != 2 {
+		t.Fatalf("upstream called %d times, want 2 (one retry)", len(calls))
+	}
+	if !strings.Contains(calls[0], "stream_options") {
+		t.Fatalf("first attempt lacked stream_options: %s", calls[0])
+	}
+	if strings.Contains(calls[1], "stream_options") {
+		t.Fatalf("retry still carried stream_options: %s", calls[1])
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 || requests[0].TokensIn != 0 {
+		t.Fatalf("audit rows = %+v, want one row with zero tokens", requests)
+	}
+}
+
+func TestStreamDoesNotRetryUnrelatedError(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.rejectOther = true
+	f.addSSEModel(t, u)
+
+	got, status := f.streamGet(t, streamBody)
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 passthrough", status)
+	}
+	if !strings.Contains(got, "messages: field required") {
+		t.Fatalf("error body not passed through: %q", got)
+	}
+	if calls := u.calls(); len(calls) != 1 {
+		t.Fatalf("upstream called %d times, want exactly 1 (no retry)", len(calls))
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 || requests[0].Status != 400 {
+		t.Fatalf("audit rows = %+v, want one 400 row", requests)
+	}
+}
+
+func TestStreamDoesNotStripClientStreamOptions(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.rejectOpts = true
+	f.addSSEModel(t, u)
+
+	body := `{"model":"up/m","stream":true,"stream_options":{"include_usage":true},"messages":[]}`
+	got, status := f.streamGet(t, body)
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 passthrough", status)
+	}
+	if !strings.Contains(got, "stream_options is not supported") {
+		t.Fatalf("error body not passed through: %q", got)
+	}
+	if calls := u.calls(); len(calls) != 1 {
+		t.Fatalf("upstream called %d times, want 1 (client field is sacred)", len(calls))
+	}
+}
+
+func TestStreamAuditsOnClientDisconnect(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.slow = true
+	f.addSSEModel(t, u)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.srv.URL+"/v1/chat/completions", strings.NewReader(streamBody))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+f.key)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	buf := make([]byte, 64)
+	if _, err := io.ReadFull(resp.Body, buf); err != nil && err != io.ErrUnexpectedEOF {
+		t.Logf("first read: %v", err)
+	}
+	cancel()
+	resp.Body.Close()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		requests, err := f.db.ListRequests(0, 10)
+		if err != nil {
+			t.Fatalf("ListRequests: %v", err)
+		}
+		if len(requests) == 1 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no audit row written after client disconnect (rows=%d)", len(requests))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestStreamForwardedChunksMatchUpstreamBytes(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	f.addSSEModel(t, u)
+
+	got, _ := f.streamGet(t, streamBody)
+	if !bytes.Contains([]byte(got), []byte(`{"choices":[{"index":0,"delta":{"content":"he"}}]}`)) {
+		t.Fatalf("content chunk bytes were rewritten: %q", got)
+	}
+}

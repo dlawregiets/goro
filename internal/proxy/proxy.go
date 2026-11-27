@@ -21,6 +21,8 @@ type Proxy struct {
 
 // New builds a Proxy.
 func New(db *storage.DB, c *crypto.Cipher) *Proxy {
+	// No client-wide timeout: a streamed generation may legitimately run long.
+	// Non-streaming calls bound themselves with upstreamTimeout instead.
 	return &Proxy{db: db, cipher: c, client: &http.Client{}}
 }
 

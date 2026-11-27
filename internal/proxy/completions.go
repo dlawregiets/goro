@@ -50,9 +50,14 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	upstreamBody, err := p.rewriteBody(body, model, provider)
+	upstreamBody, injected, err := p.rewriteBody(body, model, provider, req.Stream)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
+
+	if req.Stream {
+		p.stream(w, r, model, provider, upstreamBody, injected)
 		return
 	}
 
@@ -97,12 +102,22 @@ func (p *Proxy) route(alias string) (storage.Model, storage.Provider, error) {
 
 // rewriteBody swaps the alias for the upstream model id and applies
 // provider-specific routing fields.
-func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.Provider) ([]byte, error) {
+// injected reports whether Goro added stream_options itself.
+func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.Provider, stream bool) (out []byte, injected bool, err error) {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	payload["model"] = model.UpstreamID
+
+	// Ask for usage on streams so the audit has token counts. A client that set
+	// stream_options itself keeps full control of the field.
+	if stream {
+		if _, ok := payload["stream_options"]; !ok {
+			payload["stream_options"] = map[string]any{"include_usage": true}
+			injected = true
+		}
+	}
 
 	if provider.Kind == "openrouter" && len(model.Allowlist) > 0 {
 		payload["provider"] = map[string]any{
@@ -110,27 +125,16 @@ func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.P
 			"allow_fallbacks": false,
 		}
 	}
-	return json.Marshal(payload)
+	out, err = json.Marshal(payload)
+	return out, injected, err
 }
 
-// forward performs the upstream request and returns its status and body.
+// forward performs a non-streaming upstream request and returns status and body.
 func (p *Proxy) forward(ctx context.Context, model storage.Model, provider storage.Provider, body []byte) (int, []byte, error) {
-	apiKey, err := p.cipher.Open(provider.APIKeyEnc)
-	if err != nil {
-		return 0, nil, err
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL(provider.BaseURL, "chat/completions"), bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+string(apiKey))
-
-	resp, err := p.client.Do(req)
+	resp, err := p.openUpstream(ctx, provider, body)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -141,6 +145,34 @@ func (p *Proxy) forward(ctx context.Context, model storage.Model, provider stora
 		return 0, nil, err
 	}
 	return resp.StatusCode, respBody, nil
+}
+
+// openUpstream sends the request and returns the open response for the caller
+// to read or stream.
+func (p *Proxy) openUpstream(ctx context.Context, provider storage.Provider, body []byte) (*http.Response, error) {
+	apiKey, err := p.cipher.Open(provider.APIKeyEnc)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL(provider.BaseURL, "chat/completions"), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+string(apiKey))
+
+	return p.client.Do(req)
+}
+
+// priceAt returns the cost of a request using the price snapshot in effect at
+// start.
+func (p *Proxy) priceAt(modelID int64, start time.Time, u usage) *float64 {
+	prices, err := p.db.PricesAt(modelID, start)
+	if err != nil {
+		return nil
+	}
+	return costOf(u, prices)
 }
 
 // audit records one request, swallowing write errors: auditing must never
