@@ -65,6 +65,10 @@ func runWithArgs(args []string) int {
 		Addr:              cfg.listen,
 		Handler:           app.handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		// Requests are capped at 32 MiB, so a slow body has no business running
+		// longer than this. Idle prevents parked keep-alive connections piling up.
+		ReadTimeout: 60 * time.Second,
+		IdleTimeout: 120 * time.Second,
 		// No WriteTimeout: streamed completions can run for a long time.
 	}
 
