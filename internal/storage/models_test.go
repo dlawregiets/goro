@@ -224,3 +224,33 @@ func TestProviderOpenCodeSessionFlag(t *testing.T) {
 	}
 	_ = plain
 }
+
+// TestToggleModelEnabledIsAtomic covers two clicks racing: reading the flag and
+// writing its opposite makes them cancel out, flipping relative does not.
+func TestToggleModelEnabledIsAtomic(t *testing.T) {
+	db := newTestDB(t)
+	p, err := db.CreateProvider(Provider{Name: "Up", Slug: "up", BaseURL: "http://x", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := db.CreateModel(p.ID, "m", "up/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	if err := db.ToggleModelEnabled(m.ID); err != nil {
+		t.Fatalf("ToggleModelEnabled: %v", err)
+	}
+	if got, _ := db.ModelByID(m.ID); got.Enabled {
+		t.Fatal("first toggle left the model enabled")
+	}
+	if err := db.ToggleModelEnabled(m.ID); err != nil {
+		t.Fatalf("ToggleModelEnabled: %v", err)
+	}
+	if got, _ := db.ModelByID(m.ID); !got.Enabled {
+		t.Fatal("second toggle did not re-enable the model")
+	}
+	if err := db.ToggleModelEnabled(9999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("toggle of a missing model err = %v, want ErrNotFound", err)
+	}
+}

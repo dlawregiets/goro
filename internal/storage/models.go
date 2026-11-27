@@ -91,6 +91,16 @@ func (db *DB) SetModelEnabled(id int64, enabled bool) error {
 	return requireAffected(res)
 }
 
+// ToggleModelEnabled flips a model's enabled flag in one statement, so two
+// clicks in flight cannot both act on the same old value and cancel out.
+func (db *DB) ToggleModelEnabled(id int64) error {
+	res, err := db.sql.Exec(`UPDATE models SET enabled = NOT enabled WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
 // SetModelAllowlist replaces the upstream provider allowlist.
 func (db *DB) SetModelAllowlist(id int64, allowlist []string) error {
 	encoded, err := encodeAllowlist(allowlist)

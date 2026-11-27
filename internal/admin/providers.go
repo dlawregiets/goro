@@ -398,7 +398,7 @@ func (a *Admin) toggleModel(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
 		return
 	}
-	if err := a.db.SetModelEnabled(id, !model.Enabled); err != nil {
+	if err := a.db.ToggleModelEnabled(id); err != nil {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot change that model.")
 		return
 	}
