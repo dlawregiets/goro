@@ -45,7 +45,17 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	names := a.usernames(r)
+	// One user read serves both the id-to-name map and the admin's filter list.
+	users, err := a.db.ListUsers()
+	if err != nil {
+		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load users."})
+		return
+	}
+	names := make(map[int64]string, len(users))
+	for _, u := range users {
+		names[u.ID] = u.Username
+	}
+
 	data := auditData{Scope: r.URL.Query().Get("user")}
 	for _, req := range requests {
 		row := auditRow{Request: req, Username: names[req.UserID]}
@@ -55,9 +65,7 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 		data.Rows = append(data.Rows, row)
 	}
 	if user.Role == "admin" {
-		if users, err := a.db.ListUsers(); err == nil {
-			data.Users = users
-		}
+		data.Users = users
 	}
 
 	a.render(w, http.StatusOK, "audit.html", viewData{
@@ -66,19 +74,6 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 		Active: "audit",
 		Data:   data,
 	})
-}
-
-// usernames maps user ids to names for the audit table.
-func (a *Admin) usernames(r *http.Request) map[int64]string {
-	users, err := a.db.ListUsers()
-	if err != nil {
-		return nil
-	}
-	names := make(map[int64]string, len(users))
-	for _, u := range users {
-		names[u.ID] = u.Username
-	}
-	return names
 }
 
 // dashboard shows the usage charts.
