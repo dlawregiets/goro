@@ -25,7 +25,59 @@ See [`DESIGN.md`](DESIGN.md) for the requirements Goro was built against.
 > the public internet without your own review and a TLS-terminating proxy in
 > front of it. Reports and fixes are welcome — see [SECURITY.md](SECURITY.md).
 
+## Install
+
+### Docker
+
+```sh
+export GORO_MASTER_KEY=$(head -c32 /dev/urandom | xxd -p -c32)   # save this somewhere safe
+
+docker run -d --name goro -p 8443:8443 \
+  -v goro-data:/data \
+  -e GORO_MASTER_KEY \
+  -e GORO_ADMIN_PASSWORD=choose-something \
+  ghcr.io/dlawregiets/goro:latest
+```
+
+The volume holds the database and the self-signed certificate. Lose
+`GORO_MASTER_KEY` and every stored upstream key is unreadable. The container
+runs as uid 10001, so a bind-mounted host directory must be writable by it.
+
+### Prebuilt binary
+
+Download the archive for your platform from the
+[releases page](https://github.com/dlawregiets/goro/releases), or install it with
+Go:
+
+```sh
+go install github.com/dlawregiets/goro/cmd/goro@latest
+```
+
+Set `GORO_MASTER_KEY` (and `GORO_ADMIN_PASSWORD` on the first run) and start it.
+
+## Screenshots
+
+The data in these is invented; the layout is what you get after adding a couple
+of providers and pointing a harness at it.
+
+| Dashboard | Usage |
+| --- | --- |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Usage](docs/screenshots/audit.png) |
+
+| Providers | API keys |
+| --- | --- |
+| ![Providers](docs/screenshots/providers.png) | ![API keys](docs/screenshots/keys.png) |
+
+<details>
+<summary>Sign-in page</summary>
+
+![Sign in](docs/screenshots/login.png)
+
+</details>
+
 ## Quick start
+
+Building from source:
 
 ```sh
 export GORO_MASTER_KEY=$(head -c32 /dev/urandom | xxd -p -c32)   # keep this safe
@@ -91,3 +143,5 @@ make test    # go test ./...
 make race    # go test ./... -race
 make vet     # go vet ./...
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) if you want to send a change.
