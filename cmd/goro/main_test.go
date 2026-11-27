@@ -241,6 +241,12 @@ func TestEndToEnd(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("forced password change status = %d, want 303", resp.StatusCode)
 	}
+	// The change rotates the session cookie; do uses the latest one.
+	for _, c := range resp.Cookies() {
+		if c.Name == "goro_session" {
+			session = c
+		}
+	}
 
 	// Create the provider.
 	token = csrfFrom("/admin/providers")
