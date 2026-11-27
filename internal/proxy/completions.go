@@ -17,8 +17,8 @@ const upstreamTimeout = 60 * time.Second
 
 // chatRequest is the subset of the request body the proxy rewrites.
 type chatRequest struct {
-	Model    string `json:"model"`
-	Stream   bool   `json:"stream"`
+	Model         string `json:"model"`
+	Stream        bool   `json:"stream"`
 	StreamOptions *struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
@@ -106,7 +106,7 @@ func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.P
 
 	if provider.Kind == "openrouter" && len(model.Allowlist) > 0 {
 		payload["provider"] = map[string]any{
-			"only":           model.Allowlist,
+			"only":            model.Allowlist,
 			"allow_fallbacks": false,
 		}
 	}

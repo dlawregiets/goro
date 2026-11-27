@@ -16,10 +16,10 @@ type usage struct {
 // usagePayload covers the field names used by OpenAI, DeepSeek and OpenRouter.
 type usagePayload struct {
 	Usage *struct {
-		PromptTokens        int `json:"prompt_tokens"`
-		CompletionTokens    int `json:"completion_tokens"`
+		PromptTokens         int `json:"prompt_tokens"`
+		CompletionTokens     int `json:"completion_tokens"`
 		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
-		PromptTokensDetails *struct {
+		PromptTokensDetails  *struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
 		// OpenRouter reports cache reads here.
