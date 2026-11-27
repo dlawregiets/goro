@@ -82,3 +82,62 @@ func TestAdminResetsUserPassword(t *testing.T) {
 	}
 	f.login(t, "bob", "bob-own-password")
 }
+
+// TestLoginPageExplainsFirstStart covers the state a new install is in before
+// anyone has signed in.
+func TestLoginPageExplainsFirstStart(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("starter-password"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+
+	page := f.body(t, f.get(t, "/login", nil))
+	if !strings.Contains(page, "First sign-in") {
+		t.Fatalf("login page does not mention the first sign-in: %s", page)
+	}
+
+	// Once the change is done the hint disappears.
+	session := f.loginAfterChange(t, "admin", "starter-password", "chosen-password")
+	_ = session
+	page = f.body(t, f.get(t, "/login", nil))
+	if strings.Contains(page, "First sign-in") {
+		t.Fatalf("login page still explains the first sign-in after it happened: %s", page)
+	}
+}
+
+// TestResetAdminPassword covers the recovery path when the admin password is
+// lost: an explicit one-shot reset, not a reset on every start.
+func TestResetAdminPassword(t *testing.T) {
+	f := newFixture(t)
+
+	// Nothing to reset on an empty database.
+	if err := f.admin.ResetAdminPassword("recovered-password"); err == nil {
+		t.Fatal("ResetAdminPassword succeeded with no admin account")
+	}
+
+	if err := f.admin.BootstrapAdmin("starter-password"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	if err := f.admin.ResetAdminPassword("recovered-password"); err != nil {
+		t.Fatalf("ResetAdminPassword: %v", err)
+	}
+
+	// The recovered password works and still forces a change.
+	session := f.login(t, "admin", "recovered-password")
+	if !f.mustChange(t, "admin") {
+		t.Fatal("reset did not re-arm the forced password change")
+	}
+	resp := f.get(t, "/", session)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("GET / after reset: status = %d, want a redirect to /account", resp.StatusCode)
+	}
+
+	// A restart does not re-apply the bootstrap password.
+	if err := f.admin.BootstrapAdmin("another-password"); err != nil {
+		t.Fatalf("BootstrapAdmin after reset: %v", err)
+	}
+	if err := f.admin.ResetAdminPassword(""); err == nil {
+		t.Fatal("ResetAdminPassword accepted an empty password")
+	}
+}

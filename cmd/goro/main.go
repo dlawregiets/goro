@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -24,9 +25,21 @@ func main() {
 	os.Exit(run())
 }
 
-// run wires the application and serves until interrupted. It returns the process
-// exit code.
+// run is main without the exit call, so tests can drive it.
 func run() int {
+	return runWithArgs(os.Args[1:])
+}
+
+// runWithArgs wires the application and serves until interrupted. It returns the
+// process exit code.
+func runWithArgs(args []string) int {
+	flags := flag.NewFlagSet("goro", flag.ContinueOnError)
+	resetPassword := flags.Bool("reset-admin-password", false,
+		"set the admin password to GORO_ADMIN_PASSWORD once, then exit (recovery)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+
 	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
 		log.Printf("goro: %v", err)
@@ -39,6 +52,14 @@ func run() int {
 		return 1
 	}
 	defer app.db.Close()
+
+	if *resetPassword {
+		if err := app.admin.ResetAdminPassword(cfg.adminPW); err != nil {
+			log.Printf("goro: %v", err)
+			return 1
+		}
+		return 0
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.listen,

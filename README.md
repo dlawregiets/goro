@@ -35,9 +35,18 @@ models to expose, then create an API key and point your harness at
 | `GORO_DB` | `goro.db` | SQLite file. `cert.pem`/`key.pem` live in the same directory. |
 | `GORO_LISTEN` | `:8443` | Listen address. |
 | `GORO_TLS_CERT`, `GORO_TLS_KEY` | unset | Use your own certificate instead of the self-signed one. Set both. |
-| `GORO_ADMIN_PASSWORD` | unset | First start only: the password for the initial `admin` account. Goro forces a password change at first sign-in, and this value is never re-applied, so changing it later has no effect. Unset it and one is generated and printed once. |
+| `GORO_ADMIN_PASSWORD` | unset | First start only: the password for the initial `admin` account (surrounding whitespace is trimmed). Goro forces a password change at first sign-in, and this value is never re-applied, so changing it later has no effect. Unset it and one is generated and printed once. |
 | `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy or during development. |
 | `GORO_INSECURE_HTTP=1` | off | Serve plain HTTP on any `GORO_LISTEN` address, including non-localhost. Only for networks you already trust (a private LAN or a container network); keys and prompts are unencrypted on the wire. Mutually exclusive with `GORO_HTTP_LOOPBACK`. |
+
+### Locked out of the admin account?
+
+```sh
+GORO_ADMIN_PASSWORD=new-password GORO_DB=/path/to/goro.db ./build/goro -reset-admin-password
+```
+
+This sets the admin password once and exits; the next sign-in must choose a new
+password. It never runs automatically.
 
 ## Roles
 

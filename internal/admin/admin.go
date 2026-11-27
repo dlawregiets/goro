@@ -137,12 +137,13 @@ func tail(modelID string) string {
 
 // viewData is the base data every template receives.
 type viewData struct {
-	User   storage.User
-	CSRF   string
-	Error  string
-	Flash  string
-	Active string
-	Data   any
+	User     storage.User
+	CSRF     string
+	Error    string
+	Flash    string
+	Active   string
+	FirstRun bool
+	Data     any
 }
 
 // render executes a page template with the shared layout data.

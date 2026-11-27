@@ -26,12 +26,14 @@ type config struct {
 // and a map lookup in tests.
 func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
-		masterKey:    getenv("GORO_MASTER_KEY"),
-		dbPath:       getenv("GORO_DB"),
-		listen:       getenv("GORO_LISTEN"),
-		tlsCert:      getenv("GORO_TLS_CERT"),
-		tlsKey:       getenv("GORO_TLS_KEY"),
-		adminPW:      getenv("GORO_ADMIN_PASSWORD"),
+		masterKey: getenv("GORO_MASTER_KEY"),
+		dbPath:    getenv("GORO_DB"),
+		listen:    getenv("GORO_LISTEN"),
+		tlsCert:   getenv("GORO_TLS_CERT"),
+		tlsKey:    getenv("GORO_TLS_KEY"),
+		// Trimmed so a password pasted from a file or a shell substitution does
+		// not carry a stray newline into the hash.
+		adminPW:      strings.TrimSpace(getenv("GORO_ADMIN_PASSWORD")),
 		httpLoopback: getenv("GORO_HTTP_LOOPBACK") == "1",
 		insecureHTTP: getenv("GORO_INSECURE_HTTP") == "1",
 	}

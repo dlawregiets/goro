@@ -10,6 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"goro/internal/admin"
+	"goro/internal/crypto"
+	"goro/internal/storage"
 )
 
 func TestLoadConfigRequiresMasterKey(t *testing.T) {
@@ -380,5 +384,69 @@ func TestInsecureHTTPFlag(t *testing.T) {
 		return ""
 	}); err == nil {
 		t.Fatal("loadConfig accepted both GORO_HTTP_LOOPBACK and GORO_INSECURE_HTTP")
+	}
+}
+
+func TestAdminPasswordIsTrimmed(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+	cfg, err := loadConfig(func(k string) string {
+		switch k {
+		case "GORO_MASTER_KEY":
+			return key
+		case "GORO_ADMIN_PASSWORD":
+			return "  starter-password\n"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.adminPW != "starter-password" {
+		t.Fatalf("adminPW = %q, want the value without surrounding whitespace", cfg.adminPW)
+	}
+}
+
+// TestRunResetAdminPassword covers the recovery command end to end.
+func TestRunResetAdminPassword(t *testing.T) {
+	dir := t.TempDir()
+	key := strings.Repeat("ab", 32)
+	dbPath := filepath.Join(dir, "goro.db")
+
+	t.Setenv("GORO_MASTER_KEY", key)
+	t.Setenv("GORO_DB", dbPath)
+	t.Setenv("GORO_ADMIN_PASSWORD", "recovered-password")
+
+	// On an empty database the reset bootstraps the admin, so the command works
+	// as a first-start shortcut too.
+	if code := runWithArgs([]string{"-reset-admin-password"}); code != 0 {
+		t.Fatalf("reset on an empty database: exit code = %d, want 0", code)
+	}
+
+	if code := runWithArgs([]string{"-reset-admin-password"}); code != 0 {
+		t.Fatalf("reset exit code = %d, want 0", code)
+	}
+
+	db, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	defer db.Close()
+	cipher, err := crypto.NewCipher(make([]byte, 32))
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	ui := admin.New(db, cipher)
+	if err := ui.BootstrapAdmin("ignored-on-restart"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	if err := ui.ResetAdminPassword(""); err == nil {
+		t.Fatal("empty password accepted")
+	}
+	adminUser, err := db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if !adminUser.MustChangePassword {
+		t.Fatal("reset did not re-arm the forced change")
 	}
 }

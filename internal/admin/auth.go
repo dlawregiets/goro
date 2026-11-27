@@ -27,6 +27,41 @@ func userFrom(r *http.Request) (storage.User, bool) {
 	return u, ok
 }
 
+// ResetAdminPassword sets the admin password once, for recovery from a lost
+// password, and re-arms the forced change. Unlike BootstrapAdmin it is never
+// called automatically.
+func (a *Admin) ResetAdminPassword(password string) error {
+	if password == "" {
+		return errors.New("a password is required")
+	}
+	users, err := a.db.ListUsers()
+	if err != nil {
+		return err
+	}
+	admin, found := findAdmin(users)
+	if !found {
+		return errors.New("no admin account to reset")
+	}
+	if err := a.setPassword(admin.ID, password); err != nil {
+		return err
+	}
+	if err := a.db.SetMustChangePassword(admin.ID, true); err != nil {
+		return err
+	}
+	log.Printf("goro: admin password reset; a new password must be chosen at next sign-in")
+	return nil
+}
+
+// findAdmin returns the first admin account.
+func findAdmin(users []storage.User) (storage.User, bool) {
+	for _, u := range users {
+		if u.Role == "admin" {
+			return u, true
+		}
+	}
+	return storage.User{}, false
+}
+
 // BootstrapAdmin creates the first admin on a fresh database, using the
 // configured password or a generated one printed to stdout. The new admin must
 // change that password before using anything else. On later starts it does
@@ -37,6 +72,9 @@ func (a *Admin) BootstrapAdmin(password string) error {
 		return err
 	}
 	if len(users) > 0 {
+		if _, found := findAdmin(users); !found {
+			log.Printf("goro: no admin account exists; refusing to create one on a non-empty database")
+		}
 		return nil
 	}
 
@@ -61,16 +99,30 @@ func (a *Admin) BootstrapAdmin(password string) error {
 	if err := a.db.SetMustChangePassword(admin.ID, true); err != nil {
 		return err
 	}
-	log.Printf("goro: created admin user; you must choose a new password at first login")
+	if password != "" {
+		log.Printf("goro: first start: created admin with the password from GORO_ADMIN_PASSWORD; a new password must be chosen at first sign-in")
+	}
 	if generated {
 		log.Printf("goro: first-start admin password: %s (change it after signing in)", password)
 	}
 	return nil
 }
 
-// loginPage renders the login form.
+// loginPage renders the login form, explaining the first-start state when the
+// admin still has to choose a password.
 func (a *Admin) loginPage(w http.ResponseWriter, r *http.Request) {
-	a.render(w, http.StatusOK, "login.html", viewData{})
+	a.render(w, http.StatusOK, "login.html", viewData{FirstRun: a.firstRunPending()})
+}
+
+// firstRunPending reports whether the only admin still needs to change the
+// starter password.
+func (a *Admin) firstRunPending() bool {
+	users, err := a.db.ListUsers()
+	if err != nil {
+		return false
+	}
+	admin, found := findAdmin(users)
+	return found && admin.MustChangePassword
 }
 
 // login authenticates a username and password.
