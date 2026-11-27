@@ -45,8 +45,14 @@ func svgBarChart(days []storage.DayUsage, label string, value func(storage.DayUs
 		}
 		x := i * (barWidth + gap)
 		y := chartHeight - barH
-		fmt.Fprintf(&b, `<rect class="bar" x="%d" y="%.0f" width="%d" height="%.0f" rx="2"><title>%s: %s</title></rect>`,
-			x, y, barWidth, barH, d.Day, formatValue(v))
+		// Each column is a focusable group: hovering or tapping it (which focuses
+		// it) reveals the value, so touch works without JavaScript.
+		fmt.Fprintf(&b, `<g class="col" tabindex="0"><title>%s: %s</title>`, d.Day, formatValue(v))
+		fmt.Fprintf(&b, `<rect class="bar" x="%d" y="%.0f" width="%d" height="%.0f" rx="2"/>`,
+			x, y, barWidth, barH)
+		fmt.Fprintf(&b, `<text class="tip" x="%d" y="%.0f" text-anchor="middle">%s</text>`,
+			x+barWidth/2, max(y-4, 10), formatValue(v))
+		fmt.Fprintf(&b, `</g>`)
 		fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d">%s</text>`,
 			x, chartHeight+12, shortDay(d.Day))
 	}

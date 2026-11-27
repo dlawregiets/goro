@@ -104,6 +104,12 @@ button:focus-visible { outline:1px solid var(--acc2); outline-offset:1px; }
 .chart .bar:hover { opacity:1; }
 .chart .axis { fill:var(--dim); font-size:9px; font-family:var(--mono); }
 .chart .baseline { stroke:var(--line); }
+.chart .col { cursor:pointer; outline:none; }
+.chart .col:hover .bar, .chart .col:focus-visible .bar { opacity:1; }
+.chart .tip { fill:var(--fg); font-family:var(--mono); font-size:9px; opacity:0;
+  transition:opacity .08s; pointer-events:none; }
+.chart .col:hover .tip, .chart .col:focus .tip, .chart .col:focus-visible .tip { opacity:1; }
+.chart .col:focus-visible .bar { stroke:var(--acc2); stroke-width:1; }
 
 /* Phones: the nav becomes a scrollable strip, forms stack, tables keep their
    actions reachable, and the low-value columns drop out. */

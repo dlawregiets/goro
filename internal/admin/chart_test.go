@@ -75,3 +75,29 @@ func TestSVGBarChartUsesCSSClasses(t *testing.T) {
 		t.Fatalf("axis label has no class for styling: %s", svg)
 	}
 }
+
+// TestSVGBarChartShowsValueOnInteraction covers the value label each bar must
+// reveal on hover and on click (which focuses it, so touch works too).
+func TestSVGBarChartShowsValueOnInteraction(t *testing.T) {
+	days := []storage.DayUsage{
+		{Day: "2026-11-25", TokensIn: 10},
+		{Day: "2026-11-26", TokensIn: 40},
+	}
+	svg := string(svgBarChart(days, "Tokens", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
+
+	if !strings.Contains(svg, `class="col"`) {
+		t.Fatalf("bars are not wrapped in a focusable column group: %s", svg)
+	}
+	if !strings.Contains(svg, `tabindex="0"`) {
+		t.Fatalf("column group is not focusable, so a click or tap cannot reveal the value: %s", svg)
+	}
+	// One value label per bar, carrying the number for that day.
+	if got := strings.Count(svg, `class="tip"`); got != len(days) {
+		t.Fatalf("value labels = %d, want %d: %s", got, len(days), svg)
+	}
+	for _, want := range []string{">10<", ">40<"} {
+		if !strings.Contains(svg, want) {
+			t.Fatalf("value label %s missing: %s", want, svg)
+		}
+	}
+}
