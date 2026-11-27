@@ -46,12 +46,12 @@
 <h2>Available upstream</h2>
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Upstream model</th><th>Context</th><th>In / Out per token</th><th>Expose as</th></tr></thead>
+  <thead><tr><th>Upstream model</th><th class="hide-sm">Context</th><th>In / Out per token</th><th>Expose as</th></tr></thead>
   <tbody>
   {{range .Data.Upstream}}
     <tr>
       <td><code>{{.ID}}</code></td>
-      <td class="muted">{{.ContextLength}}</td>
+      <td class="muted hide-sm">{{.ContextLength}}</td>
       <td class="muted">{{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}}{{if .Prices.CacheRead}} · cache {{mtok .Prices.CacheRead}}{{end}} <span class="muted">per Mtok</span></td>
       <td>
         <form method="post" action="/admin/providers/{{$.Data.Provider.ID}}/models">

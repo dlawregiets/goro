@@ -6,7 +6,7 @@
   <form class="row" hx-post="/keys" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <div><label for="name">Key name</label><input id="name" name="name" type="text" placeholder="laptop" required></div>
-    <button type="submit">Create key</button>
+    <button class="primary" type="submit">create key</button>
   </form>
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 </div>

@@ -18,20 +18,20 @@
     <div><label for="opencode_session">Session header</label>
       <label class="check"><input id="opencode_session" name="opencode_session" type="checkbox" value="1"> OpenCode (x-opencode-session)</label>
     </div>
-    <button type="submit">Add provider</button>
+    <button class="primary" type="submit">add provider</button>
   </form>
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 </div>
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Name</th><th>Slug</th><th>Base URL</th><th>Kind</th><th>Models</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Slug</th><th class="hide-sm">Base URL</th><th>Kind</th><th>Models</th><th></th></tr></thead>
   <tbody>
   {{range .Data.Providers}}
     <tr>
       <td>{{.Name}}</td>
       <td><code>{{.Slug}}</code></td>
-      <td class="muted">{{.BaseURL}}</td>
+      <td class="muted hide-sm">{{.BaseURL}}</td>
       <td>{{.Kind}}</td>
       <td>{{.Models}}</td>
       <td>

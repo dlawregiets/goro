@@ -16,7 +16,7 @@
     <div><label for="current">Current password</label><input id="current" name="current" type="password" autocomplete="current-password" required></div>
     <div><label for="new">New password</label><input id="new" name="new" type="password" autocomplete="new-password" minlength="8" required></div>
     <div><label for="confirm">Confirm</label><input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" required></div>
-    <button type="submit">Update</button>
+    <button class="primary" type="submit">update</button>
   </form>
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
   <p class="muted">At least 8 characters. You stay signed in on this device.</p>

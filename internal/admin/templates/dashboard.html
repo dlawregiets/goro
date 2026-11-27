@@ -2,12 +2,10 @@
 <h1>Dashboard</h1>
 <p class="lede">Last {{.Data.Days}} days{{if .Data.IsAdmin}}, across all users{{end}}. Costs appear only where the upstream reports pricing.</p>
 
-<div class="card">
-  <div class="stat">
+<div class="stat">
     <div><span>Requests</span><strong>{{.Data.Totals.Requests}}</strong></div>
     <div><span>Tokens</span><strong>{{.Data.Totals.Tokens}}</strong></div>
-    <div><span>Cost</span><strong>{{if .Data.Totals.Cost}}${{printf "%.4f" .Data.Totals.Cost}}{{else}}—{{end}}</strong></div>
-  </div>
+  <div><span>Cost</span><strong>{{if .Data.Totals.Cost}}${{printf "%.4f" .Data.Totals.Cost}}{{else}}—{{end}}</strong></div>
 </div>
 
 {{if not .Data.Totals.Requests}}

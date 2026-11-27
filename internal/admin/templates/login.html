@@ -3,38 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · Goro</title>
+<meta name="color-scheme" content="dark">
+<title>sign in · Goro</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <style>
-:root {
-  --bg:#fafafa; --surface:#fff; --fg:#18181b; --muted:#6b7280; --line:#e4e4e7;
-  --accent:#2563eb; --accent-soft:#eff4ff; --bad:#b91c1c; --radius:8px;
-  --shadow:0 1px 2px rgba(16,24,40,.04);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg:#0f1115; --surface:#171a21; --fg:#e6e8ee; --muted:#9aa2b1; --line:#2a2f3a;
-    --accent:#7aa2f7; --accent-soft:#1b2436; --bad:#f87171; --shadow:none;
-  }
-}
+:root { --bg:#0b0d10; --panel:#111419; --line:#242a33; --line-soft:#1a1e25;
+  --fg:#dfe3ea; --dim:#8b95a5; --acc:#7ee787; --bad:#ff7b72;
+  --mono:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
 * { box-sizing:border-box; }
-body { margin:0; font:15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
-  background:var(--bg); color:var(--fg); -webkit-font-smoothing:antialiased; }
-main { max-width:360px; margin:12vh auto; background:var(--surface); border:1px solid var(--line);
-  border-radius:var(--radius); padding:1.6rem; box-shadow:var(--shadow); }
-h1 { font-size:1.05rem; letter-spacing:.06em; text-transform:uppercase; margin:0 0 1.4rem; }
-label { display:block; font-size:.75rem; color:var(--muted); margin:.9rem 0 .3rem;
-  text-transform:uppercase; letter-spacing:.03em; font-weight:500; }
-input { width:100%; padding:.5rem .6rem; border:1px solid var(--line); border-radius:6px;
-  background:var(--surface); color:var(--fg); font:inherit; }
-input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-button { width:100%; margin-top:1.3rem; padding:.55rem; border:0; border-radius:6px;
-  background:var(--accent); color:#fff; font:inherit; font-weight:500; cursor:pointer; }
-button:hover { filter:brightness(1.08); }
-.error { color:var(--bad); font-size:.85rem; margin-top:.9rem; }
-.hint { color:var(--muted); font-size:.8rem; line-height:1.45; margin-top:1rem; padding-top:.9rem;
-  border-top:1px solid var(--line); }
-.hint code { background:var(--accent-soft); padding:.05rem .25rem; border-radius:4px; }
+html { -webkit-text-size-adjust:100%; }
+body { margin:0; background:var(--bg); color:var(--fg); font:13.5px/1.55 var(--mono);
+  -webkit-font-smoothing:antialiased; }
+main { max-width:360px; margin:14vh auto; background:var(--panel); border:1px solid var(--line);
+  border-radius:4px; padding:20px; }
+h1 { font-size:13px; letter-spacing:.18em; text-transform:uppercase; color:var(--acc);
+  margin:0 0 18px; }
+label { display:block; font-size:10.5px; letter-spacing:.09em; text-transform:uppercase;
+  color:var(--dim); margin:12px 0 3px; }
+input { width:100%; padding:8px 9px; border:1px solid var(--line); border-radius:3px;
+  background:#0b0e12; color:var(--fg); font:inherit; font-size:13px; }
+input:focus-visible { outline:1px solid var(--acc2, #58a6ff); border-color:#58a6ff; }
+button { width:100%; margin-top:16px; padding:9px; border:1px solid #1f6feb; border-radius:3px;
+  background:#12233d; color:#a5d6ff; font:inherit; font-size:13px; cursor:pointer; }
+button:hover { background:#17304f; }
+.error { color:var(--bad); font-size:12px; margin-top:10px; }
+.hint { color:var(--dim); font-size:11.5px; line-height:1.5; margin-top:14px; padding-top:12px;
+  border-top:1px solid var(--line-soft); }
+.hint code { background:#161a21; padding:.05rem .25rem; border-radius:3px; color:var(--fg); }
+@media (max-width:420px) { main { margin:8vh 12px; } }
 </style>
 </head>
 <body>
