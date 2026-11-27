@@ -1,21 +1,29 @@
 {{define "dashboard.html"}}{{template "header" .}}
 <h1>Dashboard</h1>
-<p class="muted">Last {{.Data.Days}} days{{if .Data.IsAdmin}} across all users{{end}}.</p>
+<p class="lede">Last {{.Data.Days}} days{{if .Data.IsAdmin}}, across all users{{end}}. Costs appear only where the upstream reports pricing.</p>
 
 <div class="card">
-  <div class="row" style="gap:2rem">
-    <div><div class="muted">Requests</div><strong>{{.Data.Totals.Requests}}</strong></div>
-    <div><div class="muted">Tokens</div><strong>{{.Data.Totals.Tokens}}</strong></div>
-    {{if .Data.Totals.Cost}}<div><div class="muted">Cost</div><strong>${{printf "%.4f" .Data.Totals.Cost}}</strong></div>{{end}}
+  <div class="stat">
+    <div><span>Requests</span><strong>{{.Data.Totals.Requests}}</strong></div>
+    <div><span>Tokens</span><strong>{{.Data.Totals.Tokens}}</strong></div>
+    <div><span>Cost</span><strong>{{if .Data.Totals.Cost}}${{printf "%.4f" .Data.Totals.Cost}}{{else}}—{{end}}</strong></div>
   </div>
 </div>
 
+{{if not .Data.Totals.Requests}}
+<div class="card">
+  <p><strong>No traffic yet.</strong></p>
+  <p class="muted">Create an API key, point a harness at <code>/v1</code>, and requests show up here within a second.
+  {{if .Data.IsAdmin}}Nothing exposed yet? Add a <a href="/admin/providers">provider</a> and pick its models.{{else}}Ask an admin which models you can use.{{end}}</p>
+</div>
+{{else}}
 <h2>Requests per day</h2>
-<div class="card">{{.Data.Requests}}</div>
+<div class="card chart">{{.Data.Requests}}</div>
 
 <h2>Tokens per day</h2>
-<div class="card">{{.Data.Tokens}}</div>
+<div class="card chart">{{.Data.Tokens}}</div>
 
-<h2>Cost per day <span class="muted">(where pricing is known)</span></h2>
-<div class="card">{{.Data.Cost}}</div>
+<h2>Cost per day</h2>
+<div class="card chart">{{.Data.Cost}}</div>
+{{end}}
 {{template "footer" .}}{{end}}

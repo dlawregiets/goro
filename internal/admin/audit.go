@@ -102,11 +102,15 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "dashboard",
 		Data: dashboardData{
-			Requests: svgBarChart(usage, func(d storage.DayUsage) float64 { return float64(d.Requests) }),
-			Tokens: svgBarChart(usage, func(d storage.DayUsage) float64 {
+			Requests: svgBarChart(usage, "Requests per day", func(d storage.DayUsage) float64 {
+				return float64(d.Requests)
+			}),
+			Tokens: svgBarChart(usage, "Tokens per day", func(d storage.DayUsage) float64 {
 				return float64(d.TokensIn + d.TokensOut)
 			}),
-			Cost:    svgBarChart(usage, func(d storage.DayUsage) float64 { return d.Cost }),
+			Cost: svgBarChart(usage, "Cost per day", func(d storage.DayUsage) float64 {
+				return d.Cost
+			}),
 			Days:    len(usage),
 			Totals:  totals(usage),
 			IsAdmin: user.Role == "admin",

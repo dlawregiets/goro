@@ -1,4 +1,4 @@
 {{define "error.html"}}{{template "header" .}}
-<h1>Problem</h1>
-<div class="card"><p class="error">{{.Error}}</p></div>
+<h1>Something needs attention</h1>
+<div class="card"><p class="error">{{.Error}}</p><p class="muted"><a href="/">Back to the dashboard</a></p></div>
 {{template "footer" .}}{{end}}

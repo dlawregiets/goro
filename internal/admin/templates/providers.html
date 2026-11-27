@@ -1,5 +1,6 @@
 {{define "providers.html"}}{{template "header" .}}
 <h1>Providers</h1>
+<p class="lede">Upstream APIs Goro can proxy. Add one, then pick which of its models to expose.</p>
 
 <div class="card">
   <form class="row" method="post" action="/admin/providers">
@@ -19,6 +20,7 @@
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 </div>
 
+<div class="table-wrap">
 <table>
   <thead><tr><th>Name</th><th>Slug</th><th>Base URL</th><th>Kind</th><th>Models</th><th></th></tr></thead>
   <tbody>
@@ -30,17 +32,21 @@
       <td>{{.Kind}}</td>
       <td>{{.Models}}</td>
       <td>
-        <a href="/admin/providers/{{.ID}}/models">Models</a>
-        <a href="/admin/providers/{{.ID}}/edit">Edit</a>
-        <form class="inline" method="post" action="/admin/providers/{{.ID}}/delete">
-          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <button class="danger" type="submit">Delete</button>
-        </form>
+        <div class="actions">
+          <a href="/admin/providers/{{.ID}}/models">Models</a>
+          <a href="/admin/providers/{{.ID}}/edit">Edit</a>
+          <form class="inline" method="post" action="/admin/providers/{{.ID}}/delete"
+                onsubmit="return confirm('Delete {{.Name}}? Its exposed models and their price history go too.')">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <button class="danger" type="submit">Delete</button>
+          </form>
+        </div>
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="6" class="muted">No providers yet. Add one above.</td></tr>
+    <tr><td colspan="6" class="empty">No providers yet — add your first one above, for example <code>openrouter</code> with base URL <code>https://openrouter.ai/api/v1</code>.</td></tr>
   {{end}}
   </tbody>
 </table>
+</div>
 {{template "footer" .}}{{end}}

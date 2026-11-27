@@ -1,9 +1,11 @@
 {{define "models.html"}}{{template "header" .}}
 <p class="muted"><a href="/admin/providers">&larr; Providers</a></p>
-<h1>{{.Data.Provider.Name}} — models</h1>
+<h1>{{.Data.Provider.Name}}</h1>
+<p class="lede">Choose which upstream models clients may use, and under which alias.</p>
 {{if .Error}}<div class="card"><p class="error">{{.Error}}</p></div>{{end}}
 
 <h2>Exposed to clients</h2>
+<div class="table-wrap">
 <table>
   <thead><tr><th>Alias</th><th>Upstream model</th><th>Providers</th><th>Status</th><th></th></tr></thead>
   <tbody>
@@ -27,19 +29,22 @@
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="secondary" type="submit">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
         </form>
-        <form class="inline" method="post" action="/admin/models/{{.ID}}/delete">
+        <form class="inline" method="post" action="/admin/models/{{.ID}}/delete"
+              onsubmit="return confirm('Remove {{.Alias}}? Clients using it will get model_not_found.')">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="danger" type="submit">Remove</button>
         </form>
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="muted">Nothing exposed yet.</td></tr>
+    <tr><td colspan="5" class="empty">Nothing exposed yet — pick a model from the list below.</td></tr>
   {{end}}
   </tbody>
 </table>
+</div>
 
 <h2>Available upstream</h2>
+<div class="table-wrap">
 <table>
   <thead><tr><th>Upstream model</th><th>Context</th><th>In / Out per token</th><th>Expose as</th></tr></thead>
   <tbody>
@@ -73,8 +78,9 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="4" class="muted">No models reported by the provider.</td></tr>
+    <tr><td colspan="4" class="empty">The provider reported no models. Check the base URL and API key in <a href="/admin/providers/{{$.Data.Provider.ID}}/edit">provider settings</a>.</td></tr>
   {{end}}
   </tbody>
 </table>
+</div>
 {{template "footer" .}}{{end}}

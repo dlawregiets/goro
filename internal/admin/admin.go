@@ -249,6 +249,33 @@ func (a *Admin) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// flashes maps a redirect code to the confirmation shown on the next page. Only
+// these fixed strings are ever rendered, so the query string cannot inject text.
+var flashes = map[string]string{
+	"provider-added":   "Provider added.",
+	"provider-updated": "Provider saved.",
+	"provider-deleted": "Provider deleted.",
+	"model-added":      "Model exposed. Copy the alias into your harness.",
+	"model-toggled":    "Model updated.",
+	"model-deleted":    "Model removed.",
+	"allowlist-saved":  "Provider allowlist saved.",
+	"user-added":       "User added.",
+	"user-deleted":     "User deleted.",
+	"password-reset":   "Password reset. The user must choose a new one at next sign-in.",
+	"key-revoked":      "Key revoked.",
+	"password-changed": "Password updated.",
+}
+
+// flash resolves the confirmation message for the current request.
+func (a *Admin) flash(r *http.Request) string {
+	return flashes[r.URL.Query().Get("ok")]
+}
+
+// okWith builds a redirect target carrying a flash code.
+func okWith(path, code string) string {
+	return path + "?ok=" + code
+}
+
 // itoa formats an id for URL building.
 func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)

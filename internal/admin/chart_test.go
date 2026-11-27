@@ -14,7 +14,7 @@ func TestSVGBarChartScale(t *testing.T) {
 		{Day: "2026-11-26", TokensIn: 20},
 	}
 
-	svg := string(svgBarChart(days, func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
+	svg := string(svgBarChart(days, "Tokens per day", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
 	if !strings.HasPrefix(svg, "<svg") {
 		t.Fatalf("chart does not start with <svg: %s", svg)
 	}
@@ -40,7 +40,7 @@ func TestSVGBarChartAllZero(t *testing.T) {
 		{Day: "2026-11-26"},
 	}
 
-	svg := string(svgBarChart(days, func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
+	svg := string(svgBarChart(days, "Tokens per day", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
 	if !strings.Contains(svg, "</svg>") {
 		t.Fatalf("all-zero chart is broken: %s", svg)
 	}
@@ -50,7 +50,7 @@ func TestSVGBarChartAllZero(t *testing.T) {
 }
 
 func TestSVGBarChartEmpty(t *testing.T) {
-	svg := string(svgBarChart(nil, func(d storage.DayUsage) float64 { return 0 }))
+	svg := string(svgBarChart(nil, "Tokens per day", func(d storage.DayUsage) float64 { return 0 }))
 	if !strings.Contains(svg, "</svg>") {
 		t.Fatalf("empty chart is broken: %s", svg)
 	}

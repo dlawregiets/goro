@@ -33,6 +33,7 @@ func (a *Admin) renderUsers(w http.ResponseWriter, status int, r *http.Request, 
 		User:   user,
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "users",
+		Flash:  a.flash(r),
 		Error:  errMsg,
 		Data:   usersData{Users: users},
 	})
@@ -58,7 +59,7 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusBadRequest, r, "That username is already taken.")
 		return
 	}
-	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/users", "user-added"), http.StatusSeeOther)
 }
 
 // deleteUser removes an account.
@@ -82,5 +83,5 @@ func (a *Admin) deleteUser(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot delete that user.")
 		return
 	}
-	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/users", "user-deleted"), http.StatusSeeOther)
 }

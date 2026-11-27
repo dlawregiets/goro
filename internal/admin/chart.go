@@ -15,7 +15,7 @@ const chartHeight = 100
 // svgBarChart renders one bar per day as a server-side SVG. value picks the
 // series to plot. An all-zero or empty series renders a flat baseline instead of
 // dividing by zero.
-func svgBarChart(days []storage.DayUsage, value func(storage.DayUsage) float64) template.HTML {
+func svgBarChart(days []storage.DayUsage, label string, value func(storage.DayUsage) float64) template.HTML {
 	const (
 		barWidth = 24
 		gap      = 12
@@ -33,8 +33,9 @@ func svgBarChart(days []storage.DayUsage, value func(storage.DayUsage) float64) 
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="100%%" height="%d" role="img" style="max-width:%dpx">`,
-		width, height, height, width)
+	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="100%%" height="%d" role="img" aria-label="%s" style="max-width:%dpx">`,
+		width, height, height, template.HTMLEscapeString(label), width)
+	fmt.Fprintf(&b, `<title>%s</title>`, template.HTMLEscapeString(label))
 
 	for i, d := range days {
 		v := values[i]
@@ -44,13 +45,13 @@ func svgBarChart(days []storage.DayUsage, value func(storage.DayUsage) float64) 
 		}
 		x := i * (barWidth + gap)
 		y := chartHeight - barH
-		fmt.Fprintf(&b, `<rect x="%d" y="%.0f" width="%d" height="%.0f" fill="#2563eb" rx="2"><title>%s: %s</title></rect>`,
+		fmt.Fprintf(&b, `<rect x="%d" y="%.0f" width="%d" height="%.0f" fill="var(--accent)" rx="2"><title>%s: %s</title></rect>`,
 			x, y, barWidth, barH, d.Day, formatValue(v))
-		fmt.Fprintf(&b, `<text x="%d" y="%d" font-size="9" fill="#6b7280">%s</text>`,
+		fmt.Fprintf(&b, `<text x="%d" y="%d" font-size="9" fill="var(--muted)">%s</text>`,
 			x, chartHeight+12, shortDay(d.Day))
 	}
 
-	fmt.Fprintf(&b, `<line x1="0" y1="%d" x2="%d" y2="%d" stroke="#e5e7eb"/></svg>`,
+	fmt.Fprintf(&b, `<line x1="0" y1="%d" x2="%d" y2="%d" stroke="var(--line)"/></svg>`,
 		chartHeight, width, chartHeight)
 	return template.HTML(b.String())
 }

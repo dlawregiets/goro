@@ -1,6 +1,6 @@
 {{define "keys.html"}}{{template "header" .}}
-<h1>My API keys</h1>
-<p class="muted">Point your harness at this endpoint with one of these keys. The plaintext is shown once, at creation.</p>
+<h1>API keys</h1>
+<p class="lede">Bearer tokens for your harness. The plaintext is shown once, at creation — store it then.</p>
 
 <div class="card">
   <form class="row" hx-post="/keys" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys">
@@ -18,9 +18,11 @@
 {{if .Data.Plaintext}}
 <div class="card">
   <p class="ok">New key created. Copy it now — it will not be shown again.</p>
-  <p><code class="key">{{.Data.Plaintext}}</code></p>
+  <p><code class="key" id="new-key">{{.Data.Plaintext}}</code>
+     <button class="secondary" type="button" onclick="copyKey(this)">Copy</button></p>
 </div>
 {{end}}
+<div class="table-wrap">
 <table>
   <thead><tr><th>Name</th><th>Created</th><th>Status</th><th></th></tr></thead>
   <tbody>
@@ -31,7 +33,8 @@
       <td>{{if .RevokedAt}}<span class="muted">revoked</span>{{else}}<span class="ok">active</span>{{end}}</td>
       <td>
         {{if not .RevokedAt}}
-        <form class="inline" hx-post="/keys/{{.ID}}/revoke" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys/{{.ID}}/revoke">
+        <form class="inline" hx-post="/keys/{{.ID}}/revoke" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys/{{.ID}}/revoke"
+              onsubmit="return confirm('Revoke &quot;{{.Name}}&quot;? Any harness using it stops working immediately.')">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="danger" type="submit">Revoke</button>
         </form>
@@ -39,8 +42,9 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="4" class="muted">No keys yet.</td></tr>
+    <tr><td colspan="4" class="empty">No API keys yet — create one above and paste it into your harness as the bearer token.</td></tr>
   {{end}}
   </tbody>
 </table>
+</div>
 {{end}}

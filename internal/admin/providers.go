@@ -67,6 +67,7 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 		User:   user,
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "providers",
+		Flash:  a.flash(r),
 		Error:  errMsg,
 		Data:   providersData{Providers: rows},
 	})
@@ -160,7 +161,7 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, "That slug is already in use.")
 		return
 	}
-	http.Redirect(w, r, "/admin/providers", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/providers", "provider-updated"), http.StatusSeeOther)
 }
 
 // setModelAllowlist replaces an exposed model's upstream provider allowlist.
@@ -183,7 +184,7 @@ func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the allowlist.")
 		return
 	}
-	http.Redirect(w, r, "/admin/providers/"+itoa(model.ProviderID)+"/models", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "model-deleted"), http.StatusSeeOther)
 }
 
 // parseAllowlist accepts both repeated form values (checkboxes) and one
@@ -222,7 +223,7 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, "That slug is already in use.")
 		return
 	}
-	http.Redirect(w, r, "/admin/providers", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/providers", "provider-added"), http.StatusSeeOther)
 }
 
 // deleteProvider removes a provider and its models.
@@ -240,7 +241,7 @@ func (a *Admin) deleteProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot delete that provider.")
 		return
 	}
-	http.Redirect(w, r, "/admin/providers", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/providers", "provider-deleted"), http.StatusSeeOther)
 }
 
 // providerModelsPage shows the upstream catalog for a provider.
@@ -299,6 +300,7 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 		User:   user,
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "providers",
+		Flash:  a.flash(r),
 		Error:  data.Err,
 		Data:   data,
 	})
@@ -365,7 +367,7 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	http.Redirect(w, r, "/admin/providers/"+itoa(provider.ID)+"/models", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(provider.ID)+"/models", "model-added"), http.StatusSeeOther)
 }
 
 // toggleModel flips a model's enabled flag.
@@ -384,7 +386,7 @@ func (a *Admin) toggleModel(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot change that model.")
 		return
 	}
-	http.Redirect(w, r, "/admin/providers/"+itoa(model.ProviderID)+"/models", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "model-toggled"), http.StatusSeeOther)
 }
 
 // deleteModel removes an alias.
@@ -403,5 +405,5 @@ func (a *Admin) deleteModel(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot delete that model.")
 		return
 	}
-	http.Redirect(w, r, "/admin/providers/"+itoa(model.ProviderID)+"/models", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "model-deleted"), http.StatusSeeOther)
 }

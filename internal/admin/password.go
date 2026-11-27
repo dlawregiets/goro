@@ -19,6 +19,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, status int, r *http.Request
 		User:   user,
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "account",
+		Flash:  a.flash(r),
 		Error:  errMsg,
 	})
 }
@@ -50,7 +51,7 @@ func (a *Admin) changePassword(w http.ResponseWriter, r *http.Request) {
 		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
-	http.Redirect(w, r, "/account", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/account", "password-changed"), http.StatusSeeOther)
 }
 
 // resetUserPassword lets an admin set another account's password.
@@ -74,7 +75,7 @@ func (a *Admin) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
-	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/users", "password-reset"), http.StatusSeeOther)
 }
 
 // setPassword hashes and stores a new password for a user.

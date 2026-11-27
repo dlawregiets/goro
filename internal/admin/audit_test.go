@@ -121,8 +121,14 @@ func TestDashboardRendersCharts(t *testing.T) {
 func TestDashboardEmptyState(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
+
+	// With no traffic the dashboard explains what to do instead of drawing
+	// three flat charts.
 	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
-	if !strings.Contains(page, "<svg") {
-		t.Fatalf("dashboard with no traffic has no chart: %s", page)
+	if !strings.Contains(page, "No traffic yet") {
+		t.Fatalf("dashboard with no traffic lacks guidance: %s", page)
+	}
+	if strings.Contains(page, "<svg") {
+		t.Fatalf("dashboard with no traffic still draws empty charts: %s", page)
 	}
 }

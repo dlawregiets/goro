@@ -1,5 +1,6 @@
 {{define "audit.html"}}{{template "header" .}}
 <h1>Usage</h1>
+<p class="lede">Recent requests{{if eq .User.Role "admin"}} across all users{{end}}, newest first — the last 200 are shown.</p>
 
 {{if eq .User.Role "admin"}}
 <form class="row" method="get" action="/audit">
@@ -15,6 +16,7 @@
 </form>
 {{end}}
 
+<div class="table-wrap">
 <table>
   <thead><tr><th>When</th><th>User</th><th>Model</th><th>Tokens in / out / cache</th><th>Cost</th><th>ms</th><th>Status</th></tr></thead>
   <tbody>
@@ -23,14 +25,15 @@
       <td class="muted">{{.TS.Format "2006-01-02 15:04"}}</td>
       <td>{{.Username}}</td>
       <td><code>{{.Alias}}</code></td>
-      <td>{{.TokensIn}} / {{.TokensOut}} / {{.TokensCacheRead}}</td>
-      <td>{{if .CostText}}{{.CostText}}{{end}}</td>
-      <td class="muted">{{.LatencyMS}}</td>
+      <td class="num">{{.TokensIn}} / {{.TokensOut}} / {{.TokensCacheRead}}</td>
+      <td class="num">{{if .CostText}}{{.CostText}}{{end}}</td>
+      <td class="num muted">{{.LatencyMS}}</td>
       <td>{{if eq .Status 200}}<span class="ok">{{.Status}}</span>{{else}}<span class="error">{{.Status}}</span>{{end}}</td>
     </tr>
   {{else}}
-    <tr><td colspan="7" class="muted">No requests yet.</td></tr>
+    <tr><td colspan="7" class="empty">No requests yet — once a harness calls <code>/v1/chat/completions</code> the audit shows up here.</td></tr>
   {{end}}
   </tbody>
 </table>
+</div>
 {{template "footer" .}}{{end}}

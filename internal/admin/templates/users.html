@@ -1,5 +1,6 @@
 {{define "users.html"}}{{template "header" .}}
 <h1>Users</h1>
+<p class="lede">Everyone signs in here. Users manage their own API keys and see only their own usage.</p>
 
 <div class="card">
   <form class="row" method="post" action="/admin/users">
@@ -17,6 +18,7 @@
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 </div>
 
+<div class="table-wrap">
 <table>
   <thead><tr><th>Username</th><th>Role</th><th></th></tr></thead>
   <tbody>
@@ -25,13 +27,15 @@
       <td>{{.Username}}</td>
       <td>{{.Role}}</td>
       <td>
-        <form class="inline" method="post" action="/admin/users/{{.ID}}/password">
+        <form class="inline" method="post" action="/admin/users/{{.ID}}/password"
+              onsubmit="return confirm('Set a temporary password for {{.Username}}? They must change it at next sign-in.')">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <input name="password" type="password" placeholder="new password" minlength="8" size="14" required>
           <button class="secondary" type="submit">Reset</button>
         </form>
         {{if ne .Username $.User.Username}}
-        <form class="inline" method="post" action="/admin/users/{{.ID}}/delete">
+        <form class="inline" method="post" action="/admin/users/{{.ID}}/delete"
+              onsubmit="return confirm('Delete {{.Username}}? Their keys and usage history are removed too.')">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="danger" type="submit">Delete</button>
         </form>
@@ -41,4 +45,5 @@
   {{end}}
   </tbody>
 </table>
+</div>
 {{template "footer" .}}{{end}}

@@ -35,6 +35,7 @@ func (a *Admin) renderKeys(w http.ResponseWriter, status int, r *http.Request, p
 		User:   user,
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "keys",
+		Flash:  a.flash(r),
 		Error:  errMsg,
 		Data:   keysData{Keys: keys, Plaintext: plaintext},
 	})
@@ -85,7 +86,7 @@ func (a *Admin) revokeKey(w http.ResponseWriter, r *http.Request) {
 		a.renderKeys(w, http.StatusOK, r, "", "")
 		return
 	}
-	http.Redirect(w, r, "/keys", http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/keys", "key-revoked"), http.StatusSeeOther)
 }
 
 // ownsKey reports whether id belongs to userID.
