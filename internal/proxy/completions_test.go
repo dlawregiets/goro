@@ -330,3 +330,21 @@ func TestChatCompletionsWithoutPrices(t *testing.T) {
 		t.Fatalf("tokens = %d/%d, want 100/40", requests[0].TokensIn, requests[0].TokensOut)
 	}
 }
+
+// TestRewriteBodyPreservesNumbers guards the alias swap against re-encoding
+// numbers as float64: a 64-bit seed must reach the upstream unchanged.
+func TestRewriteBodyPreservesNumbers(t *testing.T) {
+	body := []byte(`{"model":"alias","seed":9007199254740993,"max_tokens":1e3,"temperature":0.7000000000000001}`)
+	out, _, err := (&Proxy{}).rewriteBody(body, storage.Model{UpstreamID: "m"}, storage.Provider{Kind: "openai"}, false)
+	if err != nil {
+		t.Fatalf("rewriteBody: %v", err)
+	}
+	for _, want := range []string{`"seed":9007199254740993`, `"max_tokens":1e3`, `"temperature":0.7000000000000001`} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("rewritten body lost %s: %s", want, out)
+		}
+	}
+	if !strings.Contains(string(out), `"model":"m"`) {
+		t.Fatalf("alias not swapped for the upstream id: %s", out)
+	}
+}

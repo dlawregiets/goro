@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -100,25 +101,31 @@ func (p *Proxy) route(alias string) (storage.Model, storage.Provider, error) {
 // provider-specific routing fields.
 // injected reports whether Goro added stream_options itself.
 func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.Provider, stream bool) (out []byte, injected bool, err error) {
-	var payload map[string]any
+	// Raw values, not any: fields Goro does not touch keep their exact bytes, so
+	// numbers are not re-encoded as float64 (which rounds big integers).
+	var payload map[string]jsontext.Value
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, false, err
 	}
-	payload["model"] = model.UpstreamID
+	if payload["model"], err = json.Marshal(model.UpstreamID); err != nil {
+		return nil, false, err
+	}
 
 	// Ask for usage on streams so the audit has token counts. A client that set
 	// stream_options itself keeps full control of the field.
 	if stream {
 		if _, ok := payload["stream_options"]; !ok {
-			payload["stream_options"] = map[string]any{"include_usage": true}
+			payload["stream_options"] = jsontext.Value(`{"include_usage":true}`)
 			injected = true
 		}
 	}
 
 	if provider.Kind == "openrouter" && len(model.Allowlist) > 0 {
-		payload["provider"] = map[string]any{
+		if payload["provider"], err = json.Marshal(map[string]any{
 			"only":            model.Allowlist,
 			"allow_fallbacks": false,
+		}); err != nil {
+			return nil, false, err
 		}
 	}
 
