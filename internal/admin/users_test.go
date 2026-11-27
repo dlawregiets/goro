@@ -179,3 +179,31 @@ func TestKeysAreScopedToTheirOwner(t *testing.T) {
 	}
 	_ = created
 }
+
+// TestCreateUserRequiresMinimumPassword holds the new-user form to the same rule
+// as every other password entry point.
+func TestCreateUserRequiresMinimumPassword(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/admin/users", session)
+
+	resp := f.post(t, "/admin/users", url.Values{
+		"csrf_token": {token}, "username": {"shorty"}, "password": {"x"}, "role": {"user"},
+	}, session)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("one-character password: status = %d, want 400", resp.StatusCode)
+	}
+	if _, err := f.db.UserByUsername("shorty"); err == nil {
+		t.Fatal("account with a one-character password was created")
+	}
+
+	resp2 := f.post(t, "/admin/users", url.Values{
+		"csrf_token": {token}, "username": {"shorty"}, "password": {"long-enough"}, "role": {"user"},
+	}, session)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("valid password: status = %d, want 303", resp2.StatusCode)
+	}
+}

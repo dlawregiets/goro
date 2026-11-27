@@ -45,8 +45,12 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request) {
 	password := formValue(r, "password")
 	role := formValue(r, "role")
 
-	if username == "" || password == "" || (role != "admin" && role != "user") {
-		a.renderUsers(w, http.StatusBadRequest, r, "Username, password and a valid role are required.")
+	if username == "" || (role != "admin" && role != "user") {
+		a.renderUsers(w, http.StatusBadRequest, r, "Username and a valid role are required.")
+		return
+	}
+	if len(password) < minPasswordLength {
+		a.renderUsers(w, http.StatusBadRequest, r, "The password must be at least 8 characters.")
 		return
 	}
 

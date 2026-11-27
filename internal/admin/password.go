@@ -7,6 +7,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// minPasswordLength is the shortest password any entry point accepts.
+const minPasswordLength = 8
+
 // accountPage renders the change-password form.
 func (a *Admin) accountPage(w http.ResponseWriter, r *http.Request) {
 	a.renderAccount(w, http.StatusOK, r, "")
@@ -35,7 +38,7 @@ func (a *Admin) changePassword(w http.ResponseWriter, r *http.Request) {
 	case bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(current)) != nil:
 		a.renderAccount(w, http.StatusBadRequest, r, "The current password is incorrect.")
 		return
-	case len(next) < 8:
+	case len(next) < minPasswordLength:
 		a.renderAccount(w, http.StatusBadRequest, r, "The new password must be at least 8 characters.")
 		return
 	case next != confirm:
@@ -68,7 +71,7 @@ func (a *Admin) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	password := formValue(r, "password")
-	if len(password) < 8 {
+	if len(password) < minPasswordLength {
 		a.renderUsers(w, http.StatusBadRequest, r, "The password must be at least 8 characters.")
 		return
 	}
