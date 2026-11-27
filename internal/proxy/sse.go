@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"goro/internal/storage"
 )
@@ -177,10 +178,15 @@ func withoutStreamOptions(upstreamBody []byte) ([]byte, error) {
 }
 
 // truncateError keeps a short summary of an upstream error for the audit log.
+// The cut lands on a rune boundary so the stored text stays valid UTF-8.
 func truncateError(body []byte) string {
 	const limit = 500
-	if len(body) > limit {
-		return string(body[:limit])
+	if len(body) <= limit {
+		return string(body)
 	}
-	return string(body)
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(body[cut]) {
+		cut--
+	}
+	return string(body[:cut])
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"goro/internal/storage"
 )
@@ -456,5 +457,20 @@ func TestStreamChunkAcceptsDataWithoutSpace(t *testing.T) {
 	}
 	if !usageOnly {
 		t.Fatal("usage-only chunk with no choices not recognised")
+	}
+}
+
+// TestTruncateErrorKeepsValidUTF8 covers the audit summary of an upstream error:
+// cutting at a byte offset can split a multi-byte character, leaving invalid
+// UTF-8 in the database and in the UI.
+func TestTruncateErrorKeepsValidUTF8(t *testing.T) {
+	// 499 ASCII bytes then a 3-byte rune straddling the 500-byte limit.
+	body := append(bytes.Repeat([]byte("a"), 499), []byte("€")...)
+	got := truncateError(body)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncateError produced invalid UTF-8: %q", got)
+	}
+	if len(got) > 500 {
+		t.Fatalf("truncateError returned %d bytes, want at most 500", len(got))
 	}
 }
