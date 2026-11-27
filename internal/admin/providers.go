@@ -47,20 +47,19 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 		return
 	}
 
+	counts := make(map[int64]int, len(providers))
+	models, err := a.db.ListModels(false)
+	if err != nil {
+		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list models."})
+		return
+	}
+	for _, m := range models {
+		counts[m.ProviderID]++
+	}
+
 	rows := make([]providerRow, 0, len(providers))
 	for _, p := range providers {
-		models, err := a.db.ListModels(false)
-		if err != nil {
-			a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list models."})
-			return
-		}
-		count := 0
-		for _, m := range models {
-			if m.ProviderID == p.ID {
-				count++
-			}
-		}
-		rows = append(rows, providerRow{Provider: p, Models: count})
+		rows = append(rows, providerRow{Provider: p, Models: counts[p.ID]})
 	}
 
 	a.render(w, status, "providers.html", viewData{
