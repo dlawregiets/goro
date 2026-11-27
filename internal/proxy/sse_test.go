@@ -441,3 +441,20 @@ func TestStreamLargeEvent(t *testing.T) {
 		t.Fatalf("audit row = %+v, want the usage chunk after the large event", requests)
 	}
 }
+
+// TestStreamChunkAcceptsDataWithoutSpace covers upstreams that send
+// "data:{...}" — legal SSE, and without the space the old parser saw no usage at
+// all, so the audit row recorded zero tokens.
+func TestStreamChunkAcceptsDataWithoutSpace(t *testing.T) {
+	event := "data:{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}"
+	u, found, usageOnly := streamChunk(event)
+	if !found {
+		t.Fatal("streamChunk found no usage in a data: event without a space")
+	}
+	if u.In != 10 || u.Out != 5 {
+		t.Fatalf("usage = %+v, want in 10 / out 5", u)
+	}
+	if !usageOnly {
+		t.Fatal("usage-only chunk with no choices not recognised")
+	}
+}

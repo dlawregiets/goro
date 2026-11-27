@@ -76,8 +76,13 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 // streamChunk reports the usage carried by an SSE event and whether the chunk is
 // the usage-only terminator (usage present, no choices).
 func streamChunk(event string) (usage, bool, bool) {
-	payload, ok := strings.CutPrefix(strings.TrimSpace(event), "data: ")
-	if !ok || !strings.Contains(payload, `"usage"`) {
+	// The space after "data:" is optional in SSE; upstreams send it both ways.
+	payload, ok := strings.CutPrefix(strings.TrimSpace(event), "data:")
+	if !ok {
+		return usage{}, false, false
+	}
+	payload = strings.TrimSpace(payload)
+	if !strings.Contains(payload, `"usage"`) {
 		return usage{}, false, false
 	}
 	var chunk struct {
