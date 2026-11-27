@@ -4,6 +4,8 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"testing"
+
+	"goro/internal/storage"
 )
 
 func TestOpenRouterProviderAllowlist(t *testing.T) {
@@ -14,11 +16,11 @@ func TestOpenRouterProviderAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
-	or, err := f.db.CreateProvider("OpenRouter", "openrouter", u.URL, "openrouter", sealed)
+	or, err := f.db.CreateProvider(storage.Provider{Name: "OpenRouter", Slug: "openrouter", BaseURL: u.URL, Kind: "openrouter", APIKeyEnc: sealed})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
-	plain, err := f.db.CreateProvider("Plain", "plain", u.URL, "openai", sealed)
+	plain, err := f.db.CreateProvider(storage.Provider{Name: "Plain", Slug: "plain", BaseURL: u.URL, Kind: "openai", APIKeyEnc: sealed})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}

@@ -19,20 +19,22 @@ type Provider struct {
 	OpenCodeSession bool
 }
 
-// CreateProvider inserts a provider with its sealed API key.
-func (db *DB) CreateProvider(name, slug, baseURL, kind string, apiKeyEnc []byte) (Provider, error) {
+// CreateProvider inserts a provider with its sealed API key and returns it with
+// its new id.
+func (db *DB) CreateProvider(p Provider) (Provider, error) {
 	res, err := db.sql.Exec(
 		`INSERT INTO providers (name, slug, base_url, api_key_enc, kind, opencode_session)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
-		name, slug, baseURL, apiKeyEnc, kind, false)
+		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession)
 	if err != nil {
-		return Provider{}, fmt.Errorf("create provider %q: %w", slug, err)
+		return Provider{}, fmt.Errorf("create provider %q: %w", p.Slug, err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		return Provider{}, err
 	}
-	return Provider{ID: id, Name: name, Slug: slug, BaseURL: baseURL, Kind: kind, APIKeyEnc: apiKeyEnc}, nil
+	p.ID = id
+	return p, nil
 }
 
 // UpdateProvider rewrites a provider's mutable fields.

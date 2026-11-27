@@ -40,7 +40,7 @@ func TestAuditScopesRowsByUser(t *testing.T) {
 	}
 	bob := f.addUser(t, "bob", "pw", "user")
 
-	p, err := f.db.CreateProvider("Up", "up", "http://127.0.0.1:1", "openai", []byte{1})
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestAuditCostColumnBlankWhenUnknown(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
 	admin, _ := f.db.UserByUsername("admin")
-	p, err := f.db.CreateProvider("Up", "up", "http://127.0.0.1:1", "openai", []byte{1})
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestDashboardRendersCharts(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
 	admin, _ := f.db.UserByUsername("admin")
-	p, err := f.db.CreateProvider("Up", "up", "http://127.0.0.1:1", "openai", []byte{1})
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}

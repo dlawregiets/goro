@@ -9,14 +9,14 @@ import (
 func TestProviderCRUD(t *testing.T) {
 	db := newTestDB(t)
 
-	p, err := db.CreateProvider("OpenRouter", "openrouter", "https://openrouter.ai/api/v1", "openrouter", []byte{1, 2, 3})
+	p, err := db.CreateProvider(Provider{Name: "OpenRouter", Slug: "openrouter", BaseURL: "https://openrouter.ai/api/v1", Kind: "openrouter", APIKeyEnc: []byte{1, 2, 3}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
 	if p.ID == 0 {
 		t.Fatal("CreateProvider returned zero ID")
 	}
-	if _, err := db.CreateProvider("dup", "openrouter", "http://x", "openai", nil); err == nil {
+	if _, err := db.CreateProvider(Provider{Name: "dup", Slug: "openrouter", BaseURL: "http://x", Kind: "openai", APIKeyEnc: nil}); err == nil {
 		t.Fatal("CreateProvider accepted duplicate slug")
 	}
 
@@ -44,7 +44,7 @@ func TestProviderCRUD(t *testing.T) {
 		t.Fatalf("ListProviders = %v, %v", providers, err)
 	}
 
-	p2, err := db.CreateProvider("DeepSeek", "deepseek", "https://api.deepseek.com", "openai", []byte{9})
+	p2, err := db.CreateProvider(Provider{Name: "DeepSeek", Slug: "deepseek", BaseURL: "https://api.deepseek.com", Kind: "openai", APIKeyEnc: []byte{9}})
 	if err != nil {
 		t.Fatalf("CreateProvider deepseek: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestPriceSnapshotVersioning(t *testing.T) {
 
 func mustProvider(t *testing.T, db *DB) Provider {
 	t.Helper()
-	p, err := db.CreateProvider("OpenRouter", "openrouter", "https://openrouter.ai/api/v1", "openrouter", []byte{1})
+	p, err := db.CreateProvider(Provider{Name: "OpenRouter", Slug: "openrouter", BaseURL: "https://openrouter.ai/api/v1", Kind: "openrouter", APIKeyEnc: []byte{1}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
@@ -193,7 +193,7 @@ func mustProvider(t *testing.T, db *DB) Provider {
 func TestProviderOpenCodeSessionFlag(t *testing.T) {
 	db := newTestDB(t)
 
-	withFlag, err := db.CreateProvider("OpenCode", "opencode", "https://opencode.ai/zen/v1", "openai", []byte{1})
+	withFlag, err := db.CreateProvider(Provider{Name: "OpenCode", Slug: "opencode", BaseURL: "https://opencode.ai/zen/v1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestProviderOpenCodeSessionFlag(t *testing.T) {
 		t.Fatal("flag did not survive the round-trip")
 	}
 
-	plain, err := db.CreateProvider("Other", "other", "https://example.com/v1", "openai", []byte{2})
+	plain, err := db.CreateProvider(Provider{Name: "Other", Slug: "other", BaseURL: "https://example.com/v1", Kind: "openai", APIKeyEnc: []byte{2}})
 	if err != nil {
 		t.Fatalf("CreateProvider other: %v", err)
 	}

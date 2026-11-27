@@ -69,7 +69,7 @@ func (f *fixture) provider(t *testing.T) storage.Provider {
 	if len(providers) > 0 {
 		return providers[0]
 	}
-	p, err := f.db.CreateProvider("OpenRouter", "openrouter", "http://127.0.0.1:1", "openrouter", []byte{1})
+	p, err := f.db.CreateProvider(storage.Provider{Name: "OpenRouter", Slug: "openrouter", BaseURL: "http://127.0.0.1:1", Kind: "openrouter", APIKeyEnc: []byte{1}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}

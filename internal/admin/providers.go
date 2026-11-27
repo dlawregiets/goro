@@ -224,17 +224,18 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot encrypt the API key.")
 		return
 	}
-	created, err := a.db.CreateProvider(name, slug, strings.TrimSuffix(baseURL, "/"), kind, sealed)
-	if err != nil {
+	// One INSERT, flag included: a follow-up UPDATE could fail and leave a
+	// provider the page reported as unsaved.
+	if _, err := a.db.CreateProvider(storage.Provider{
+		Name:            name,
+		Slug:            slug,
+		BaseURL:         strings.TrimSuffix(baseURL, "/"),
+		Kind:            kind,
+		APIKeyEnc:       sealed,
+		OpenCodeSession: wantsOpenCodeSession(r),
+	}); err != nil {
 		a.renderProviders(w, http.StatusBadRequest, r, "That slug is already in use.")
 		return
-	}
-	if wantsOpenCodeSession(r) {
-		created.OpenCodeSession = true
-		if err := a.db.UpdateProvider(created); err != nil {
-			a.renderProviders(w, http.StatusInternalServerError, r, "Cannot save the provider.")
-			return
-		}
 	}
 	http.Redirect(w, r, okWith("/admin/providers", "provider-added"), http.StatusSeeOther)
 }

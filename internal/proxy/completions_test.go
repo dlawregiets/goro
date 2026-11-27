@@ -66,7 +66,7 @@ func (f *fixture) addProvider(t *testing.T, u *upstream) storage.Provider {
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
-	p, err := f.db.CreateProvider("Upstream", "up", u.URL, "openai", sealed)
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Upstream", Slug: "up", BaseURL: u.URL, Kind: "openai", APIKeyEnc: sealed})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
-	oc, err := f.db.CreateProvider("OpenCode", "opencode", u.URL, "openai", sealed)
+	oc, err := f.db.CreateProvider(storage.Provider{Name: "OpenCode", Slug: "opencode", BaseURL: u.URL, Kind: "openai", APIKeyEnc: sealed})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 	if _, err := f.db.CreateModel(oc.ID, "m", "opencode/m", nil); err != nil {
 		t.Fatalf("CreateModel: %v", err)
 	}
-	plain, err := f.db.CreateProvider("Plain", "plain", u.URL, "openai", sealed)
+	plain, err := f.db.CreateProvider(storage.Provider{Name: "Plain", Slug: "plain", BaseURL: u.URL, Kind: "openai", APIKeyEnc: sealed})
 	if err != nil {
 		t.Fatalf("CreateProvider plain: %v", err)
 	}
