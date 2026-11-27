@@ -1,0 +1,10 @@
+.git
+.github
+.superpowers
+build
+*.db
+*.db-shm
+*.db-wal
+*.pem
+.env
+*.md
