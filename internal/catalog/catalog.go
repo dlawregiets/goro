@@ -14,10 +14,6 @@ import (
 	"goro/internal/storage"
 )
 
-// openRouterBase is the fixed OpenRouter API root used for per-model endpoint
-// lookups.
-const openRouterBase = "https://openrouter.ai/api/v1"
-
 // timeout bounds a catalog lookup; these are UI-triggered, not hot path.
 const timeout = 15 * time.Second
 
@@ -89,12 +85,8 @@ func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, e
 	return models, nil
 }
 
-// OpenRouterEndpoints lists the providers serving an OpenRouter model.
-func OpenRouterEndpoints(ctx context.Context, modelID string) ([]Endpoint, error) {
-	return OpenRouterEndpointsAt(ctx, openRouterBase, modelID)
-}
-
-// OpenRouterEndpointsAt is OpenRouterEndpoints against an explicit API root.
+// OpenRouterEndpointsAt lists the providers serving an OpenRouter model, against
+// an explicit API root.
 func OpenRouterEndpointsAt(ctx context.Context, baseURL, modelID string) ([]Endpoint, error) {
 	var payload struct {
 		Data struct {
