@@ -125,6 +125,7 @@ func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.P
 			"allow_fallbacks": false,
 		}
 	}
+
 	out, err = json.Marshal(payload)
 	return out, injected, err
 }

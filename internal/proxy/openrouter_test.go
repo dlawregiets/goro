@@ -1,0 +1,81 @@
+package proxy
+
+import (
+	"encoding/json/v2"
+	"net/http"
+	"testing"
+)
+
+func TestOpenRouterProviderAllowlist(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+
+	sealed, err := f.p.cipher.Seal([]byte("sk-or"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	or, err := f.db.CreateProvider("OpenRouter", "openrouter", u.URL, "openrouter", sealed)
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	plain, err := f.db.CreateProvider("Plain", "plain", u.URL, "openai", sealed)
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+
+	if _, err := f.db.CreateModel(or.ID, "deepseek/deepseek-chat", "openrouter/deepseek", []string{"deepinfra"}); err != nil {
+		t.Fatalf("CreateModel openrouter: %v", err)
+	}
+	if _, err := f.db.CreateModel(or.ID, "deepseek/deepseek-chat", "openrouter/any", nil); err != nil {
+		t.Fatalf("CreateModel no allowlist: %v", err)
+	}
+	if _, err := f.db.CreateModel(plain.ID, "m", "plain/m", []string{"deepinfra"}); err != nil {
+		t.Fatalf("CreateModel plain: %v", err)
+	}
+
+	tests := map[string]struct {
+		model     string
+		wantRoute bool
+	}{
+		"openrouter with allowlist":  {"openrouter/deepseek", true},
+		"openrouter without":         {"openrouter/any", false},
+		"openai kind with allowlist": {"plain/m", false},
+	}
+	for name, tc := range tests {
+		u.gotBody = nil
+		resp, err := f.post(t, "/v1/chat/completions", `{"model":"`+tc.model+`","messages":[]}`)
+		if err != nil {
+			t.Fatalf("%s: post: %v", name, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status = %d", name, resp.StatusCode)
+		}
+
+		var payload struct {
+			Provider *struct {
+				Only           []string `json:"only"`
+				AllowFallbacks *bool    `json:"allow_fallbacks"`
+			} `json:"provider"`
+		}
+		if err := json.Unmarshal(u.gotBody, &payload); err != nil {
+			t.Fatalf("%s: decode upstream body: %v", name, err)
+		}
+
+		if !tc.wantRoute {
+			if payload.Provider != nil {
+				t.Fatalf("%s: unexpected provider routing injected: %s", name, u.gotBody)
+			}
+			continue
+		}
+		if payload.Provider == nil {
+			t.Fatalf("%s: no provider routing injected: %s", name, u.gotBody)
+		}
+		if len(payload.Provider.Only) != 1 || payload.Provider.Only[0] != "deepinfra" {
+			t.Fatalf("%s: only = %v, want [deepinfra]", name, payload.Provider.Only)
+		}
+		if payload.Provider.AllowFallbacks == nil || *payload.Provider.AllowFallbacks {
+			t.Fatalf("%s: allow_fallbacks = %v, want false", name, payload.Provider.AllowFallbacks)
+		}
+	}
+}
