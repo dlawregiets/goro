@@ -75,8 +75,3 @@ func loadConfig(getenv func(string) string) (config, error) {
 
 	return cfg, nil
 }
-
-// itoa formats an id for URL building in tests.
-func itoa(id int64) string {
-	return strings.TrimSpace(fmt.Sprintf("%d", id))
-}

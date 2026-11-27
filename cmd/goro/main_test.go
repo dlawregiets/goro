@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,9 @@ import (
 	"goro/internal/crypto"
 	"goro/internal/storage"
 )
+
+// itoa formats an id for URL building in tests.
+func itoa(id int64) string { return strconv.FormatInt(id, 10) }
 
 func TestLoadConfigRequiresMasterKey(t *testing.T) {
 	for name, env := range map[string]map[string]string{
