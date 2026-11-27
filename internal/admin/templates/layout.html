@@ -8,12 +8,33 @@
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <script src="/static/htmx.min.js" defer></script>
 <script>
+// Copy the freshly created key. The async clipboard API only exists in a secure
+// context and is missing on Firefox for Android, so fall back to selecting the
+// text, which the user can copy with the normal long-press menu.
 function copyKey(button) {
-  const text = document.getElementById('new-key').textContent.trim();
-  navigator.clipboard.writeText(text).then(() => {
-    button.textContent = 'copied';
-    setTimeout(() => { button.textContent = 'copy'; }, 1500);
-  });
+  var el = document.getElementById('new-key');
+  if (!el) { return; }
+  var text = el.textContent.trim();
+  var done = function (label) {
+    button.textContent = label;
+    setTimeout(function () { button.textContent = 'copy'; }, 2500);
+  };
+  var selectIt = function () {
+    try {
+      var range = document.createRange();
+      range.selectNodeContents(el);
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      if (document.execCommand && document.execCommand('copy')) { done('copied'); return; }
+    } catch (err) { /* selection can fail in odd embeds; fall through */ }
+    done('selected \u2014 copy manually');
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(function () { done('copied'); }, selectIt);
+    return;
+  }
+  selectIt();
 }
 </script>
 <style>
@@ -63,7 +84,8 @@ tbody tr:hover { background:#141922; }
 td.num { font-variant-numeric:tabular-nums; }
 code { font-family:var(--mono); font-size:.92em; background:var(--panel2);
   padding:.08rem .3rem; border-radius:3px; }
-code.key { display:inline-block; padding:.4rem .5rem; word-break:break-all; font-size:12px; }
+code.key { display:inline-block; padding:.4rem .5rem; word-break:break-all; font-size:12px;
+  -webkit-user-select:all; user-select:all; }
 .slug { color:var(--acc2); }
 .muted { color:var(--dim); }
 .error { color:var(--bad); }
