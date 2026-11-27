@@ -81,6 +81,47 @@ type DayUsage struct {
 	Cost      float64
 }
 
+// ModelUsage is one alias's traffic over the window.
+type ModelUsage struct {
+	Alias           string
+	Requests        int
+	TokensIn        int
+	TokensOut       int
+	TokensCacheRead int
+}
+
+// ModelUsage returns per-alias totals for the last days days, biggest first.
+// userID 0 means every user.
+func (db *DB) ModelUsage(userID int64, days int) ([]ModelUsage, error) {
+	start := time.Now().UTC().AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
+
+	query := `SELECT alias, COUNT(*), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0),
+		COALESCE(SUM(tokens_cache_read), 0)
+		FROM requests WHERE ts >= ?`
+	args := []any{formatTime(start)}
+	if userID != 0 {
+		query += ` AND user_id = ?`
+		args = append(args, userID)
+	}
+	query += ` GROUP BY alias ORDER BY SUM(tokens_in + tokens_out) DESC, alias`
+
+	rows, err := db.sql.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ModelUsage
+	for rows.Next() {
+		var u ModelUsage
+		if err := rows.Scan(&u.Alias, &u.Requests, &u.TokensIn, &u.TokensOut, &u.TokensCacheRead); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // DailyUsage returns per-day totals for the last days days, oldest first, with
 // days that saw no traffic included as zero rows.
 func (db *DB) DailyUsage(userID int64, days int) ([]DayUsage, error) {

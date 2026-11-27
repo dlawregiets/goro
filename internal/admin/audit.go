@@ -91,6 +91,11 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load usage."})
 		return
 	}
+	byModel, err := a.db.ModelUsage(scope, days)
+	if err != nil {
+		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load usage."})
+		return
+	}
 
 	a.render(w, http.StatusOK, "dashboard.html", viewData{
 		User:   user,
@@ -108,6 +113,7 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 			}),
 			Days:    len(usage),
 			Totals:  totals(usage),
+			ByModel: byModel,
 			IsAdmin: user.Role == "admin",
 		},
 	})
@@ -120,6 +126,7 @@ type dashboardData struct {
 	Cost     template.HTML
 	Days     int
 	Totals   dayTotals
+	ByModel  []storage.ModelUsage
 	IsAdmin  bool
 }
 

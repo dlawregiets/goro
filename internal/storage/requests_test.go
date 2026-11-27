@@ -163,3 +163,61 @@ func mustUser(t *testing.T, db *DB, name string) User {
 	}
 	return u
 }
+
+// TestModelUsage covers the per-model summary: one row per alias over the
+// window, split by user scope, ordered by size so the biggest spender is first.
+func TestModelUsage(t *testing.T) {
+	db := newTestDB(t)
+	alice := mustUser(t, db, "alice")
+	bob := mustUser(t, db, "bob")
+	provider, err := db.CreateProvider(Provider{Name: "Up", Slug: "up", BaseURL: "http://x",
+		Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	cheap, err := db.CreateModel(provider.ID, "cheap", "up/cheap", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	dear, err := db.CreateModel(provider.ID, "dear", "up/dear", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	now := time.Now().UTC()
+	rows := []Request{
+		{TS: now, UserID: alice.ID, ModelID: cheap.ID, Alias: cheap.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 2, Status: 200},
+		{TS: now, UserID: alice.ID, ModelID: cheap.ID, Alias: cheap.Alias, TokensIn: 5, TokensOut: 1, Status: 200},
+		{TS: now, UserID: bob.ID, ModelID: dear.ID, Alias: dear.Alias, TokensIn: 100, TokensOut: 50, Status: 200},
+		// Outside the window: must not count.
+		{TS: now.AddDate(0, 0, -30), UserID: alice.ID, ModelID: dear.ID, Alias: dear.Alias, TokensIn: 9999, TokensOut: 9999, Status: 200},
+	}
+	for _, r := range rows {
+		if err := db.InsertRequest(r); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	all, err := db.ModelUsage(0, 14)
+	if err != nil {
+		t.Fatalf("ModelUsage: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("all users: %d rows, want 2: %+v", len(all), all)
+	}
+	if all[0].Alias != dear.Alias || all[0].TokensIn != 100 || all[0].TokensOut != 50 {
+		t.Fatalf("biggest model first = %+v, want %s 100/50", all[0], dear.Alias)
+	}
+	if all[1].Alias != cheap.Alias || all[1].Requests != 2 ||
+		all[1].TokensIn != 15 || all[1].TokensOut != 2 || all[1].TokensCacheRead != 2 {
+		t.Fatalf("cheap model summed wrong: %+v", all[1])
+	}
+
+	mine, err := db.ModelUsage(alice.ID, 14)
+	if err != nil {
+		t.Fatalf("ModelUsage(alice): %v", err)
+	}
+	if len(mine) != 1 || mine[0].Alias != cheap.Alias {
+		t.Fatalf("alice's rows = %+v, want only %s", mine, cheap.Alias)
+	}
+}

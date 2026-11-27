@@ -132,3 +132,40 @@ func TestDashboardEmptyState(t *testing.T) {
 		t.Fatalf("dashboard with no traffic still draws empty charts: %s", page)
 	}
 }
+
+// TestDashboardShowsPerModelTokens covers the per-model summary: one row per
+// alias with its token split for the window, biggest first.
+func TestDashboardShowsPerModelTokens(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	admin, _ := f.db.UserByUsername("admin")
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	big, err := f.db.CreateModel(p.ID, "big", "up/big", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	small, err := f.db.CreateModel(p.ID, "small", "up/small", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	f.seedRequests(t, admin, big, 3, nil)   // 3 * 10 in, 3 * 5 out, 3 * 2 cache
+	f.seedRequests(t, admin, small, 1, nil) // 1 * 10/5/2
+
+	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
+	for _, want := range []string{"up/big", "up/small", "Tokens by model"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("dashboard lacks %q: %s", want, page)
+		}
+	}
+	// The biggest model's row carries its own totals: 30 / 15 / 6.
+	if !strings.Contains(page, "30 / 15 / 6") {
+		t.Fatalf("per-model row lacks up/big's totals: %s", page)
+	}
+	// Biggest first.
+	if strings.Index(page, "up/big") > strings.Index(page, "up/small") {
+		t.Fatal("models not ordered by size")
+	}
+}
