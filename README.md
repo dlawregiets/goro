@@ -1,0 +1,58 @@
+# Goro
+
+A self-hosted LLM API proxy. One OpenAI-compatible endpoint for your coding
+harnesses (Pi, OpenCode, anything OpenAI-compatible), backed by the upstream
+providers you configure, with per-request usage accounting.
+
+See `docs/superpowers/specs/2026-11-26-goro-design.md` for the design and
+`docs/superpowers/plans/2026-11-26-goro.md` for the build plan.
+
+## Quick start
+
+```sh
+export GORO_MASTER_KEY=$(head -c32 /dev/urandom | xxd -p -c32)   # keep this safe
+export GORO_ADMIN_PASSWORD=choose-something                       # first run only
+make build
+./goro
+```
+
+Goro serves HTTPS on `https://localhost:8443` using a self-signed certificate it
+generates on first run (kept as `cert.pem` / `key.pem` beside the database).
+Browsers will warn about it; that is expected for a self-signed cert.
+
+Sign in, add a provider (base URL, API key, slug, kind), pick the upstream
+models to expose, then create an API key and point your harness at
+`https://localhost:8443/v1`.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GORO_MASTER_KEY` | required | 32 bytes, hex or base64. Encrypts upstream API keys. Losing it means re-entering every provider key. |
+| `GORO_DB` | `goro.db` | SQLite file. `cert.pem`/`key.pem` live in the same directory. |
+| `GORO_LISTEN` | `:8443` | Listen address. |
+| `GORO_TLS_CERT`, `GORO_TLS_KEY` | unset | Use your own certificate instead of the self-signed one. Set both. |
+| `GORO_ADMIN_PASSWORD` | unset | First-run admin password. Unset means one is generated and printed once. |
+| `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy or during development. |
+
+## Roles
+
+Admins manage providers, exposed models and users. Regular users manage their
+own API keys and see their own usage. Everyone sees the same model catalog.
+
+## Notes
+
+- Streaming completions pass through as they arrive; the final usage chunk Goro
+  requests for accounting is removed unless the client asked for it.
+- Upstreams that reject `stream_options` are retried once without it; those
+  requests record zero tokens.
+- Token counts are per request. Cost is shown only where the provider reports
+  pricing, using the price snapshot in effect at request time.
+
+## Development
+
+```sh
+make test    # go test ./...
+make race    # go test ./... -race
+make vet     # go vet ./...
+```

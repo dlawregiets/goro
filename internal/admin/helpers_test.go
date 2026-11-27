@@ -2,7 +2,6 @@ package admin
 
 import (
 	"regexp"
-	"strconv"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -32,11 +31,6 @@ func bcryptHash(password string) (string, error) {
 	// A low cost keeps tests fast; the UI uses bcrypt.DefaultCost.
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	return string(hash), err
-}
-
-// itoa formats an id for URL building.
-func itoa(id int64) string {
-	return strconv.FormatInt(id, 10)
 }
 
 func TestExtractCSRF(t *testing.T) {

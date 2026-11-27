@@ -225,6 +225,11 @@ func (a *Admin) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// itoa formats an id for URL building.
+func itoa(id int64) string {
+	return strconv.FormatInt(id, 10)
+}
+
 // formValue trims a submitted form field.
 func formValue(r *http.Request, name string) string {
 	return strings.TrimSpace(r.PostFormValue(name))

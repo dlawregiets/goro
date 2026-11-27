@@ -1,0 +1,74 @@
+package main
+
+import (
+	"fmt"
+	"net"
+	"path/filepath"
+	"strings"
+
+	"goro/internal/crypto"
+)
+
+// config is Goro's runtime configuration, read from the environment.
+type config struct {
+	masterKey    string
+	dbPath       string
+	listen       string
+	tlsCert      string
+	tlsKey       string
+	certDir      string
+	adminPW      string
+	httpLoopback bool
+}
+
+// loadConfig reads configuration via getenv, which is os.Getenv in production
+// and a map lookup in tests.
+func loadConfig(getenv func(string) string) (config, error) {
+	cfg := config{
+		masterKey:    getenv("GORO_MASTER_KEY"),
+		dbPath:       getenv("GORO_DB"),
+		listen:       getenv("GORO_LISTEN"),
+		tlsCert:      getenv("GORO_TLS_CERT"),
+		tlsKey:       getenv("GORO_TLS_KEY"),
+		adminPW:      getenv("GORO_ADMIN_PASSWORD"),
+		httpLoopback: getenv("GORO_HTTP_LOOPBACK") == "1",
+	}
+
+	if cfg.masterKey == "" {
+		return config{}, fmt.Errorf("GORO_MASTER_KEY is required: 32 bytes as hex or base64")
+	}
+	// Fail before touching the database if the key cannot be used.
+	if _, err := crypto.ParseMasterKey(cfg.masterKey); err != nil {
+		return config{}, fmt.Errorf("GORO_MASTER_KEY: %w", err)
+	}
+	if cfg.dbPath == "" {
+		cfg.dbPath = "goro.db"
+	}
+	if cfg.listen == "" {
+		cfg.listen = ":8443"
+	}
+	cfg.certDir = filepath.Dir(cfg.dbPath)
+
+	if (cfg.tlsCert == "") != (cfg.tlsKey == "") {
+		return config{}, fmt.Errorf("GORO_TLS_CERT and GORO_TLS_KEY must be set together")
+	}
+
+	if cfg.httpLoopback {
+		// Plain HTTP is only ever bound to loopback, never exposed.
+		host, port, err := net.SplitHostPort(cfg.listen)
+		if err != nil {
+			return config{}, fmt.Errorf("GORO_LISTEN: %w", err)
+		}
+		if host != "" && host != "127.0.0.1" && host != "localhost" {
+			return config{}, fmt.Errorf("GORO_HTTP_LOOPBACK needs a loopback GORO_LISTEN, got %q", cfg.listen)
+		}
+		cfg.listen = net.JoinHostPort("127.0.0.1", port)
+	}
+
+	return cfg, nil
+}
+
+// itoa formats an id for URL building in tests.
+func itoa(id int64) string {
+	return strings.TrimSpace(fmt.Sprintf("%d", id))
+}
