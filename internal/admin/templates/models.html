@@ -1,0 +1,80 @@
+{{define "models.html"}}{{template "header" .}}
+<p class="muted"><a href="/admin/providers">&larr; Providers</a></p>
+<h1>{{.Data.Provider.Name}} — models</h1>
+{{if .Error}}<div class="card"><p class="error">{{.Error}}</p></div>{{end}}
+
+<h2>Exposed to clients</h2>
+<table>
+  <thead><tr><th>Alias</th><th>Upstream model</th><th>Providers</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {{range .Data.Models}}
+    <tr>
+      <td><code>{{.Alias}}</code></td>
+      <td class="muted">{{.UpstreamID}}</td>
+      <td class="muted">
+        {{if eq $.Data.Provider.Kind "openrouter"}}
+        <form method="post" action="/admin/models/{{.ID}}/allowlist">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input name="allowlist" type="text" size="22" placeholder="any provider" value="{{range .Allowlist}}{{.}},{{end}}">
+          <button class="secondary" type="submit">Set</button>
+        </form>
+        <span class="muted">comma-separated provider slugs</span>
+        {{else}}{{if .Allowlist}}{{range .Allowlist}}<code>{{.}}</code> {{end}}{{else}}any{{end}}{{end}}
+      </td>
+      <td>{{if .Enabled}}<span class="ok">enabled</span>{{else}}<span class="muted">disabled</span>{{end}}</td>
+      <td>
+        <form class="inline" method="post" action="/admin/models/{{.ID}}/toggle">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button class="secondary" type="submit">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
+        </form>
+        <form class="inline" method="post" action="/admin/models/{{.ID}}/delete">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button class="danger" type="submit">Remove</button>
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="5" class="muted">Nothing exposed yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+
+<h2>Available upstream</h2>
+<table>
+  <thead><tr><th>Upstream model</th><th>Context</th><th>In / Out per token</th><th>Expose as</th></tr></thead>
+  <tbody>
+  {{range .Data.Upstream}}
+    <tr>
+      <td><code>{{.ID}}</code></td>
+      <td class="muted">{{.ContextLength}}</td>
+      <td class="muted">{{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}}{{if .Prices.CacheRead}} · cache {{mtok .Prices.CacheRead}}{{end}} <span class="muted">per Mtok</span></td>
+      <td>
+        <form method="post" action="/admin/providers/{{$.Data.Provider.ID}}/models">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input type="hidden" name="upstream_id" value="{{.ID}}">
+          <div class="row">
+            <input name="alias" type="text" size="28" value="{{$.Data.Provider.Slug}}/{{tail .ID}}">
+            <button type="submit">Expose</button>
+          </div>
+          {{if eq $.Data.Provider.Kind "openrouter"}}
+            {{if eq $.Data.EndpointFor .ID}}
+              {{range $.Data.Endpoints}}
+                <label>
+                  <input type="checkbox" name="allowlist" value="{{.ProviderSlug}}">
+                  {{.ProviderName}} <span class="muted">· {{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}} per Mtok{{with tps .Throughput}} · {{.}} tok/s{{end}}</span>
+                </label>
+              {{end}}
+              <p class="muted">Checked providers only; unchecked means all providers are allowed.</p>
+            {{else}}
+              <a href="/admin/providers/{{$.Data.Provider.ID}}/models?ep={{.ID}}">Choose providers…</a>
+            {{end}}
+          {{end}}
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="4" class="muted">No models reported by the provider.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{template "footer" .}}{{end}}

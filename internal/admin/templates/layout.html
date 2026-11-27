@@ -1,0 +1,64 @@
+{{define "header"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goro</title>
+<script src="/static/htmx.min.js" defer></script>
+<style>
+:root { --fg:#1c1c1e; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --bad:#b91c1c; --good:#15803d; }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--fg); background:#fafafa; }
+header.bar { display:flex; align-items:center; gap:1.5rem; padding:.75rem 1.25rem; background:#fff; border-bottom:1px solid var(--line); }
+header.bar strong { font-size:1rem; letter-spacing:.02em; }
+nav { display:flex; gap:1rem; flex:1; }
+nav a { color:var(--muted); text-decoration:none; }
+nav a.active, nav a:hover { color:var(--accent); }
+main { max-width:1000px; margin:1.5rem auto; padding:0 1.25rem 3rem; }
+h1 { font-size:1.35rem; margin:0 0 1rem; }
+h2 { font-size:1.05rem; margin:1.75rem 0 .5rem; }
+table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+th, td { text-align:left; padding:.5rem .65rem; border-bottom:1px solid var(--line); font-size:.9rem; vertical-align:top; }
+th { background:#f6f7f9; font-weight:600; }
+tr:last-child td { border-bottom:0; }
+form.inline { display:inline; }
+input, select, button { font:inherit; }
+input[type=text], input[type=password], input[type=url], input[type=number], select { padding:.4rem .5rem; border:1px solid var(--line); border-radius:4px; background:#fff; }
+button { padding:.4rem .8rem; border:1px solid var(--accent); border-radius:4px; background:var(--accent); color:#fff; cursor:pointer; }
+button.secondary { background:#fff; color:var(--accent); }
+button.danger { background:#fff; color:var(--bad); border-color:var(--bad); }
+.card { background:#fff; border:1px solid var(--line); border-radius:6px; padding:1rem; margin-bottom:1rem; }
+.muted { color:var(--muted); }
+.error { color:var(--bad); }
+.ok { color:var(--good); }
+.row { display:flex; gap:.75rem; align-items:end; flex-wrap:wrap; margin-bottom:.75rem; }
+label { display:block; font-size:.8rem; color:var(--muted); margin-bottom:.2rem; }
+code.key { background:#f3f4f6; padding:.15rem .35rem; border-radius:3px; word-break:break-all; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <strong>Goro</strong>
+  <nav>
+    <a href="/" {{if eq .Active "dashboard"}}class="active"{{end}}>Dashboard</a>
+    <a href="/keys" {{if eq .Active "keys"}}class="active"{{end}}>My keys</a>
+    <a href="/audit" {{if eq .Active "audit"}}class="active"{{end}}>Usage</a>
+    {{if eq .User.Role "admin"}}
+    <a href="/admin/providers" {{if eq .Active "providers"}}class="active"{{end}}>Providers</a>
+    <a href="/admin/users" {{if eq .Active "users"}}class="active"{{end}}>Users</a>
+    {{end}}
+  </nav>
+  <a href="/account" {{if eq .Active "account"}}class="active"{{end}}>{{.User.Username}}</a>
+  <form class="inline" method="post" action="/logout">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="secondary" type="submit">Log out</button>
+  </form>
+</header>
+<main>
+{{end}}
+
+{{define "footer"}}
+</main>
+</body>
+</html>
+{{end}}

@@ -1,0 +1,7 @@
+# Project configuration for kandor. It layers project-specific settings on
+# top of the user configuration; reusable "sections" may only be defined in
+# the user file. See docs/configuration.md.
+
+# default_agent = "opencode"  # override the user configuration's agent here
+
+include = ["go"]

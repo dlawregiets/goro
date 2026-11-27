@@ -1,0 +1,70 @@
+CREATE TABLE IF NOT EXISTS users (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	username      TEXT NOT NULL UNIQUE,
+	password_hash TEXT NOT NULL,
+	role          TEXT NOT NULL CHECK (role IN ('admin', 'user'))
+);
+
+CREATE TABLE IF NOT EXISTS providers (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	name        TEXT NOT NULL,
+	slug        TEXT NOT NULL UNIQUE,
+	base_url    TEXT NOT NULL,
+	api_key_enc BLOB NOT NULL,
+	kind        TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter'))
+);
+
+CREATE TABLE IF NOT EXISTS models (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	provider_id INTEGER NOT NULL REFERENCES providers (id) ON DELETE CASCADE,
+	upstream_id TEXT NOT NULL,
+	alias       TEXT NOT NULL UNIQUE,
+	enabled     INTEGER NOT NULL DEFAULT 1,
+	allowlist   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS price_snapshots (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	model_id   INTEGER NOT NULL REFERENCES models (id) ON DELETE CASCADE,
+	ts         TEXT NOT NULL,
+	prompt     REAL NOT NULL,
+	completion REAL NOT NULL,
+	cache_read REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_price_snapshots_model ON price_snapshots (model_id, ts);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	name       TEXT NOT NULL,
+	key_hash   TEXT NOT NULL UNIQUE,
+	created_at TEXT NOT NULL,
+	revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS requests (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts               TEXT NOT NULL,
+	user_id          INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	api_key_id       INTEGER NOT NULL,
+	model_id         INTEGER NOT NULL,
+	alias            TEXT NOT NULL,
+	upstream_model   TEXT NOT NULL,
+	tokens_in        INTEGER NOT NULL DEFAULT 0,
+	tokens_out       INTEGER NOT NULL DEFAULT 0,
+	tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+	cost             REAL,
+	latency_ms       INTEGER NOT NULL DEFAULT 0,
+	status           INTEGER NOT NULL,
+	error            TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests (ts);
+CREATE INDEX IF NOT EXISTS idx_requests_user_ts ON requests (user_id, ts);
+
+CREATE TABLE IF NOT EXISTS sessions (
+	token      TEXT PRIMARY KEY,
+	user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	created_at TEXT NOT NULL
+);

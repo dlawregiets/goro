@@ -1,0 +1,174 @@
+package proxy
+
+import (
+	"encoding/json/v2"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"goro/internal/crypto"
+	"goro/internal/storage"
+)
+
+type fixture struct {
+	db  *storage.DB
+	p   *Proxy
+	srv *httptest.Server
+	key string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	db, err := storage.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	keyBytes := make([]byte, 32)
+	c, err := crypto.NewCipher(keyBytes)
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+
+	user, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, plain, err := db.CreateAPIKey(user.ID, "test")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+
+	p := New(db, c)
+	srv := httptest.NewServer(p.Handler())
+	t.Cleanup(srv.Close)
+	return &fixture{db: db, p: p, srv: srv, key: plain}
+}
+
+func (f *fixture) get(t *testing.T, path, bearer string) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.srv.URL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	return http.DefaultClient.Do(req)
+}
+
+func (f *fixture) provider(t *testing.T) storage.Provider {
+	t.Helper()
+	providers, err := f.db.ListProviders()
+	if err != nil {
+		t.Fatalf("ListProviders: %v", err)
+	}
+	if len(providers) > 0 {
+		return providers[0]
+	}
+	p, err := f.db.CreateProvider("OpenRouter", "openrouter", "http://127.0.0.1:1", "openrouter", []byte{1})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	return p
+}
+
+func (f *fixture) addModel(t *testing.T, alias string, enabled bool) storage.Model {
+	t.Helper()
+	p := f.provider(t)
+	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", alias, nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if !enabled {
+		if err := f.db.SetModelEnabled(m.ID, false); err != nil {
+			t.Fatalf("SetModelEnabled: %v", err)
+		}
+	}
+	return m
+}
+
+func TestAuthRejectsBadKeys(t *testing.T) {
+	f := newFixture(t)
+
+	for name, bearer := range map[string]string{
+		"missing": "",
+		"invalid": "goro-not-a-real-key",
+	} {
+		resp, err := f.get(t, "/v1/models", bearer)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s: status = %d, want 401", name, resp.StatusCode)
+		}
+		var body struct {
+			Error struct {
+				Message string `json:"message"`
+				Type    string `json:"type"`
+			} `json:"error"`
+		}
+		if err := json.UnmarshalRead(resp.Body, &body); err != nil {
+			t.Fatalf("%s: decode error body: %v", name, err)
+		}
+		if body.Error.Message == "" || body.Error.Type == "" {
+			t.Fatalf("%s: error body = %+v", name, body.Error)
+		}
+	}
+
+	// A revoked key must stop working.
+	k, plain, err := f.db.CreateAPIKey(1, "temp")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	if err := f.db.RevokeAPIKey(k.ID); err != nil {
+		t.Fatalf("RevokeAPIKey: %v", err)
+	}
+	resp, err := f.get(t, "/v1/models", plain)
+	if err != nil {
+		t.Fatalf("revoked: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked key: status = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestModelsListsEnabledAliases(t *testing.T) {
+	f := newFixture(t)
+	f.addModel(t, "openrouter/deepseek", true)
+	f.addModel(t, "openrouter/hidden", false)
+
+	resp, err := f.get(t, "/v1/models", f.key)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+
+	var body struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID     string `json:"id"`
+			Object string `json:"object"`
+		} `json:"data"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.Object != "list" {
+		t.Fatalf("object = %q, want list", body.Object)
+	}
+	if len(body.Data) != 1 || body.Data[0].ID != "openrouter/deepseek" || body.Data[0].Object != "model" {
+		t.Fatalf("data = %+v, want only openrouter/deepseek", body.Data)
+	}
+}

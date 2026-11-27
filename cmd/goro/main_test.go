@@ -1,0 +1,308 @@
+package main
+
+import (
+	"crypto/x509"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadConfigRequiresMasterKey(t *testing.T) {
+	for name, env := range map[string]map[string]string{
+		"unset":       {},
+		"empty":       {"GORO_MASTER_KEY": ""},
+		"too short":   {"GORO_MASTER_KEY": "abcd"},
+		"not encoded": {"GORO_MASTER_KEY": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"},
+	} {
+		cfg, err := loadConfig(func(k string) string { return env[k] })
+		if err == nil {
+			t.Fatalf("%s: loadConfig accepted an invalid master key: %+v", name, cfg)
+		}
+		if !strings.Contains(err.Error(), "GORO_MASTER_KEY") {
+			t.Fatalf("%s: error does not name the variable: %v", name, err)
+		}
+	}
+}
+
+func TestMainRefusesBadMasterKey(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "goro.db")
+
+	t.Setenv("GORO_MASTER_KEY", "garbage")
+	t.Setenv("GORO_DB", dbPath)
+
+	if code := run(); code == 0 {
+		t.Fatal("run() exited 0 with an invalid master key")
+	}
+	if _, err := os.Stat(dbPath); err == nil {
+		t.Fatal("run() created a database despite an invalid master key")
+	}
+}
+
+func TestLoadConfigDefaults(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+	cfg, err := loadConfig(func(k string) string {
+		if k == "GORO_MASTER_KEY" {
+			return key
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.listen != ":8443" {
+		t.Fatalf("listen = %q, want :8443", cfg.listen)
+	}
+	if cfg.dbPath != "goro.db" {
+		t.Fatalf("dbPath = %q, want goro.db", cfg.dbPath)
+	}
+	if cfg.httpLoopback {
+		t.Fatal("httpLoopback defaulted to true")
+	}
+	if cfg.tlsCert != "" || cfg.tlsKey != "" {
+		t.Fatalf("TLS files defaulted to %q/%q", cfg.tlsCert, cfg.tlsKey)
+	}
+}
+
+func TestLoadConfigLoopback(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+	cfg, err := loadConfig(func(k string) string {
+		switch k {
+		case "GORO_MASTER_KEY":
+			return key
+		case "GORO_HTTP_LOOPBACK":
+			return "1"
+		case "GORO_LISTEN":
+			return ":9999"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if !cfg.httpLoopback {
+		t.Fatal("httpLoopback not honoured")
+	}
+	if cfg.listen != "127.0.0.1:9999" {
+		t.Fatalf("loopback listen = %q, want a loopback-bound address", cfg.listen)
+	}
+}
+
+func TestLoadOrCreateCert(t *testing.T) {
+	dir := t.TempDir()
+
+	first, err := loadOrCreateCert(dir)
+	if err != nil {
+		t.Fatalf("loadOrCreateCert: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(first.Certificate[0])
+	if err != nil {
+		t.Fatalf("parse certificate: %v", err)
+	}
+	if err := leaf.VerifyHostname("localhost"); err != nil {
+		t.Fatalf("certificate is not valid for localhost: %v", err)
+	}
+	if err := leaf.VerifyHostname("127.0.0.1"); err != nil {
+		t.Fatalf("certificate is not valid for 127.0.0.1: %v", err)
+	}
+
+	for _, name := range []string{"cert.pem", "key.pem"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("%s not persisted: %v", name, err)
+		}
+	}
+
+	// A restart must reuse the same certificate.
+	second, err := loadOrCreateCert(dir)
+	if err != nil {
+		t.Fatalf("second loadOrCreateCert: %v", err)
+	}
+	secondLeaf, err := x509.ParseCertificate(second.Certificate[0])
+	if err != nil {
+		t.Fatalf("parse second certificate: %v", err)
+	}
+	if !leaf.Equal(secondLeaf) {
+		t.Fatal("loadOrCreateCert generated a new certificate instead of reusing the persisted one")
+	}
+}
+
+func TestLoadOrCreateCertRejectsCorruptFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cert.pem"), []byte("not a certificate"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "key.pem"), []byte("not a key"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := loadOrCreateCert(dir); err == nil {
+		t.Fatal("loadOrCreateCert accepted corrupt certificate files")
+	}
+}
+
+// TestEndToEnd drives the real handler tree: bootstrap, login, provider, model,
+// key, then a proxied completion.
+func TestEndToEnd(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/models"):
+			_, _ = io.WriteString(w, `{"data":[{"id":"m","pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
+		default:
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
+		}
+	}))
+	defer upstream.Close()
+
+	app, err := newApp(config{
+		masterKey: strings.Repeat("ab", 32),
+		dbPath:    filepath.Join(t.TempDir(), "goro.db"),
+		listen:    ":0",
+		certDir:   t.TempDir(),
+		adminPW:   "admin-pw",
+	})
+	if err != nil {
+		t.Fatalf("newApp: %v", err)
+	}
+	defer app.db.Close()
+
+	srv := httptest.NewTLSServer(app.handler())
+	defer srv.Close()
+	client := srv.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	// Log in as admin.
+	resp, err := client.PostForm(srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"admin-pw"}})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login status = %d, want 303", resp.StatusCode)
+	}
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "goro_session" {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("no session cookie")
+	}
+
+	do := func(req *http.Request) *http.Response {
+		t.Helper()
+		req.AddCookie(session)
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", req.Method, req.URL.Path, err)
+		}
+		return r
+	}
+	csrfFrom := func(path string) string {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+		r := do(req)
+		defer r.Body.Close()
+		body, _ := io.ReadAll(r.Body)
+		idx := strings.Index(string(body), `name="csrf_token" value="`)
+		if idx < 0 {
+			t.Fatalf("no csrf token on %s: %s", path, body)
+		}
+		rest := string(body)[idx+len(`name="csrf_token" value="`):]
+		return rest[:strings.Index(rest, `"`)]
+	}
+	post := func(path string, form url.Values) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return do(req)
+	}
+
+	// Create the provider.
+	token := csrfFrom("/admin/providers")
+	resp = post("/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Upstream"}, "slug": {"up"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-up"},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create provider status = %d", resp.StatusCode)
+	}
+
+	providers, err := app.db.ListProviders()
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("providers = %v, %v", providers, err)
+	}
+
+	// Expose a model.
+	token = csrfFrom("/admin/providers/" + itoa(providers[0].ID) + "/models")
+	resp = post("/admin/providers/"+itoa(providers[0].ID)+"/models", url.Values{
+		"csrf_token": {token}, "upstream_id": {"m"}, "alias": {"up/m"},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create model status = %d", resp.StatusCode)
+	}
+
+	// Issue a client key.
+	token = csrfFrom("/keys")
+	resp = post("/keys", url.Values{"csrf_token": {token}, "name": {"harness"}})
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	idx := strings.Index(string(body), "goro-")
+	if idx < 0 {
+		t.Fatalf("no key in response: %s", body)
+	}
+	plaintext := string(body)[idx:]
+	plaintext = plaintext[:strings.IndexAny(plaintext, `"<`)]
+
+	// Call the proxy with the key.
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"up/m","messages":[]}`))
+	req.Header.Set("Authorization", "Bearer "+plaintext)
+	req.Header.Set("Content-Type", "application/json")
+	proxyResp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("proxy call: %v", err)
+	}
+	defer proxyResp.Body.Close()
+	if proxyResp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(proxyResp.Body)
+		t.Fatalf("proxy status = %d; body %s", proxyResp.StatusCode, body)
+	}
+
+	requests, err := app.db.ListRequests(0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(requests) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(requests))
+	}
+	if requests[0].TokensIn != 10 || requests[0].TokensOut != 5 {
+		t.Fatalf("audit row = %+v", requests[0])
+	}
+	if requests[0].Cost == nil {
+		t.Fatal("audit row has no cost despite known pricing")
+	}
+	if requests[0].Alias != "up/m" {
+		t.Fatalf("alias = %q", requests[0].Alias)
+	}
+
+	// The models endpoint is visible to clients too.
+	modelsReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/v1/models", nil)
+	modelsReq.Header.Set("Authorization", "Bearer "+plaintext)
+	modelsResp, err := client.Do(modelsReq)
+	if err != nil {
+		t.Fatalf("models: %v", err)
+	}
+	defer modelsResp.Body.Close()
+	modelsBody, _ := io.ReadAll(modelsResp.Body)
+	if !strings.Contains(string(modelsBody), `"up/m"`) {
+		t.Fatalf("models body = %s", modelsBody)
+	}
+}

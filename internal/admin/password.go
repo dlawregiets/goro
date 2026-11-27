@@ -1,0 +1,78 @@
+package admin
+
+import (
+	"net/http"
+	"strconv"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+// accountPage renders the change-password form.
+func (a *Admin) accountPage(w http.ResponseWriter, r *http.Request) {
+	a.renderAccount(w, http.StatusOK, r, "")
+}
+
+// renderAccount renders the account page with optional error text.
+func (a *Admin) renderAccount(w http.ResponseWriter, status int, r *http.Request, errMsg string) {
+	user, _ := userFrom(r)
+	a.render(w, status, "account.html", viewData{
+		User:   user,
+		CSRF:   a.csrfToken(sessionToken(r)),
+		Active: "account",
+		Error:  errMsg,
+	})
+}
+
+// changePassword updates the current user's password after verifying the old one.
+func (a *Admin) changePassword(w http.ResponseWriter, r *http.Request) {
+	user, _ := userFrom(r)
+	current := formValue(r, "current")
+	next := formValue(r, "new")
+	confirm := formValue(r, "confirm")
+
+	switch {
+	case bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(current)) != nil:
+		a.renderAccount(w, http.StatusBadRequest, r, "The current password is incorrect.")
+		return
+	case len(next) < 8:
+		a.renderAccount(w, http.StatusBadRequest, r, "The new password must be at least 8 characters.")
+		return
+	case next != confirm:
+		a.renderAccount(w, http.StatusBadRequest, r, "The new passwords do not match.")
+		return
+	}
+
+	if err := a.setPassword(user.ID, next); err != nil {
+		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
+		return
+	}
+	http.Redirect(w, r, "/account", http.StatusSeeOther)
+}
+
+// resetUserPassword lets an admin set another account's password.
+func (a *Admin) resetUserPassword(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+		return
+	}
+	password := formValue(r, "password")
+	if len(password) < 8 {
+		a.renderUsers(w, http.StatusBadRequest, r, "The password must be at least 8 characters.")
+		return
+	}
+	if err := a.setPassword(id, password); err != nil {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+		return
+	}
+	http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
+}
+
+// setPassword hashes and stores a new password for a user.
+func (a *Admin) setPassword(userID int64, password string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	return a.db.SetPasswordHash(userID, string(hash))
+}

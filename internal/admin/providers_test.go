@@ -1,0 +1,539 @@
+package admin
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"goro/internal/storage"
+)
+
+// storagePrices builds a price snapshot with only the prompt price set.
+func storagePrices(prompt float64) storage.Prices {
+	return storage.Prices{Prompt: prompt}
+}
+
+// catalogServer fakes an OpenRouter-shaped upstream: /models plus per-model
+// endpoints with prices and throughput.
+func catalogServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/models":
+			_, _ = io.WriteString(w, `{"data":[
+				{"id":"deepseek/deepseek-chat","context_length":163840,
+				 "pricing":{"prompt":"0.000000256","completion":"0.000000712","input_cache_read":"0.0000000256"}}
+			]}`)
+		case strings.HasPrefix(r.URL.Path, "/models/") && strings.HasSuffix(r.URL.Path, "/endpoints"):
+			_, _ = io.WriteString(w, `{"data":{"endpoints":[
+				{"provider_name":"DeepInfra","tag":"deepinfra/fp4","context_length":163840,
+				 "pricing":{"prompt":"0.000000256","completion":"0.000000712"},"throughput_last_30m":42.5},
+				{"provider_name":"StreamLake","tag":"streamlake","context_length":128000,
+				 "pricing":{"prompt":"0.0000002574","completion":"0.0000010287"},"throughput_last_30m":null}
+			]}}`)
+		default:
+			t.Errorf("unexpected catalog path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// setupProviders logs in as admin and points the catalog at the fake upstream.
+func setupProviders(t *testing.T, f *fixture) (*http.Cookie, string) {
+	t.Helper()
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	session := f.login(t, "admin", "pw")
+	return session, f.csrfFromGET(t, "/admin/providers", session)
+}
+
+func TestCreateProviderEncryptsKey(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token},
+		"name":       {"OpenRouter"},
+		"slug":       {"openrouter"},
+		"base_url":   {upstream.URL},
+		"kind":       {"openrouter"},
+		"api_key":    {"sk-or-secret"},
+	}, session)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303; body %s", resp.StatusCode, f.body(t, resp))
+	}
+
+	providers, err := f.db.ListProviders()
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("providers = %v, %v", providers, err)
+	}
+	p := providers[0]
+	if string(p.APIKeyEnc) == "sk-or-secret" || strings.Contains(string(p.APIKeyEnc), "sk-or-secret") {
+		t.Fatal("provider key stored in plaintext")
+	}
+	plaintext, err := f.admin.cipher.Open(p.APIKeyEnc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if string(plaintext) != "sk-or-secret" {
+		t.Fatalf("decrypted key = %q", plaintext)
+	}
+	if p.Kind != "openrouter" || p.Slug != "openrouter" {
+		t.Fatalf("provider = %+v", p)
+	}
+}
+
+func TestCreateProviderValidation(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	session, token := setupProviders(t, f)
+
+	for name, form := range map[string]url.Values{
+		"missing name": {"slug": {"x"}, "base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"k"}},
+		"missing slug": {"name": {"X"}, "base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"k"}},
+		"bad kind":     {"name": {"X"}, "slug": {"x"}, "base_url": {upstream.URL}, "kind": {"nope"}, "api_key": {"k"}},
+		"bad base url": {"name": {"X"}, "slug": {"x"}, "base_url": {"not a url"}, "kind": {"openai"}, "api_key": {"k"}},
+		"missing key":  {"name": {"X"}, "slug": {"x"}, "base_url": {upstream.URL}, "kind": {"openai"}},
+	} {
+		form.Set("csrf_token", token)
+		resp := f.post(t, "/admin/providers", form, session)
+		body := f.body(t, resp)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400; body %s", name, resp.StatusCode, body)
+		}
+	}
+	if providers, _ := f.db.ListProviders(); len(providers) != 0 {
+		t.Fatalf("providers = %v, want none", providers)
+	}
+}
+
+func TestModelsPageShowsCatalogAndEndpoints(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+
+	providers, _ := f.db.ListProviders()
+	id := itoa(providers[0].ID)
+
+	page := f.body(t, f.get(t, "/admin/providers/"+id+"/models", session))
+	if !strings.Contains(page, "deepseek/deepseek-chat") {
+		t.Fatalf("models page lacks the upstream model: %s", page)
+	}
+	// Pricing is shown per million tokens.
+	if !strings.Contains(page, "0.256") || !strings.Contains(page, "0.712") {
+		t.Fatalf("models page lacks pricing: %s", page)
+	}
+	if !strings.Contains(page, "163840") {
+		t.Fatalf("models page lacks context length: %s", page)
+	}
+	// The alias input is pre-filled with the provider slug.
+	if !strings.Contains(page, `value="openrouter/deepseek-chat"`) {
+		t.Fatalf("alias not pre-filled from slug + model tail: %s", page)
+	}
+
+	// The OpenRouter provider picker lists upstream providers, prices and TPS.
+	picker := f.body(t, f.get(t, "/admin/providers/"+id+"/models?ep=deepseek/deepseek-chat", session))
+	for _, want := range []string{"deepinfra", "DeepInfra", "streamlake", "42.5"} {
+		if !strings.Contains(picker, want) {
+			t.Fatalf("endpoint picker lacks %q: %s", want, picker)
+		}
+	}
+}
+
+func TestCreateModelSavesAliasAndPrices(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	id := itoa(providers[0].ID)
+
+	resp2 := f.post(t, "/admin/providers/"+id+"/models", url.Values{
+		"csrf_token":  {token},
+		"upstream_id": {"deepseek/deepseek-chat"},
+		"alias":       {"openrouter/deepseek"},
+		"allowlist":   {"deepinfra", "streamlake"},
+	}, session)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303; body %s", resp2.StatusCode, f.body(t, resp2))
+	}
+
+	m, err := f.db.ModelByAlias("openrouter/deepseek")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if m.UpstreamID != "deepseek/deepseek-chat" || !m.Enabled {
+		t.Fatalf("model = %+v", m)
+	}
+	if len(m.Allowlist) != 2 || m.Allowlist[0] != "deepinfra" {
+		t.Fatalf("allowlist = %v", m.Allowlist)
+	}
+
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 0.000000256 || prices.Completion != 0.000000712 {
+		t.Fatalf("prices = %+v, want the catalog snapshot", prices)
+	}
+
+	// A duplicate alias is rejected.
+	resp3 := f.post(t, "/admin/providers/"+id+"/models", url.Values{
+		"csrf_token":  {token},
+		"upstream_id": {"deepseek/deepseek-chat"},
+		"alias":       {"openrouter/deepseek"},
+	}, session)
+	defer resp3.Body.Close()
+	if resp3.StatusCode != http.StatusBadRequest {
+		t.Fatalf("duplicate alias status = %d, want 400", resp3.StatusCode)
+	}
+}
+
+func TestToggleAndDeleteModel(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+
+	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	toggle := f.post(t, "/admin/models/"+itoa(m.ID)+"/toggle", url.Values{"csrf_token": {token}}, session)
+	toggle.Body.Close()
+	if toggle.StatusCode != http.StatusSeeOther {
+		t.Fatalf("toggle status = %d, want 303", toggle.StatusCode)
+	}
+	if got, _ := f.db.ModelByAlias("openrouter/deepseek"); got.Enabled {
+		t.Fatal("toggle did not disable the model")
+	}
+
+	del := f.post(t, "/admin/models/"+itoa(m.ID)+"/delete", url.Values{"csrf_token": {token}}, session)
+	del.Body.Close()
+	if del.StatusCode != http.StatusSeeOther {
+		t.Fatalf("delete status = %d, want 303", del.StatusCode)
+	}
+	if _, err := f.db.ModelByAlias("openrouter/deepseek"); err == nil {
+		t.Fatal("model still exists after delete")
+	}
+}
+
+func TestProviderRoutesRejectRegularUsers(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	f.addUser(t, "bob", "pw", "user")
+	bobSession := f.login(t, "bob", "pw")
+	bobToken := f.csrfFromGET(t, "/", bobSession)
+
+	gets := []string{
+		"/admin/providers",
+		"/admin/providers/" + itoa(p.ID) + "/models",
+	}
+	for _, path := range gets {
+		resp := f.get(t, path, bobSession)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("GET %s as user: status = %d, want 403", path, resp.StatusCode)
+		}
+	}
+
+	posts := map[string]url.Values{
+		"/admin/providers":                           {"csrf_token": {bobToken}, "name": {"X"}, "slug": {"x"}, "base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"k"}},
+		"/admin/providers/" + itoa(p.ID) + "/delete": {"csrf_token": {bobToken}},
+		"/admin/providers/" + itoa(p.ID) + "/models": {"csrf_token": {bobToken}, "upstream_id": {"m"}, "alias": {"x/y"}},
+		"/admin/models/" + itoa(m.ID) + "/toggle":    {"csrf_token": {bobToken}},
+		"/admin/models/" + itoa(m.ID) + "/delete":    {"csrf_token": {bobToken}},
+	}
+	for path, form := range posts {
+		resp := f.post(t, path, form, bobSession)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("POST %s as user: status = %d, want 403", path, resp.StatusCode)
+		}
+	}
+	if _, err := f.db.ModelByAlias("openrouter/deepseek"); err != nil {
+		t.Fatalf("regular user deleted the model: %v", err)
+	}
+	if providers, _ := f.db.ListProviders(); len(providers) != 1 {
+		t.Fatalf("providers = %d, want 1 (regular user must not add or delete)", len(providers))
+	}
+}
+
+// TestEditProviderRotatesKey proves a provider's key and base URL can change
+// without losing its models or price snapshots.
+func TestEditProviderRotatesKey(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk-old"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+
+	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storagePrices(0.000001)); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+
+	editPage := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/edit", session))
+	if !strings.Contains(editPage, "OpenRouter") || !strings.Contains(editPage, `action="/admin/providers/`+itoa(p.ID)+`"`) {
+		t.Fatalf("edit page is missing the provider form: %s", editPage)
+	}
+
+	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID), url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter EU"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk-new"},
+	}, session)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("edit status = %d, want 303; body %s", resp2.StatusCode, f.body(t, resp2))
+	}
+
+	updated, err := f.db.ProviderByID(p.ID)
+	if err != nil {
+		t.Fatalf("ProviderByID: %v", err)
+	}
+	if updated.Name != "OpenRouter EU" {
+		t.Fatalf("name = %q, want the edited value", updated.Name)
+	}
+	plaintext, err := f.admin.cipher.Open(updated.APIKeyEnc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if string(plaintext) != "sk-new" {
+		t.Fatalf("key = %q, want the rotated key", plaintext)
+	}
+
+	// Models and prices survive the edit.
+	if _, err := f.db.ModelByAlias("openrouter/deepseek"); err != nil {
+		t.Fatalf("model lost on edit: %v", err)
+	}
+	if prices, _ := f.db.PricesAt(m.ID, time.Now().UTC()); prices.Prompt == 0 {
+		t.Fatal("price snapshot lost on edit")
+	}
+}
+
+// TestEditProviderKeepsKeyWhenBlank proves an empty key field leaves the stored
+// key untouched.
+func TestEditProviderKeepsKeyWhenBlank(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Up"}, "slug": {"up"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-keep"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+
+	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID), url.Values{
+		"csrf_token": {token}, "name": {"Up 2"}, "slug": {"up"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {""},
+	}, session)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("edit status = %d, want 303", resp2.StatusCode)
+	}
+
+	updated, _ := f.db.ProviderByID(p.ID)
+	plaintext, err := f.admin.cipher.Open(updated.APIKeyEnc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if string(plaintext) != "sk-keep" {
+		t.Fatalf("key = %q, want the original key kept", plaintext)
+	}
+}
+
+// TestSetModelAllowlistFromUI covers changing an exposed model's provider
+// allowlist without deleting the alias.
+func TestSetModelAllowlistFromUI(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp2 := f.post(t, "/admin/models/"+itoa(m.ID)+"/allowlist", url.Values{
+		"csrf_token": {token}, "allowlist": {"deepinfra"},
+	}, session)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("allowlist status = %d, want 303", resp2.StatusCode)
+	}
+
+	got, err := f.db.ModelByAlias("openrouter/deepseek")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if len(got.Allowlist) != 1 || got.Allowlist[0] != "deepinfra" {
+		t.Fatalf("allowlist = %v, want [deepinfra]", got.Allowlist)
+	}
+}
+
+// TestSetModelAllowlistAcceptsCommaSeparated covers the single text field the
+// models page renders.
+func TestSetModelAllowlistAcceptsCommaSeparated(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	m, err := f.db.CreateModel(providers[0].ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp2 := f.post(t, "/admin/models/"+itoa(m.ID)+"/allowlist", url.Values{
+		"csrf_token": {token}, "allowlist": {" deepinfra, streamlake,"},
+	}, session)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", resp2.StatusCode)
+	}
+
+	got, _ := f.db.ModelByAlias("openrouter/deepseek")
+	if len(got.Allowlist) != 2 || got.Allowlist[0] != "deepinfra" || got.Allowlist[1] != "streamlake" {
+		t.Fatalf("allowlist = %v, want [deepinfra streamlake]", got.Allowlist)
+	}
+}
+
+// TestModelsPagePersistsPriceChanges proves a price change reported by the
+// upstream is snapshotted on the next visit, with the old price still in effect
+// for earlier requests.
+func TestModelsPagePersistsPriceChanges(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Up"}, "slug": {"up"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+
+	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID)+"/models", url.Values{
+		"csrf_token": {token}, "upstream_id": {"deepseek/deepseek-chat"}, "alias": {"up/deepseek"},
+	}, session)
+	resp2.Body.Close()
+	m, err := f.db.ModelByAlias("up/deepseek")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	before := time.Now().UTC()
+
+	// The upstream doubles its prices, then the admin opens the models page.
+	upstream.Config.Handler = priceyCatalog(t, 0.000000512)
+	time.Sleep(2 * time.Millisecond)
+	f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session).Body.Close()
+
+	after := time.Now().UTC()
+	old, err := f.db.PricesAt(m.ID, before)
+	if err != nil {
+		t.Fatalf("PricesAt(before): %v", err)
+	}
+	if old.Prompt != 0.000000256 {
+		t.Fatalf("historical price = %v, want the original 2.56e-07", old.Prompt)
+	}
+	now, err := f.db.PricesAt(m.ID, after)
+	if err != nil {
+		t.Fatalf("PricesAt(after): %v", err)
+	}
+	if now.Prompt != 0.000000512 {
+		t.Fatalf("current price = %v, want the refreshed 5.12e-07", now.Prompt)
+	}
+}
+
+// priceyCatalog returns a handler serving a catalog with an overridden price.
+func priceyCatalog(t *testing.T, prompt float64) http.Handler {
+	t.Helper()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"deepseek/deepseek-chat","context_length":163840,
+			"pricing":{"prompt":"`+strconv.FormatFloat(prompt, 'g', -1, 64)+`","completion":"0.000000712"}}]}`)
+	})
+}

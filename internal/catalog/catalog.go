@@ -1,0 +1,165 @@
+// Package catalog queries upstream providers for their model lists and pricing.
+package catalog
+
+import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"goro/internal/storage"
+)
+
+// openRouterBase is the fixed OpenRouter API root used for per-model endpoint
+// lookups.
+const openRouterBase = "https://openrouter.ai/api/v1"
+
+// timeout bounds a catalog lookup; these are UI-triggered, not hot path.
+const timeout = 15 * time.Second
+
+// UpstreamModel is one model offered by an upstream provider.
+type UpstreamModel struct {
+	ID            string
+	Prices        storage.Prices
+	ContextLength int
+}
+
+// Endpoint is one upstream serving a specific OpenRouter model.
+type Endpoint struct {
+	ProviderSlug  string
+	ProviderName  string
+	Prices        storage.Prices
+	Throughput    *float64
+	ContextLength int
+}
+
+// priceStrings mirrors the string-encoded per-token prices upstreams return.
+type priceStrings struct {
+	Prompt     string `json:"prompt"`
+	Completion string `json:"completion"`
+	CacheRead  string `json:"input_cache_read"`
+}
+
+// prices converts the string-encoded prices to float64, ignoring unparseable
+// entries so one odd field cannot fail a whole listing.
+func (p priceStrings) prices() storage.Prices {
+	return storage.Prices{
+		Prompt:     parsePrice(p.Prompt),
+		Completion: parsePrice(p.Completion),
+		CacheRead:  parsePrice(p.CacheRead),
+	}
+}
+
+func parsePrice(s string) float64 {
+	if s == "" {
+		return 0
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || f < 0 {
+		return 0
+	}
+	return f
+}
+
+// ListModels fetches the model catalog from an upstream's /models endpoint.
+func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, error) {
+	var payload struct {
+		Data []struct {
+			ID            string       `json:"id"`
+			ContextLength int          `json:"context_length"`
+			Pricing       priceStrings `json:"pricing"`
+		} `json:"data"`
+	}
+	if err := getJSON(ctx, strings.TrimSuffix(baseURL, "/")+"/models", apiKey, &payload); err != nil {
+		return nil, err
+	}
+
+	models := make([]UpstreamModel, 0, len(payload.Data))
+	for _, m := range payload.Data {
+		models = append(models, UpstreamModel{
+			ID:            m.ID,
+			Prices:        m.Pricing.prices(),
+			ContextLength: m.ContextLength,
+		})
+	}
+	return models, nil
+}
+
+// OpenRouterEndpoints lists the providers serving an OpenRouter model.
+func OpenRouterEndpoints(ctx context.Context, modelID string) ([]Endpoint, error) {
+	return OpenRouterEndpointsAt(ctx, openRouterBase, modelID)
+}
+
+// OpenRouterEndpointsAt is OpenRouterEndpoints against an explicit API root.
+func OpenRouterEndpointsAt(ctx context.Context, baseURL, modelID string) ([]Endpoint, error) {
+	var payload struct {
+		Data struct {
+			Endpoints []struct {
+				ProviderName      string       `json:"provider_name"`
+				Tag               string       `json:"tag"`
+				ContextLength     int          `json:"context_length"`
+				Pricing           priceStrings `json:"pricing"`
+				ThroughputLast30m *float64     `json:"throughput_last_30m"`
+			} `json:"endpoints"`
+		} `json:"data"`
+	}
+	url := strings.TrimSuffix(baseURL, "/") + "/models/" + modelID + "/endpoints"
+	if err := getJSON(ctx, url, "", &payload); err != nil {
+		return nil, err
+	}
+
+	endpoints := make([]Endpoint, 0, len(payload.Data.Endpoints))
+	for _, e := range payload.Data.Endpoints {
+		slug, _, _ := strings.Cut(e.Tag, "/")
+		endpoints = append(endpoints, Endpoint{
+			ProviderSlug:  slug,
+			ProviderName:  e.ProviderName,
+			Prices:        e.Pricing.prices(),
+			Throughput:    e.ThroughputLast30m,
+			ContextLength: e.ContextLength,
+		})
+	}
+	return endpoints, nil
+}
+
+// getJSON performs a GET and decodes a 2xx JSON response into out.
+func getJSON(ctx context.Context, url, apiKey string, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("GET %s: %s: %s", url, resp.Status, snippet(body))
+	}
+	return json.Unmarshal(body, out)
+}
+
+// snippet trims an error body for the message.
+func snippet(body []byte) string {
+	const limit = 200
+	if len(body) > limit {
+		return string(body[:limit])
+	}
+	return string(body)
+}

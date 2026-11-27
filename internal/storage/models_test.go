@@ -1,0 +1,191 @@
+package storage
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestProviderCRUD(t *testing.T) {
+	db := newTestDB(t)
+
+	p, err := db.CreateProvider("OpenRouter", "openrouter", "https://openrouter.ai/api/v1", "openrouter", []byte{1, 2, 3})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if p.ID == 0 {
+		t.Fatal("CreateProvider returned zero ID")
+	}
+	if _, err := db.CreateProvider("dup", "openrouter", "http://x", "openai", nil); err == nil {
+		t.Fatal("CreateProvider accepted duplicate slug")
+	}
+
+	got, err := db.ProviderByID(p.ID)
+	if err != nil {
+		t.Fatalf("ProviderByID: %v", err)
+	}
+	if got.Name != "OpenRouter" || got.Kind != "openrouter" || string(got.APIKeyEnc) != string([]byte{1, 2, 3}) {
+		t.Fatalf("ProviderByID = %+v", got)
+	}
+	if _, err := db.ProviderByID(9999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ProviderByID missing: err = %v, want ErrNotFound", err)
+	}
+
+	got.Name = "OpenRouter (renamed)"
+	if err := db.UpdateProvider(got); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+	if again, _ := db.ProviderByID(p.ID); again.Name != "OpenRouter (renamed)" {
+		t.Fatalf("UpdateProvider did not persist: %+v", again)
+	}
+
+	providers, err := db.ListProviders()
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("ListProviders = %v, %v", providers, err)
+	}
+
+	p2, err := db.CreateProvider("DeepSeek", "deepseek", "https://api.deepseek.com", "openai", []byte{9})
+	if err != nil {
+		t.Fatalf("CreateProvider deepseek: %v", err)
+	}
+	if err := db.DeleteProvider(p2.ID); err != nil {
+		t.Fatalf("DeleteProvider: %v", err)
+	}
+	if _, err := db.ProviderByID(p2.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after delete: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestModelAliasUnique(t *testing.T) {
+	db := newTestDB(t)
+	p := mustProvider(t, db)
+
+	m, err := db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if !m.Enabled || m.UpstreamID != "deepseek/deepseek-chat" {
+		t.Fatalf("CreateModel = %+v", m)
+	}
+	if _, err := db.CreateModel(p.ID, "other", "openrouter/deepseek", nil); err == nil {
+		t.Fatal("CreateModel accepted a duplicate alias")
+	}
+	if _, err := db.ModelByAlias("nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ModelByAlias missing: err = %v, want ErrNotFound", err)
+	}
+
+	if err := db.SetModelEnabled(m.ID, false); err != nil {
+		t.Fatalf("SetModelEnabled: %v", err)
+	}
+	disabled, err := db.ModelByAlias("openrouter/deepseek")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if disabled.Enabled {
+		t.Fatal("SetModelEnabled(false) did not persist")
+	}
+
+	enabled, err := db.ListModels(true)
+	if err != nil {
+		t.Fatalf("ListModels(true): %v", err)
+	}
+	if len(enabled) != 0 {
+		t.Fatalf("ListModels(true) = %+v, want empty", enabled)
+	}
+	all, err := db.ListModels(false)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("ListModels(false) = %v, %v", all, err)
+	}
+
+	if err := db.DeleteModel(m.ID); err != nil {
+		t.Fatalf("DeleteModel: %v", err)
+	}
+	if _, err := db.ModelByAlias("openrouter/deepseek"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after delete: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAllowlistRoundTrip(t *testing.T) {
+	db := newTestDB(t)
+	p := mustProvider(t, db)
+
+	m, err := db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", []string{"deepinfra", "streamlake"})
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	got, err := db.ModelByAlias(m.Alias)
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if len(got.Allowlist) != 2 || got.Allowlist[0] != "deepinfra" || got.Allowlist[1] != "streamlake" {
+		t.Fatalf("Allowlist = %v", got.Allowlist)
+	}
+
+	if err := db.SetModelAllowlist(m.ID, nil); err != nil {
+		t.Fatalf("SetModelAllowlist: %v", err)
+	}
+	if got, _ := db.ModelByAlias(m.Alias); got.Allowlist != nil {
+		t.Fatalf("Allowlist = %v, want nil", got.Allowlist)
+	}
+}
+
+func TestPriceSnapshotVersioning(t *testing.T) {
+	db := newTestDB(t)
+	p := mustProvider(t, db)
+	m, err := db.CreateModel(p.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	if err := db.SavePrices(m.ID, Prices{Prompt: 1e-6}); err != nil {
+		t.Fatalf("SavePrices 1: %v", err)
+	}
+	mid := time.Now().UTC()
+	time.Sleep(time.Millisecond)
+	if err := db.SavePrices(m.ID, Prices{Prompt: 1e-6}); err != nil {
+		t.Fatalf("SavePrices 2: %v", err)
+	}
+	if err := db.SavePrices(m.ID, Prices{Prompt: 2e-6}); err != nil {
+		t.Fatalf("SavePrices 3: %v", err)
+	}
+
+	var rows int
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM price_snapshots WHERE model_id = ?`, m.ID).Scan(&rows); err != nil {
+		t.Fatalf("count snapshots: %v", err)
+	}
+	if rows != 2 {
+		t.Fatalf("snapshot rows = %d, want 2 (unchanged price must not insert)", rows)
+	}
+
+	at, err := db.PricesAt(m.ID, mid)
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if at.Prompt != 1e-6 {
+		t.Fatalf("PricesAt(mid).Prompt = %v, want 1e-6 (historical snapshot)", at.Prompt)
+	}
+	latest, err := db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt now: %v", err)
+	}
+	if latest.Prompt != 2e-6 {
+		t.Fatalf("PricesAt(now).Prompt = %v, want 2e-6", latest.Prompt)
+	}
+
+	none, err := db.PricesAt(9999, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt unknown model: %v", err)
+	}
+	if none != (Prices{}) {
+		t.Fatalf("PricesAt unknown model = %+v, want zero", none)
+	}
+}
+
+func mustProvider(t *testing.T, db *DB) Provider {
+	t.Helper()
+	p, err := db.CreateProvider("OpenRouter", "openrouter", "https://openrouter.ai/api/v1", "openrouter", []byte{1})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	return p
+}

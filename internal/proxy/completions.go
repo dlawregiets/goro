@@ -1,0 +1,197 @@
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+
+	"goro/internal/storage"
+)
+
+// upstreamTimeout bounds a whole non-streaming call.
+const upstreamTimeout = 60 * time.Second
+
+// chatRequest is the subset of the request body the proxy rewrites.
+type chatRequest struct {
+	Model         string `json:"model"`
+	Stream        bool   `json:"stream"`
+	StreamOptions *struct {
+		IncludeUsage bool `json:"include_usage"`
+	} `json:"stream_options"`
+}
+
+// chatCompletions resolves the alias, forwards the call upstream and audits it.
+func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	key := apiKeyFrom(r)
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "cannot read request body", "invalid_request_error", "")
+		return
+	}
+	var req chatRequest
+	if err := json.Unmarshal(body, &req); err != nil || req.Model == "" {
+		writeError(w, http.StatusBadRequest, "invalid JSON request body", "invalid_request_error", "")
+		return
+	}
+
+	model, provider, err := p.route(req.Model)
+	if errors.Is(err, storage.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "model "+req.Model+" not found", "invalid_request_error", "model_not_found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
+
+	upstreamBody, injected, err := p.rewriteBody(body, model, provider, req.Stream)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
+
+	if req.Stream {
+		p.stream(w, r, model, provider, upstreamBody, injected)
+		return
+	}
+
+	status, respBody, err := p.forward(r.Context(), model, provider, upstreamBody)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "upstream request failed", "server_error", "")
+		p.audit(key, model, usage{}, nil, start, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	u, _ := extractUsage(respBody)
+	prices, err := p.db.PricesAt(model.ID, start)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
+	p.audit(key, model, u, costOf(u, prices), start, status, "")
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(respBody)
+}
+
+// maxRequestBody bounds how much of a client request is buffered.
+const maxRequestBody = 32 << 20
+
+// route resolves an alias to its model and provider, rejecting disabled models.
+func (p *Proxy) route(alias string) (storage.Model, storage.Provider, error) {
+	model, err := p.db.ModelByAlias(alias)
+	if err != nil {
+		return storage.Model{}, storage.Provider{}, err
+	}
+	if !model.Enabled {
+		return storage.Model{}, storage.Provider{}, storage.ErrNotFound
+	}
+	provider, err := p.db.ProviderByID(model.ProviderID)
+	if err != nil {
+		return storage.Model{}, storage.Provider{}, err
+	}
+	return model, provider, nil
+}
+
+// rewriteBody swaps the alias for the upstream model id and applies
+// provider-specific routing fields.
+// injected reports whether Goro added stream_options itself.
+func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.Provider, stream bool) (out []byte, injected bool, err error) {
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, false, err
+	}
+	payload["model"] = model.UpstreamID
+
+	// Ask for usage on streams so the audit has token counts. A client that set
+	// stream_options itself keeps full control of the field.
+	if stream {
+		if _, ok := payload["stream_options"]; !ok {
+			payload["stream_options"] = map[string]any{"include_usage": true}
+			injected = true
+		}
+	}
+
+	if provider.Kind == "openrouter" && len(model.Allowlist) > 0 {
+		payload["provider"] = map[string]any{
+			"only":            model.Allowlist,
+			"allow_fallbacks": false,
+		}
+	}
+
+	out, err = json.Marshal(payload)
+	return out, injected, err
+}
+
+// forward performs a non-streaming upstream request and returns status and body.
+func (p *Proxy) forward(ctx context.Context, model storage.Model, provider storage.Provider, body []byte) (int, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
+	defer cancel()
+
+	resp, err := p.openUpstream(ctx, provider, body)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, respBody, nil
+}
+
+// openUpstream sends the request and returns the open response for the caller
+// to read or stream.
+func (p *Proxy) openUpstream(ctx context.Context, provider storage.Provider, body []byte) (*http.Response, error) {
+	apiKey, err := p.cipher.Open(provider.APIKeyEnc)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamURL(provider.BaseURL, "chat/completions"), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+string(apiKey))
+
+	return p.client.Do(req)
+}
+
+// priceAt returns the cost of a request using the price snapshot in effect at
+// start.
+func (p *Proxy) priceAt(modelID int64, start time.Time, u usage) *float64 {
+	prices, err := p.db.PricesAt(modelID, start)
+	if err != nil {
+		return nil
+	}
+	return costOf(u, prices)
+}
+
+// audit records one request, swallowing write errors: auditing must never
+// change the client-visible outcome.
+func (p *Proxy) audit(key storage.APIKey, model storage.Model, u usage, cost *float64, start time.Time, status int, errMsg string) {
+	_ = p.db.InsertRequest(storage.Request{
+		TS:              start,
+		UserID:          key.UserID,
+		APIKeyID:        key.ID,
+		ModelID:         model.ID,
+		Alias:           model.Alias,
+		UpstreamModel:   model.UpstreamID,
+		TokensIn:        u.In,
+		TokensOut:       u.Out,
+		TokensCacheRead: u.CacheRead,
+		Cost:            cost,
+		LatencyMS:       time.Since(start).Milliseconds(),
+		Status:          status,
+		Error:           errMsg,
+	})
+}

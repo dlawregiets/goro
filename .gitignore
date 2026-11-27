@@ -1,0 +1,12 @@
+# Goro runtime artifacts: the database holds every sealed upstream key and
+# key.pem is the TLS private key, so neither is ever committed.
+goro
+goro.db
+goro.db-shm
+goro.db-wal
+cert.pem
+key.pem
+
+# Editor and agent scratch
+*.swp
+.superpowers/

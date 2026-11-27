@@ -1,0 +1,142 @@
+// Command goro is the self-hosted LLM API proxy: one OpenAI-compatible endpoint
+// backed by admin-configured upstream providers.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"goro/internal/admin"
+	"goro/internal/crypto"
+	"goro/internal/proxy"
+	"goro/internal/storage"
+)
+
+func main() {
+	os.Exit(run())
+}
+
+// run wires the application and serves until interrupted. It returns the process
+// exit code.
+func run() int {
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		log.Printf("goro: %v", err)
+		return 1
+	}
+
+	app, err := newApp(cfg)
+	if err != nil {
+		log.Printf("goro: %v", err)
+		return 1
+	}
+	defer app.db.Close()
+
+	srv := &http.Server{
+		Addr:              cfg.listen,
+		Handler:           app.handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		// No WriteTimeout: streamed completions can run for a long time.
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() {
+		if cfg.httpLoopback {
+			log.Printf("goro: serving plain HTTP on http://%s (loopback only)", cfg.listen)
+			errCh <- srv.ListenAndServe()
+			return
+		}
+
+		cert, err := app.tlsConfig()
+		if err != nil {
+			errCh <- err
+			return
+		}
+		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		log.Printf("goro: serving HTTPS on https://%s", cfg.listen)
+		errCh <- srv.ListenAndServeTLS("", "")
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("goro: %v", err)
+			return 1
+		}
+	case <-ctx.Done():
+		log.Printf("goro: shutting down")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("goro: shutdown: %v", err)
+			return 1
+		}
+	}
+	return 0
+}
+
+// app holds the wired components.
+type app struct {
+	cfg    config
+	db     *storage.DB
+	cipher *crypto.Cipher
+	admin  *admin.Admin
+	proxy  *proxy.Proxy
+}
+
+// newApp opens storage, decrypts nothing yet, bootstraps the admin and builds the
+// handler tree.
+func newApp(cfg config) (*app, error) {
+	key, err := crypto.ParseMasterKey(cfg.masterKey)
+	if err != nil {
+		return nil, fmt.Errorf("%w (GORO_MASTER_KEY)", err)
+	}
+	cipher, err := crypto.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+
+	db, err := storage.Open(cfg.dbPath)
+	if err != nil {
+		return nil, err
+	}
+
+	ui := admin.New(db, cipher)
+	if err := ui.BootstrapAdmin(cfg.adminPW); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("bootstrap admin: %w", err)
+	}
+
+	return &app{cfg: cfg, db: db, cipher: cipher, admin: ui, proxy: proxy.New(db, cipher)}, nil
+}
+
+// handler mounts the client API and the UI on one tree.
+func (a *app) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", a.proxy.Handler())
+	mux.Handle("/", a.admin.Handler())
+	return mux
+}
+
+// tlsConfig returns the certificate to serve, using configured files when
+// present and the persisted self-signed pair otherwise.
+func (a *app) tlsConfig() (tls.Certificate, error) {
+	if a.cfg.tlsCert != "" {
+		return loadCert(a.cfg.tlsCert, a.cfg.tlsKey)
+	}
+	if a.cfg.certDir == "" {
+		return tls.Certificate{}, errors.New("no certificate directory configured")
+	}
+	return loadOrCreateCert(a.cfg.certDir)
+}

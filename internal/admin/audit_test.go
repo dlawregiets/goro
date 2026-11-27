@@ -1,0 +1,136 @@
+package admin
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"goro/internal/storage"
+)
+
+// seedRequests inserts audit rows for a user.
+func (f *fixture) seedRequests(t *testing.T, user storage.User, m storage.Model, n int, cost *float64) {
+	t.Helper()
+	for i := range n {
+		if err := f.db.InsertRequest(storage.Request{
+			TS:              time.Now().UTC().Add(-time.Duration(i) * time.Minute),
+			UserID:          user.ID,
+			APIKeyID:        1,
+			ModelID:         m.ID,
+			Alias:           m.Alias,
+			UpstreamModel:   m.UpstreamID,
+			TokensIn:        10,
+			TokensOut:       5,
+			TokensCacheRead: 2,
+			Cost:            cost,
+			LatencyMS:       100,
+			Status:          200,
+		}); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+}
+
+func TestAuditScopesRowsByUser(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	bob := f.addUser(t, "bob", "pw", "user")
+
+	p, err := f.db.CreateProvider("Up", "up", "http://127.0.0.1:1", "openai", []byte{1})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	cost := 0.001
+	f.seedRequests(t, admin, m, 2, &cost)
+	f.seedRequests(t, bob, m, 3, nil)
+
+	// bob sees only his own rows.
+	bobSession := f.login(t, "bob", "pw")
+	bobPage := f.body(t, f.get(t, "/audit", bobSession))
+	if got := strings.Count(bobPage, "up/model-a"); got != 3 {
+		t.Fatalf("bob's audit rows = %d, want 3", got)
+	}
+	if !strings.Contains(bobPage, "bob") {
+		t.Fatalf("bob's audit page lacks the user column: %s", bobPage)
+	}
+
+	adminSession := f.login(t, "admin", "pw")
+	adminPage := f.body(t, f.get(t, "/audit", adminSession))
+	if got := strings.Count(adminPage, "up/model-a"); got != 5 {
+		t.Fatalf("admin audit rows = %d, want 5 (all users)", got)
+	}
+	if !strings.Contains(adminPage, "bob") {
+		t.Fatalf("admin audit page lacks other users: %s", adminPage)
+	}
+}
+
+func TestAuditCostColumnBlankWhenUnknown(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	admin, _ := f.db.UserByUsername("admin")
+	p, err := f.db.CreateProvider("Up", "up", "http://127.0.0.1:1", "openai", []byte{1})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	f.seedRequests(t, admin, m, 1, nil)
+
+	page := f.body(t, f.get(t, "/audit", f.login(t, "admin", "pw")))
+	if strings.Contains(page, "$") {
+		t.Fatalf("audit page shows a cost for a row with unknown pricing: %s", page)
+	}
+}
+
+func TestDashboardRendersCharts(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	admin, _ := f.db.UserByUsername("admin")
+	p, err := f.db.CreateProvider("Up", "up", "http://127.0.0.1:1", "openai", []byte{1})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	f.seedRequests(t, admin, m, 2, nil)
+
+	session := f.login(t, "admin", "pw")
+	page := f.body(t, f.get(t, "/", session))
+	if !strings.Contains(page, "<svg") {
+		t.Fatalf("dashboard has no chart: %s", page)
+	}
+	// Tokens per day: 2 requests * 10 in = 20.
+	if !strings.Contains(page, "20") {
+		t.Fatalf("dashboard lacks token totals: %s", page)
+	}
+}
+
+func TestDashboardEmptyState(t *testing.T) {
+	f := newFixture(t)
+	if err := f.admin.BootstrapAdmin("pw"); err != nil {
+		t.Fatalf("BootstrapAdmin: %v", err)
+	}
+	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
+	if !strings.Contains(page, "<svg") {
+		t.Fatalf("dashboard with no traffic has no chart: %s", page)
+	}
+}
