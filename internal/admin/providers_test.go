@@ -578,3 +578,31 @@ func TestProviderOpenCodeCheckbox(t *testing.T) {
 		t.Fatal("unchecking the box did not clear the flag")
 	}
 }
+
+// TestSetModelAllowlistRedirectFlash covers the confirmation shown after saving
+// an allowlist: it used the "model-deleted" code, so the page claimed a delete.
+func TestSetModelAllowlistRedirectFlash(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+	f.admin.openRouterBase = upstream.URL
+	session, token := setupProviders(t, f)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	m, err := f.db.CreateModel(providers[0].ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp2 := f.post(t, "/admin/models/"+itoa(m.ID)+"/allowlist", url.Values{
+		"csrf_token": {token}, "allowlist": {"deepinfra"},
+	}, session)
+	resp2.Body.Close()
+	if got, want := resp2.Header.Get("Location"), "/admin/providers/"+itoa(providers[0].ID)+"/models?ok=allowlist-saved"; got != want {
+		t.Fatalf("Location = %q, want %q", got, want)
+	}
+}

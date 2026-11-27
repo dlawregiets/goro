@@ -185,7 +185,7 @@ func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the allowlist.")
 		return
 	}
-	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "model-deleted"), http.StatusSeeOther)
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "allowlist-saved"), http.StatusSeeOther)
 }
 
 // wantsOpenCodeSession reports whether the form asked for the OpenCode header.
