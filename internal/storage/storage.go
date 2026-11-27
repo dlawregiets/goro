@@ -7,9 +7,20 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+// timeLayout is fixed-width so timestamp strings sort chronologically in SQL.
+// RFC3339Nano drops trailing fractional zeros and therefore does not.
+const timeLayout = "2006-01-02T15:04:05.000000000Z"
+
+// formatTime encodes t for storage.
+func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
+
+// parseTime decodes a stored timestamp.
+func parseTime(s string) (time.Time, error) { return time.Parse(timeLayout, s) }
 
 // ErrNotFound is returned when a lookup matches no row.
 var ErrNotFound = errors.New("not found")

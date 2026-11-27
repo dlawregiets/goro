@@ -37,7 +37,7 @@ func (db *DB) CreateAPIKey(userID int64, name string) (APIKey, string, error) {
 
 	res, err := db.sql.Exec(
 		`INSERT INTO api_keys (user_id, name, key_hash, created_at) VALUES (?, ?, ?, ?)`,
-		userID, name, hashKey(plaintext), now.Format(time.RFC3339Nano))
+		userID, name, hashKey(plaintext), formatTime(now))
 	if err != nil {
 		return APIKey{}, "", fmt.Errorf("create api key: %w", err)
 	}
@@ -65,11 +65,11 @@ func (db *DB) LookupAPIKey(plaintext string) (APIKey, error) {
 	if err != nil {
 		return APIKey{}, err
 	}
-	if k.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
+	if k.CreatedAt, err = parseTime(createdAt); err != nil {
 		return APIKey{}, err
 	}
 	if revokedAt.Valid {
-		t, err := time.Parse(time.RFC3339Nano, revokedAt.String)
+		t, err := parseTime(revokedAt.String)
 		if err != nil {
 			return APIKey{}, err
 		}
@@ -104,11 +104,11 @@ func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
 		if err := rows.Scan(&k.ID, &k.UserID, &k.Name, &createdAt, &revokedAt); err != nil {
 			return nil, err
 		}
-		if k.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
+		if k.CreatedAt, err = parseTime(createdAt); err != nil {
 			return nil, err
 		}
 		if revokedAt.Valid {
-			t, err := time.Parse(time.RFC3339Nano, revokedAt.String)
+			t, err := parseTime(revokedAt.String)
 			if err != nil {
 				return nil, err
 			}
@@ -123,7 +123,7 @@ func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
 func (db *DB) RevokeAPIKey(id int64) error {
 	res, err := db.sql.Exec(
 		`UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`,
-		time.Now().UTC().Format(time.RFC3339Nano), id)
+		formatTime(time.Now().UTC()), id)
 	if err != nil {
 		return err
 	}

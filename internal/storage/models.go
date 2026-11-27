@@ -119,7 +119,7 @@ func (db *DB) SavePrices(modelID int64, p Prices) error {
 	}
 	_, err = db.sql.Exec(
 		`INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read) VALUES (?, ?, ?, ?, ?)`,
-		modelID, time.Now().UTC().Format(time.RFC3339Nano), p.Prompt, p.Completion, p.CacheRead)
+		modelID, formatTime(time.Now().UTC()), p.Prompt, p.Completion, p.CacheRead)
 	return err
 }
 
@@ -129,7 +129,7 @@ func (db *DB) PricesAt(modelID int64, ts time.Time) (Prices, error) {
 	err := db.sql.QueryRow(
 		`SELECT prompt, completion, cache_read FROM price_snapshots
 		 WHERE model_id = ? AND ts <= ? ORDER BY ts DESC LIMIT 1`,
-		modelID, ts.UTC().Format(time.RFC3339Nano)).Scan(&p.Prompt, &p.Completion, &p.CacheRead)
+		modelID, formatTime(ts)).Scan(&p.Prompt, &p.Completion, &p.CacheRead)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Prices{}, nil
 	}
