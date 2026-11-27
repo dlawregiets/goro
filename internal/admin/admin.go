@@ -10,11 +10,15 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"goro/internal/crypto"
 	"goro/internal/storage"
 )
+
+// defaultOpenRouterBase is OpenRouter's public API root.
+const defaultOpenRouterBase = "https://openrouter.ai/api/v1"
 
 // sessionCookie is the UI session cookie name.
 const sessionCookie = "goro_session"
@@ -31,6 +35,10 @@ type Admin struct {
 	cipher    *crypto.Cipher
 	templates *template.Template
 	csrfKey   []byte // per-process HMAC key for CSRF tokens
+
+	// openRouterBase is the API root used for per-model endpoint lookups.
+	// Tests point it at a fake upstream.
+	openRouterBase string
 }
 
 // New builds the admin UI.
@@ -40,10 +48,13 @@ func New(db *storage.DB, c *crypto.Cipher) *Admin {
 		panic("admin: cannot read random bytes: " + err.Error())
 	}
 	return &Admin{
-		db:        db,
-		cipher:    c,
-		templates: template.Must(template.ParseFS(templateFS, "templates/*.html")),
-		csrfKey:   csrfKey,
+		db:     db,
+		cipher: c,
+		templates: template.Must(template.New("goro").
+			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt}).
+			ParseFS(templateFS, "templates/*.html")),
+		csrfKey:        csrfKey,
+		openRouterBase: defaultOpenRouterBase,
 	}
 }
 
@@ -69,6 +80,14 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("GET /admin/users", a.requireAdmin(http.HandlerFunc(a.usersPage)))
 	mux.Handle("POST /admin/users", a.requireAdmin(http.HandlerFunc(a.createUser)))
 	mux.Handle("POST /admin/users/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteUser)))
+
+	mux.Handle("GET /admin/providers", a.requireAdmin(http.HandlerFunc(a.providersPage)))
+	mux.Handle("POST /admin/providers", a.requireAdmin(http.HandlerFunc(a.createProvider)))
+	mux.Handle("POST /admin/providers/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteProvider)))
+	mux.Handle("GET /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.providerModelsPage)))
+	mux.Handle("POST /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.createModel)))
+	mux.Handle("POST /admin/models/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleModel)))
+	mux.Handle("POST /admin/models/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteModel)))
 	return mux
 }
 
@@ -82,6 +101,29 @@ func (a *Admin) csrfToken(sessionToken string) string {
 // validCSRF reports whether the posted token belongs to this session.
 func (a *Admin) validCSRF(r *http.Request, sessionToken string) bool {
 	return hmac.Equal([]byte(r.PostFormValue("csrf_token")), []byte(a.csrfToken(sessionToken)))
+}
+
+// mtok formats a per-token price as a per-million-token figure, trimming float
+// noise to six significant digits.
+func mtok(perToken float64) string {
+	return strconv.FormatFloat(perToken*1e6, 'g', 6, 64)
+}
+
+// tpsfmt formats an optional throughput figure, empty when unknown.
+func tpsfmt(throughput *float64) string {
+	if throughput == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*throughput, 'f', 1, 64)
+}
+
+// tail returns the last "/" segment of an upstream model id.
+func tail(modelID string) string {
+	_, after, found := strings.CutLast(modelID, "/")
+	if !found {
+		return modelID
+	}
+	return after
 }
 
 // viewData is the base data every template receives.

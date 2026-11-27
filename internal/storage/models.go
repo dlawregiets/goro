@@ -51,6 +51,12 @@ func (db *DB) ModelByAlias(alias string) (Model, error) {
 		alias))
 }
 
+// ModelByID looks a model up by id.
+func (db *DB) ModelByID(id int64) (Model, error) {
+	return scanModel(db.sql.QueryRow(
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist FROM models WHERE id = ?`, id))
+}
+
 // ListModels returns all models, or only enabled ones.
 func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
 	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist FROM models`

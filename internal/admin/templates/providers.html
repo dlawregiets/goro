@@ -1,0 +1,45 @@
+{{define "providers.html"}}{{template "header" .}}
+<h1>Providers</h1>
+
+<div class="card">
+  <form class="row" method="post" action="/admin/providers">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div><label for="name">Name</label><input id="name" name="name" type="text" placeholder="OpenRouter" required></div>
+    <div><label for="slug">Slug</label><input id="slug" name="slug" type="text" placeholder="openrouter" required></div>
+    <div><label for="base_url">Base URL</label><input id="base_url" name="base_url" type="url" size="34" placeholder="https://openrouter.ai/api/v1" required></div>
+    <div><label for="kind">Kind</label>
+      <select id="kind" name="kind">
+        <option value="openai">openai</option>
+        <option value="openrouter">openrouter</option>
+      </select>
+    </div>
+    <div><label for="api_key">API key</label><input id="api_key" name="api_key" type="password" required></div>
+    <button type="submit">Add provider</button>
+  </form>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+</div>
+
+<table>
+  <thead><tr><th>Name</th><th>Slug</th><th>Base URL</th><th>Kind</th><th>Models</th><th></th></tr></thead>
+  <tbody>
+  {{range .Data.Providers}}
+    <tr>
+      <td>{{.Name}}</td>
+      <td><code>{{.Slug}}</code></td>
+      <td class="muted">{{.BaseURL}}</td>
+      <td>{{.Kind}}</td>
+      <td>{{.Models}}</td>
+      <td>
+        <a href="/admin/providers/{{.ID}}/models">Models</a>
+        <form class="inline" method="post" action="/admin/providers/{{.ID}}/delete">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button class="danger" type="submit">Delete</button>
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="6" class="muted">No providers yet. Add one above.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{template "footer" .}}{{end}}
