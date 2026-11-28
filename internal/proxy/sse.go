@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -63,8 +64,10 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 		}
 		if err != nil {
 			// A transport failure mid-stream is worth a line in the log: the
-			// client sees the response end normally.
-			if !errors.Is(err, io.EOF) {
+			// client sees the response end normally. A canceled request is the
+			// client hanging up, which happens on every user cancel or reconnect
+			// and is not goro's business.
+			if !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
 				log.Printf("goro: upstream stream ended early: %v", err)
 			}
 			break

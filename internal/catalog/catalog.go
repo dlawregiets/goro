@@ -62,6 +62,32 @@ func parsePrice(s string) float64 {
 	return f
 }
 
+// costPerMillion mirrors the models.dev pricing block that gateways such as
+// OpenCode publish. Its prices are in dollars per million tokens, unlike
+// OpenRouter's per-token strings.
+type costPerMillion struct {
+	Text struct {
+		Input struct {
+			Price float64 `json:"price"`
+			Cache struct {
+				Read float64 `json:"read"`
+			} `json:"cache"`
+		} `json:"input"`
+		Output struct {
+			Price float64 `json:"price"`
+		} `json:"output"`
+	} `json:"text"`
+}
+
+func (c costPerMillion) prices() storage.Prices {
+	const million = 1e6
+	return storage.Prices{
+		Prompt:     c.Text.Input.Price / million,
+		Completion: c.Text.Output.Price / million,
+		CacheRead:  c.Text.Input.Cache.Read / million,
+	}
+}
+
 // firstNonZero returns the first positive count, so an upstream may report its
 // limits under any of the names in use in the wild.
 func firstNonZero(counts ...int) int {
@@ -81,13 +107,14 @@ func firstNonZero(counts ...int) int {
 func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, error) {
 	var payload struct {
 		Data []struct {
-			ID              string       `json:"id"`
-			ContextLength   int          `json:"context_length"`
-			ContextWindow   int          `json:"context_window"`
-			MaxOutputTokens int          `json:"max_output_tokens"`
-			MaxCompletion   int          `json:"max_completion_tokens"`
-			MaxTokens       int          `json:"max_tokens"`
-			Pricing         priceStrings `json:"pricing"`
+			ID              string         `json:"id"`
+			ContextLength   int            `json:"context_length"`
+			ContextWindow   int            `json:"context_window"`
+			MaxOutputTokens int            `json:"max_output_tokens"`
+			MaxCompletion   int            `json:"max_completion_tokens"`
+			MaxTokens       int            `json:"max_tokens"`
+			Pricing         priceStrings   `json:"pricing"`
+			Cost            costPerMillion `json:"cost"`
 			Limit           struct {
 				Context int `json:"context"`
 				Output  int `json:"output"`
@@ -104,9 +131,15 @@ func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, e
 
 	models := make([]UpstreamModel, 0, len(payload.Data))
 	for _, m := range payload.Data {
+		// OpenRouter publishes per-token strings under pricing; models.dev-shaped
+		// gateways publish per-million numbers under cost.
+		prices := m.Pricing.prices()
+		if prices == (storage.Prices{}) {
+			prices = m.Cost.prices()
+		}
 		models = append(models, UpstreamModel{
 			ID:              m.ID,
-			Prices:          m.Pricing.prices(),
+			Prices:          prices,
 			ContextLength:   firstNonZero(m.ContextLength, m.ContextWindow, m.Limit.Context),
 			MaxOutputTokens: firstNonZero(m.MaxOutputTokens, m.MaxCompletion, m.TopProvider.MaxCompletionTokens, m.Limit.Output, m.MaxTokens),
 		})

@@ -68,6 +68,27 @@ func TestListModelsPlainOpenAI(t *testing.T) {
 	}
 }
 
+// TestListModelsModelsDevCost covers the pricing shape gateways such as
+// OpenCode publish: dollars per million tokens under cost.text.
+func TestListModelsModelsDevCost(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"glm-5.3","object":"model","limit":{"context":1000000,"output":131072},
+			 "cost":{"text":{"input":{"price":1.4,"cache":{"read":0.26}},"output":{"price":4.4}}}}
+		]}`))
+	}))
+	defer srv.Close()
+
+	models, err := ListModels(t.Context(), srv.URL, "")
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	want := storage.Prices{Prompt: 1.4e-6, Completion: 4.4e-6, CacheRead: 2.6e-7}
+	if len(models) != 1 || models[0].Prices != want {
+		t.Fatalf("prices = %+v, want %+v", models[0].Prices, want)
+	}
+}
+
 // TestListModelsDeepSeekShape covers DeepSeek, which names its limits
 // context_window and max_output_tokens (per the List Models API reference).
 func TestListModelsDeepSeekShape(t *testing.T) {
