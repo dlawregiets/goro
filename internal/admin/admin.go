@@ -47,7 +47,7 @@ func New(db *storage.DB, c *crypto.Cipher) *Admin {
 		db:     db,
 		cipher: c,
 		templates: template.Must(template.New("goro").
-			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt}).
+			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt, "comma": comma}).
 			ParseFS(templateFS, "templates/*.html")),
 		openRouterBase: defaultOpenRouterBase,
 	}
@@ -113,6 +113,19 @@ func (a *Admin) validCSRF(r *http.Request, sessionToken string) bool {
 // noise to six significant digits.
 func mtok(perToken float64) string {
 	return strconv.FormatFloat(perToken*1e6, 'g', 6, 64)
+}
+
+// comma groups a count in thousands so long token totals stay readable.
+func comma(n int) string {
+	digits := strconv.Itoa(n)
+	sign := ""
+	if strings.HasPrefix(digits, "-") {
+		sign, digits = "-", digits[1:]
+	}
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return sign + digits
 }
 
 // tpsfmt formats an optional throughput figure, empty when unknown.

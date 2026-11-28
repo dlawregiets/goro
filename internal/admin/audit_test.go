@@ -118,6 +118,37 @@ func TestDashboardRendersCharts(t *testing.T) {
 	}
 }
 
+// TestDashboardGroupsThousands keeps long token totals readable.
+func TestDashboardGroupsThousands(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	admin, _ := f.db.UserByUsername("admin")
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	// seedRequests writes 15 tokens each, so 67 requests make 1005.
+	f.seedRequests(t, admin, m, 67, nil)
+
+	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
+	if !strings.Contains(page, "<strong>1,005</strong>") {
+		t.Fatalf("dashboard token total is not grouped: %s", page)
+	}
+}
+
+func TestComma(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 7: "7", 999: "999", 1000: "1,000",
+		1234567: "1,234,567", -1234: "-1,234"} {
+		if got := comma(n); got != want {
+			t.Errorf("comma(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
 func TestDashboardEmptyState(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
