@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
@@ -115,9 +116,18 @@ func mtok(perToken float64) string {
 	return strconv.FormatFloat(perToken*1e6, 'g', 6, 64)
 }
 
-// comma groups a count in thousands so long token totals stay readable.
-func comma(n int) string {
-	digits := strconv.Itoa(n)
+// comma groups a count in thousands so long token totals stay readable. It
+// takes any so the same helper serves the int and int64 counters in templates.
+func comma(v any) string {
+	var digits string
+	switch n := v.(type) {
+	case int:
+		digits = strconv.Itoa(n)
+	case int64:
+		digits = strconv.FormatInt(n, 10)
+	default:
+		return fmt.Sprint(v)
+	}
 	sign := ""
 	if strings.HasPrefix(digits, "-") {
 		sign, digits = "-", digits[1:]

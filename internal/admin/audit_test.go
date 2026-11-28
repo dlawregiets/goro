@@ -140,11 +140,41 @@ func TestDashboardGroupsThousands(t *testing.T) {
 	}
 }
 
+// TestAuditGroupsThousands covers the usage table's token columns.
+func TestAuditGroupsThousands(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	admin, _ := f.db.UserByUsername("admin")
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.InsertRequest(storage.Request{
+		TS: time.Now().UTC(), UserID: admin.ID, APIKeyID: 1, ModelID: m.ID,
+		Alias: m.Alias, UpstreamModel: m.UpstreamID,
+		TokensIn: 1234567, TokensOut: 8901, TokensCacheRead: 234, LatencyMS: 12345, Status: 200,
+	}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
+
+	page := f.body(t, f.get(t, "/audit", f.login(t, "admin", "pw")))
+	if !strings.Contains(page, "1,234,567 / 8,901 / 234") {
+		t.Fatalf("audit token columns are not grouped: %s", page)
+	}
+	if !strings.Contains(page, "12,345") {
+		t.Fatalf("audit latency is not grouped: %s", page)
+	}
+}
+
 func TestComma(t *testing.T) {
-	for n, want := range map[int]string{0: "0", 7: "7", 999: "999", 1000: "1,000",
-		1234567: "1,234,567", -1234: "-1,234"} {
+	for n, want := range map[any]string{0: "0", 7: "7", 999: "999", 1000: "1,000",
+		1234567: "1,234,567", -1234: "-1,234", int64(9876543210): "9,876,543,210"} {
 		if got := comma(n); got != want {
-			t.Errorf("comma(%d) = %q, want %q", n, got, want)
+			t.Errorf("comma(%v) = %q, want %q", n, got, want)
 		}
 	}
 }

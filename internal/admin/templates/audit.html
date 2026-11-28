@@ -25,9 +25,9 @@
       <td class="muted">{{.TS.Format "2006-01-02 15:04"}}</td>
       <td>{{.Username}}</td>
       <td><code>{{.Alias}}</code></td>
-      <td class="num">{{.TokensIn}} / {{.TokensOut}} / {{.TokensCacheRead}}</td>
+      <td class="num">{{comma .TokensIn}} / {{comma .TokensOut}} / {{comma .TokensCacheRead}}</td>
       <td class="num">{{if .CostText}}{{.CostText}}{{end}}</td>
-      <td class="num muted hide-sm">{{.LatencyMS}}</td>
+      <td class="num muted hide-sm">{{comma .LatencyMS}}</td>
       <td>{{if eq .Status 200}}<span class="ok">{{.Status}}</span>{{else}}<span class="error">{{.Status}}</span>{{end}}</td>
     </tr>
   {{else}}
