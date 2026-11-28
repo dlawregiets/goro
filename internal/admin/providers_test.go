@@ -28,6 +28,7 @@ func catalogServer(t *testing.T) *httptest.Server {
 		case r.URL.Path == "/models":
 			_, _ = io.WriteString(w, `{"data":[
 				{"id":"deepseek/deepseek-chat","context_length":163840,
+				 "top_provider":{"context_length":163840,"max_completion_tokens":8192},
 				 "pricing":{"prompt":"0.000000256","completion":"0.000000712","input_cache_read":"0.0000000256"}}
 			]}`)
 		case strings.HasPrefix(r.URL.Path, "/models/") && strings.HasSuffix(r.URL.Path, "/endpoints"):
@@ -200,20 +201,20 @@ func TestCreateModelSavesAliasAndPrices(t *testing.T) {
 	if prices.Prompt != 0.000000256 || prices.Completion != 0.000000712 {
 		t.Fatalf("prices = %+v, want the catalog snapshot", prices)
 	}
-	if m.ContextLength != 163840 {
-		t.Fatalf("context length = %d, want 163840 from the catalog", m.ContextLength)
+	if m.ContextLength != 163840 || m.MaxOutputTokens != 8192 {
+		t.Fatalf("limits = %d/%d, want 163840/8192 from the catalog", m.ContextLength, m.MaxOutputTokens)
 	}
 
 	// Re-rendering the page refreshes the context window from the catalog.
-	if err := f.db.SetModelContextLength(m.ID, 0); err != nil {
-		t.Fatalf("SetModelContextLength: %v", err)
+	if err := f.db.SetModelLimits(m.ID, 0, 0); err != nil {
+		t.Fatalf("SetModelLimits: %v", err)
 	}
 	f.body(t, f.get(t, "/admin/providers/"+id+"/models", session))
 	if m, err = f.db.ModelByAlias("openrouter/deepseek"); err != nil {
 		t.Fatalf("ModelByAlias: %v", err)
 	}
-	if m.ContextLength != 163840 {
-		t.Fatalf("context length after refresh = %d, want 163840", m.ContextLength)
+	if m.ContextLength != 163840 || m.MaxOutputTokens != 8192 {
+		t.Fatalf("limits after refresh = %d/%d, want 163840/8192", m.ContextLength, m.MaxOutputTokens)
 	}
 
 	// A duplicate alias is rejected.

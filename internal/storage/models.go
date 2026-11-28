@@ -27,6 +27,10 @@ type Model struct {
 	// ContextLength is the upstream's advertised context window in tokens, 0
 	// when the upstream does not report one.
 	ContextLength int
+
+	// MaxOutputTokens is the upstream's completion cap in tokens, 0 when it
+	// does not report one.
+	MaxOutputTokens int
 }
 
 // CreateModel exposes an upstream model under a client-facing alias.
@@ -51,19 +55,19 @@ func (db *DB) CreateModel(providerID int64, upstreamID, alias string, allowlist 
 // ModelByAlias resolves a client-facing alias.
 func (db *DB) ModelByAlias(alias string) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length FROM models WHERE alias = ?`,
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens FROM models WHERE alias = ?`,
 		alias))
 }
 
 // ModelByID looks a model up by id.
 func (db *DB) ModelByID(id int64) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length FROM models WHERE id = ?`, id))
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens FROM models WHERE id = ?`, id))
 }
 
 // ListModels returns all models, or only enabled ones.
 func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
-	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length FROM models`
+	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens FROM models`
 	if enabledOnly {
 		query += ` WHERE enabled = 1`
 	}
@@ -86,9 +90,11 @@ func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
 	return models, rows.Err()
 }
 
-// SetModelContextLength records the context window the upstream advertises.
-func (db *DB) SetModelContextLength(id int64, tokens int) error {
-	res, err := db.sql.Exec(`UPDATE models SET context_length = ? WHERE id = ?`, tokens, id)
+// SetModelLimits records the context window and completion cap the upstream
+// advertises. Both are best-effort metadata for clients, not routing inputs.
+func (db *DB) SetModelLimits(id int64, contextLength, maxOutputTokens int) error {
+	res, err := db.sql.Exec(`UPDATE models SET context_length = ?, max_output_tokens = ? WHERE id = ?`,
+		contextLength, maxOutputTokens, id)
 	if err != nil {
 		return err
 	}
@@ -175,7 +181,8 @@ func scanModel(s rowScanner) (Model, error) {
 		m         Model
 		allowlist sql.NullString
 	)
-	err := s.Scan(&m.ID, &m.ProviderID, &m.UpstreamID, &m.Alias, &m.Enabled, &allowlist, &m.ContextLength)
+	err := s.Scan(&m.ID, &m.ProviderID, &m.UpstreamID, &m.Alias, &m.Enabled, &allowlist,
+		&m.ContextLength, &m.MaxOutputTokens)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Model{}, ErrNotFound
 	}

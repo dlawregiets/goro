@@ -19,6 +19,7 @@ func TestListModelsOpenRouter(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[
 			{"id":"deepseek/deepseek-chat","name":"DeepSeek V3","context_length":163840,
+			 "top_provider":{"context_length":163840,"max_completion_tokens":128000},
 			 "pricing":{"prompt":"0.000000256","completion":"0.000000712","input_cache_read":"0.0000000256"}},
 			{"id":"free/model","context_length":8192}
 		]}`))
@@ -34,7 +35,7 @@ func TestListModelsOpenRouter(t *testing.T) {
 	}
 
 	got := models[0]
-	if got.ID != "deepseek/deepseek-chat" || got.ContextLength != 163840 {
+	if got.ID != "deepseek/deepseek-chat" || got.ContextLength != 163840 || got.MaxOutputTokens != 128000 {
 		t.Fatalf("model = %+v", got)
 	}
 	want := storage.Prices{Prompt: 0.000000256, Completion: 0.000000712, CacheRead: 0.0000000256}
@@ -43,6 +44,9 @@ func TestListModelsOpenRouter(t *testing.T) {
 	}
 	if models[1].Prices != (storage.Prices{}) {
 		t.Fatalf("model without pricing = %+v, want zero prices", models[1].Prices)
+	}
+	if models[1].MaxOutputTokens != 0 {
+		t.Fatalf("model without top_provider = %d output tokens, want 0", models[1].MaxOutputTokens)
 	}
 }
 

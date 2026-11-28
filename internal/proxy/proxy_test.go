@@ -179,8 +179,8 @@ func TestModelsListsEnabledAliases(t *testing.T) {
 func TestModelsReportContextLength(t *testing.T) {
 	f := newFixture(t)
 	known := f.addModel(t, "openrouter/big", true)
-	if err := f.db.SetModelContextLength(known.ID, 1_048_576); err != nil {
-		t.Fatalf("SetModelContextLength: %v", err)
+	if err := f.db.SetModelLimits(known.ID, 1_048_576, 32768); err != nil {
+		t.Fatalf("SetModelLimits: %v", err)
 	}
 	f.addModel(t, "openrouter/unknown", true)
 
@@ -194,6 +194,7 @@ func TestModelsReportContextLength(t *testing.T) {
 		Data []struct {
 			ID            string `json:"id"`
 			ContextLength *int   `json:"context_length"`
+			MaxTokens     *int   `json:"max_tokens"`
 		} `json:"data"`
 	}
 	if err := json.UnmarshalRead(resp.Body, &body); err != nil {
@@ -201,13 +202,21 @@ func TestModelsReportContextLength(t *testing.T) {
 	}
 
 	got := map[string]*int{}
+	maxTokens := map[string]*int{}
 	for _, m := range body.Data {
 		got[m.ID] = m.ContextLength
+		maxTokens[m.ID] = m.MaxTokens
 	}
 	if n := got["openrouter/big"]; n == nil || *n != 1_048_576 {
 		t.Fatalf("openrouter/big context_length = %v, want 1048576", n)
 	}
+	if n := maxTokens["openrouter/big"]; n == nil || *n != 32768 {
+		t.Fatalf("openrouter/big max_tokens = %v, want 32768", n)
+	}
 	if n := got["openrouter/unknown"]; n != nil {
 		t.Fatalf("openrouter/unknown context_length = %d, want the field omitted", *n)
+	}
+	if n := maxTokens["openrouter/unknown"]; n != nil {
+		t.Fatalf("openrouter/unknown max_tokens = %d, want the field omitted", *n)
 	}
 }

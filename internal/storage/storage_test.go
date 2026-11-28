@@ -39,10 +39,10 @@ func TestOpenCreatesSchema(t *testing.T) {
 	}
 }
 
-// TestMigrateAddsModelContextLength covers upgrading a database created before
-// models recorded context_length: schema.sql only creates missing tables, so
-// without the ALTER every model read fails on the old file.
-func TestMigrateAddsModelContextLength(t *testing.T) {
+// TestMigrateAddsModelLimits covers upgrading a database created before models
+// recorded their context window and completion cap: schema.sql only creates
+// missing tables, so without the ALTERs every model read fails on the old file.
+func TestMigrateAddsModelLimits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 
 	old, err := sql.Open("sqlite", "file:"+path)
@@ -76,7 +76,8 @@ func TestMigrateAddsModelContextLength(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListModels: %v", err)
 	}
-	if len(models) != 1 || models[0].Alias != "old/alias" || models[0].ContextLength != 0 {
-		t.Fatalf("models = %+v, want the old row with no context length", models)
+	if len(models) != 1 || models[0].Alias != "old/alias" ||
+		models[0].ContextLength != 0 || models[0].MaxOutputTokens != 0 {
+		t.Fatalf("models = %+v, want the old row with no recorded limits", models)
 	}
 }

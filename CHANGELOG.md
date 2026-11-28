@@ -11,15 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `goro -version`, which prints the release version. The release build stamps
   it; a source build says `dev`.
-- `/v1/models` reports each alias's `context_length`, taken from the upstream
-  catalog. Clients that size their context window from it (Pi, OpenRouter-shaped
-  harnesses) no longer fall back to a 128k default for a 1M-token model.
+- `/v1/models` reports each alias's `context_length` and `max_tokens`, taken
+  from the upstream catalog. Clients that size their context window from them
+  (Pi, OpenRouter-shaped harnesses) no longer fall back to a 128k window and a
+  16k output cap for a 1M-token model.
 
 ### Changed
 
-- The admin models page now stores the upstream context window alongside the
-  pricing snapshot, so an already-exposed model picks it up the next time that
-  page loads. Existing databases gain the column on startup.
+- The admin models page now stores both limits alongside the pricing snapshot,
+  so an already-exposed model picks them up the next time that page loads.
+  Existing databases gain the columns on startup.
 
 ## [0.1.0] - 2026-11-26
 

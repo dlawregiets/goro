@@ -19,9 +19,10 @@ const timeout = 15 * time.Second
 
 // UpstreamModel is one model offered by an upstream provider.
 type UpstreamModel struct {
-	ID            string
-	Prices        storage.Prices
-	ContextLength int
+	ID              string
+	Prices          storage.Prices
+	ContextLength   int
+	MaxOutputTokens int
 }
 
 // Endpoint is one upstream serving a specific OpenRouter model.
@@ -65,9 +66,14 @@ func parsePrice(s string) float64 {
 func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, error) {
 	var payload struct {
 		Data []struct {
-			ID            string       `json:"id"`
-			ContextLength int          `json:"context_length"`
-			Pricing       priceStrings `json:"pricing"`
+			ID              string       `json:"id"`
+			ContextLength   int          `json:"context_length"`
+			MaxOutputTokens int          `json:"max_completion_tokens"`
+			Pricing         priceStrings `json:"pricing"`
+			// OpenRouter puts the completion cap on the top provider.
+			TopProvider struct {
+				MaxCompletionTokens int `json:"max_completion_tokens"`
+			} `json:"top_provider"`
 		} `json:"data"`
 	}
 	if err := getJSON(ctx, strings.TrimSuffix(baseURL, "/")+"/models", apiKey, &payload); err != nil {
@@ -76,10 +82,15 @@ func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, e
 
 	models := make([]UpstreamModel, 0, len(payload.Data))
 	for _, m := range payload.Data {
+		maxOutput := m.MaxOutputTokens
+		if maxOutput == 0 {
+			maxOutput = m.TopProvider.MaxCompletionTokens
+		}
 		models = append(models, UpstreamModel{
-			ID:            m.ID,
-			Prices:        m.Pricing.prices(),
-			ContextLength: m.ContextLength,
+			ID:              m.ID,
+			Prices:          m.Pricing.prices(),
+			ContextLength:   m.ContextLength,
+			MaxOutputTokens: maxOutput,
 		})
 	}
 	return models, nil

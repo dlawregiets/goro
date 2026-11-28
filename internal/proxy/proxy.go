@@ -84,16 +84,18 @@ func (p *Proxy) listModels(w http.ResponseWriter, r *http.Request) {
 		ID      string `json:"id"`
 		Object  string `json:"object"`
 		OwnedBy string `json:"owned_by"`
-		// ContextLength is 0 when the upstream advertises none; omitting the
-		// field lets clients fall back to their own default.
+		// ContextLength and MaxTokens are 0 when the upstream advertises
+		// none; omitting them lets clients fall back to their own default.
 		ContextLength int `json:"context_length,omitzero"`
+		MaxTokens     int `json:"max_tokens,omitzero"`
 	}
 	out := struct {
 		Object string  `json:"object"`
 		Data   []model `json:"data"`
 	}{Object: "list", Data: make([]model, 0, len(models))}
 	for _, m := range models {
-		out.Data = append(out.Data, model{ID: m.Alias, Object: "model", OwnedBy: "goro", ContextLength: m.ContextLength})
+		out.Data = append(out.Data, model{ID: m.Alias, Object: "model", OwnedBy: "goro",
+			ContextLength: m.ContextLength, MaxTokens: m.MaxOutputTokens})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

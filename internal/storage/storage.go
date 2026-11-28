@@ -102,7 +102,18 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
-	_, err = conn.Exec(`PRAGMA user_version = 3`)
+	hasMaxOutput, err := columnExists(conn, "models", "max_output_tokens")
+	if err != nil {
+		return err
+	}
+	if !hasMaxOutput {
+		if _, err := conn.Exec(
+			`ALTER TABLE models ADD COLUMN max_output_tokens INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
+	_, err = conn.Exec(`PRAGMA user_version = 4`)
 	return err
 }
 

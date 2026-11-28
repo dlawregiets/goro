@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS models (
 	alias       TEXT NOT NULL UNIQUE,
 	enabled     INTEGER NOT NULL DEFAULT 1,
 	allowlist   TEXT,
-	context_length INTEGER NOT NULL DEFAULT 0
+	context_length INTEGER NOT NULL DEFAULT 0,
+	max_output_tokens INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS price_snapshots (

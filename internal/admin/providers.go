@@ -322,11 +322,14 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 	})
 }
 
-// refreshPrices records a new price snapshot for any exposed model whose
-// refreshCatalog records the upstream pricing and context window of every
-// exposed model. SavePrices is a no-op when nothing changed, so this keeps the
-// audit trail current without writing duplicates. Context length rides along
-// here because it is the only place goro sees the upstream's model list.
+// refreshCatalog records the upstream pricing and token limits of every exposed
+// model. SavePrices is a no-op when nothing changed, so this keeps the audit
+// trail current without writing duplicates. The limits ride along here because
+// this is the only place goro sees the upstream's model list.
+//
+// shortcut: these are the model-level figures, which can exceed what a pinned
+// allowlist endpoint accepts (endpoints differ); go per-endpoint if a harness
+// ever needs an exact number.
 func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.UpstreamModel) {
 	for _, m := range exposed {
 		for _, u := range upstream {
@@ -336,9 +339,9 @@ func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.Upstr
 			if err := a.db.SavePrices(m.ID, u.Prices); err != nil {
 				log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
 			}
-			if m.ContextLength != u.ContextLength {
-				if err := a.db.SetModelContextLength(m.ID, u.ContextLength); err != nil {
-					log.Printf("goro: refresh context length for %s: %v", m.Alias, err)
+			if m.ContextLength != u.ContextLength || m.MaxOutputTokens != u.MaxOutputTokens {
+				if err := a.db.SetModelLimits(m.ID, u.ContextLength, u.MaxOutputTokens); err != nil {
+					log.Printf("goro: refresh limits for %s: %v", m.Alias, err)
 				}
 			}
 			break
@@ -386,8 +389,8 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 				if err := a.db.SavePrices(model.ID, models[i].Prices); err != nil {
 					log.Printf("goro: save prices for %s: %v", alias, err)
 				}
-				if err := a.db.SetModelContextLength(model.ID, models[i].ContextLength); err != nil {
-					log.Printf("goro: save context length for %s: %v", alias, err)
+				if err := a.db.SetModelLimits(model.ID, models[i].ContextLength, models[i].MaxOutputTokens); err != nil {
+					log.Printf("goro: save limits for %s: %v", alias, err)
 				}
 			}
 		}
