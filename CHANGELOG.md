@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `goro -version`, which prints the release version. The release build stamps
   it; a source build says `dev`.
+- Prices are also read from the models.dev-shaped `cost` block that gateways
+  such as OpenCode publish (dollars per million tokens), so their requests
+  finally land a cost in the audit trail.
 - `/v1/models` reports each alias's `context_length` and `max_tokens`, taken
   from the upstream catalog, whether it names its limits OpenRouter-style
   (`context_length`), DeepSeek-style (`context_window`) or models.dev-style
