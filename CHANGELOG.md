@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `goro -version`, which prints the release version. The release build stamps
+  it; a source build says `dev`.
+
 ## [0.1.0] - 2026-11-26
 
 First public release.

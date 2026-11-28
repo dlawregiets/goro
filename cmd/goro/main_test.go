@@ -492,3 +492,37 @@ func TestLoadOrCreateCertRegeneratesWhenKeyIsMissing(t *testing.T) {
 		t.Fatalf("key not regenerated: %v", err)
 	}
 }
+
+// TestRunWithArgsVersion covers -version, which must answer without any
+// configuration or database.
+func TestRunWithArgsVersion(t *testing.T) {
+	for _, k := range []string{"GORO_MASTER_KEY", "GORO_DB", "GORO_ADMIN_PASSWORD"} {
+		t.Setenv(k, "")
+	}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+
+	code := runWithArgs([]string{"-version"})
+
+	os.Stdout = stdout
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read stdout: %v", err)
+	}
+
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if got := strings.TrimSpace(string(out)); got != "goro "+version {
+		t.Fatalf("stdout = %q, want %q", got, "goro "+version)
+	}
+	if version == "" {
+		t.Fatal("version is empty; the linker must stamp it or the default must be set")
+	}
+}

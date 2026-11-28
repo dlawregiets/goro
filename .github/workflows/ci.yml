@@ -44,3 +44,30 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  vulnerability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - run: govulncheck ./...
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: a key committed and then deleted still counts.
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # v2 changes the CLI; stay on v1 until it is stable.
+      - run: go install github.com/betterleaks/betterleaks@v1.10.1
+      # The README's password examples read as low-confidence findings, so cut
+      # there; real key formats are medium or higher.
+      - run: betterleaks git . --confidence medium --redact --no-banner --platform github

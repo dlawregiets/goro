@@ -25,6 +25,9 @@ func main() {
 	os.Exit(run())
 }
 
+// version is stamped by the release build; it stays "dev" for a source build.
+var version = "dev"
+
 // run is main without the exit call, so tests can drive it.
 func run() int {
 	return runWithArgs(os.Args[1:])
@@ -36,8 +39,14 @@ func runWithArgs(args []string) int {
 	flags := flag.NewFlagSet("goro", flag.ContinueOnError)
 	resetPassword := flags.Bool("reset-admin-password", false,
 		"set the admin password to GORO_ADMIN_PASSWORD once, then exit (recovery)")
+	showVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		return 2
+	}
+
+	if *showVersion {
+		fmt.Printf("goro %s\n", version)
+		return 0
 	}
 
 	cfg, err := loadConfig(os.Getenv)
