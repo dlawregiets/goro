@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 	"unicode/utf8"
 
@@ -136,6 +139,29 @@ func (f *fixture) streamGet(t *testing.T, body string) (string, int) {
 		t.Fatalf("read stream: %v", err)
 	}
 	return string(raw), resp.StatusCode
+}
+
+// TestStreamCopyLogsOnlyUpstreamFailures pins the line that used to fire on
+// every user cancel: a canceled request is routine, a truncated one is not.
+func TestStreamCopyLogsOnlyUpstreamFailures(t *testing.T) {
+	event := "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
+	for _, tc := range []struct {
+		name    string
+		err     error
+		wantLog bool
+	}{
+		{"client cancel", context.Canceled, false},
+		{"upstream truncation", io.ErrUnexpectedEOF, true},
+	} {
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		body := io.MultiReader(strings.NewReader(event), iotest.ErrReader(tc.err))
+		streamCopy(httptest.NewRecorder(), body, false)
+		log.SetOutput(os.Stderr)
+		if got := logged.Len() > 0; got != tc.wantLog {
+			t.Errorf("%s: logged = %v, want %v (%q)", tc.name, got, tc.wantLog, logged.String())
+		}
+	}
 }
 
 func TestStreamStripsUsageChunk(t *testing.T) {
