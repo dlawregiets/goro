@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `goro -version`, which prints the release version. The release build stamps
   it; a source build says `dev`.
 - `/v1/models` reports each alias's `context_length` and `max_tokens`, taken
-  from the upstream catalog. Clients that size their context window from them
+  from the upstream catalog, whether it names its limits OpenRouter-style
+  (`context_length`), DeepSeek-style (`context_window`) or models.dev-style
+  (`limit.context`). Clients that size their context window from them
   (Pi, OpenRouter-shaped harnesses) no longer fall back to a 128k window and a
   16k output cap for a 1M-token model.
 

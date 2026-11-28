@@ -62,14 +62,36 @@ func parsePrice(s string) float64 {
 	return f
 }
 
+// firstNonZero returns the first positive count, so an upstream may report its
+// limits under any of the names in use in the wild.
+func firstNonZero(counts ...int) int {
+	for _, n := range counts {
+		if n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
 // ListModels fetches the model catalog from an upstream's /models endpoint.
+// Limits come under different names per vendor: OpenRouter uses context_length
+// and top_provider.max_completion_tokens, DeepSeek context_window and
+// max_output_tokens, models.dev-shaped gateways (OpenCode) limit.context and
+// limit.output.
 func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, error) {
 	var payload struct {
 		Data []struct {
 			ID              string       `json:"id"`
 			ContextLength   int          `json:"context_length"`
-			MaxOutputTokens int          `json:"max_completion_tokens"`
+			ContextWindow   int          `json:"context_window"`
+			MaxOutputTokens int          `json:"max_output_tokens"`
+			MaxCompletion   int          `json:"max_completion_tokens"`
+			MaxTokens       int          `json:"max_tokens"`
 			Pricing         priceStrings `json:"pricing"`
+			Limit           struct {
+				Context int `json:"context"`
+				Output  int `json:"output"`
+			} `json:"limit"`
 			// OpenRouter puts the completion cap on the top provider.
 			TopProvider struct {
 				MaxCompletionTokens int `json:"max_completion_tokens"`
@@ -82,15 +104,11 @@ func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, e
 
 	models := make([]UpstreamModel, 0, len(payload.Data))
 	for _, m := range payload.Data {
-		maxOutput := m.MaxOutputTokens
-		if maxOutput == 0 {
-			maxOutput = m.TopProvider.MaxCompletionTokens
-		}
 		models = append(models, UpstreamModel{
 			ID:              m.ID,
 			Prices:          m.Pricing.prices(),
-			ContextLength:   m.ContextLength,
-			MaxOutputTokens: maxOutput,
+			ContextLength:   firstNonZero(m.ContextLength, m.ContextWindow, m.Limit.Context),
+			MaxOutputTokens: firstNonZero(m.MaxOutputTokens, m.MaxCompletion, m.TopProvider.MaxCompletionTokens, m.Limit.Output, m.MaxTokens),
 		})
 	}
 	return models, nil

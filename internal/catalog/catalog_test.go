@@ -68,6 +68,45 @@ func TestListModelsPlainOpenAI(t *testing.T) {
 	}
 }
 
+// TestListModelsDeepSeekShape covers DeepSeek, which names its limits
+// context_window and max_output_tokens (per the List Models API reference).
+func TestListModelsDeepSeekShape(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"deepseek-flash","object":"model","owned_by":"deepseek","name":"DeepSeek-V4.1-Flash",
+			 "context_window":1048576,"max_output_tokens":393216}
+		]}`))
+	}))
+	defer srv.Close()
+
+	models, err := ListModels(t.Context(), srv.URL, "sk-test")
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 1 || models[0].ContextLength != 1048576 || models[0].MaxOutputTokens != 393216 {
+		t.Fatalf("models = %+v, want 1048576/393216", models)
+	}
+}
+
+// TestListModelsLimitShape covers models.dev-shaped gateways such as OpenCode,
+// which report limits as limit.context and limit.output.
+func TestListModelsLimitShape(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"glm-5.3","object":"model","owned_by":"opencode","limit":{"context":1000000,"output":131072}}
+		]}`))
+	}))
+	defer srv.Close()
+
+	models, err := ListModels(t.Context(), srv.URL, "")
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 1 || models[0].ContextLength != 1000000 || models[0].MaxOutputTokens != 131072 {
+		t.Fatalf("models = %+v, want 1000000/131072", models)
+	}
+}
+
 func TestListModelsErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
