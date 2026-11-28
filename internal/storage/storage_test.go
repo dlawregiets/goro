@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -35,5 +36,47 @@ func TestOpenCreatesSchema(t *testing.T) {
 	}
 	if username != "admin" {
 		t.Fatalf("username = %q, want admin", username)
+	}
+}
+
+// TestMigrateAddsModelContextLength covers upgrading a database created before
+// models recorded context_length: schema.sql only creates missing tables, so
+// without the ALTER every model read fails on the old file.
+func TestMigrateAddsModelContextLength(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open old db: %v", err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE models (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			provider_id INTEGER NOT NULL,
+			upstream_id TEXT NOT NULL,
+			alias       TEXT NOT NULL UNIQUE,
+			enabled     INTEGER NOT NULL DEFAULT 1,
+			allowlist   TEXT
+		);
+		INSERT INTO models (provider_id, upstream_id, alias) VALUES (1, 'deepseek/deepseek-chat', 'old/alias');
+		PRAGMA user_version = 2;`); err != nil {
+		t.Fatalf("seed old schema: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	models, err := db.ListModels(false)
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 1 || models[0].Alias != "old/alias" || models[0].ContextLength != 0 {
+		t.Fatalf("models = %+v, want the old row with no context length", models)
 	}
 }

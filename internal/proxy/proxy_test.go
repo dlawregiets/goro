@@ -172,3 +172,42 @@ func TestModelsListsEnabledAliases(t *testing.T) {
 		t.Fatalf("data = %+v, want only openrouter/deepseek", body.Data)
 	}
 }
+
+// TestModelsReportContextLength covers the context_length field clients use to
+// size their context window; a model without one falls back to the client's own
+// default, which is why a 1M-token model appeared as 128k.
+func TestModelsReportContextLength(t *testing.T) {
+	f := newFixture(t)
+	known := f.addModel(t, "openrouter/big", true)
+	if err := f.db.SetModelContextLength(known.ID, 1_048_576); err != nil {
+		t.Fatalf("SetModelContextLength: %v", err)
+	}
+	f.addModel(t, "openrouter/unknown", true)
+
+	resp, err := f.get(t, "/v1/models", f.key)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var body struct {
+		Data []struct {
+			ID            string `json:"id"`
+			ContextLength *int   `json:"context_length"`
+		} `json:"data"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	got := map[string]*int{}
+	for _, m := range body.Data {
+		got[m.ID] = m.ContextLength
+	}
+	if n := got["openrouter/big"]; n == nil || *n != 1_048_576 {
+		t.Fatalf("openrouter/big context_length = %v, want 1048576", n)
+	}
+	if n := got["openrouter/unknown"]; n != nil {
+		t.Fatalf("openrouter/unknown context_length = %d, want the field omitted", *n)
+	}
+}

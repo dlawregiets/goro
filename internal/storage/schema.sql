@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS models (
 	upstream_id TEXT NOT NULL,
 	alias       TEXT NOT NULL UNIQUE,
 	enabled     INTEGER NOT NULL DEFAULT 1,
-	allowlist   TEXT
+	allowlist   TEXT,
+	context_length INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS price_snapshots (

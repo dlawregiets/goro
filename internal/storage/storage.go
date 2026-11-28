@@ -91,7 +91,18 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
-	_, err = conn.Exec(`PRAGMA user_version = 2`)
+	hasContext, err := columnExists(conn, "models", "context_length")
+	if err != nil {
+		return err
+	}
+	if !hasContext {
+		if _, err := conn.Exec(
+			`ALTER TABLE models ADD COLUMN context_length INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
+	_, err = conn.Exec(`PRAGMA user_version = 3`)
 	return err
 }
 

@@ -200,6 +200,21 @@ func TestCreateModelSavesAliasAndPrices(t *testing.T) {
 	if prices.Prompt != 0.000000256 || prices.Completion != 0.000000712 {
 		t.Fatalf("prices = %+v, want the catalog snapshot", prices)
 	}
+	if m.ContextLength != 163840 {
+		t.Fatalf("context length = %d, want 163840 from the catalog", m.ContextLength)
+	}
+
+	// Re-rendering the page refreshes the context window from the catalog.
+	if err := f.db.SetModelContextLength(m.ID, 0); err != nil {
+		t.Fatalf("SetModelContextLength: %v", err)
+	}
+	f.body(t, f.get(t, "/admin/providers/"+id+"/models", session))
+	if m, err = f.db.ModelByAlias("openrouter/deepseek"); err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if m.ContextLength != 163840 {
+		t.Fatalf("context length after refresh = %d, want 163840", m.ContextLength)
+	}
 
 	// A duplicate alias is rejected.
 	resp3 := f.post(t, "/admin/providers/"+id+"/models", url.Values{

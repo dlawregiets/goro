@@ -23,6 +23,10 @@ type Model struct {
 	Alias      string
 	Enabled    bool
 	Allowlist  []string // nil means every upstream provider is allowed
+
+	// ContextLength is the upstream's advertised context window in tokens, 0
+	// when the upstream does not report one.
+	ContextLength int
 }
 
 // CreateModel exposes an upstream model under a client-facing alias.
@@ -47,19 +51,19 @@ func (db *DB) CreateModel(providerID int64, upstreamID, alias string, allowlist 
 // ModelByAlias resolves a client-facing alias.
 func (db *DB) ModelByAlias(alias string) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist FROM models WHERE alias = ?`,
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length FROM models WHERE alias = ?`,
 		alias))
 }
 
 // ModelByID looks a model up by id.
 func (db *DB) ModelByID(id int64) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist FROM models WHERE id = ?`, id))
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length FROM models WHERE id = ?`, id))
 }
 
 // ListModels returns all models, or only enabled ones.
 func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
-	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist FROM models`
+	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length FROM models`
 	if enabledOnly {
 		query += ` WHERE enabled = 1`
 	}
@@ -80,6 +84,15 @@ func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
 		models = append(models, m)
 	}
 	return models, rows.Err()
+}
+
+// SetModelContextLength records the context window the upstream advertises.
+func (db *DB) SetModelContextLength(id int64, tokens int) error {
+	res, err := db.sql.Exec(`UPDATE models SET context_length = ? WHERE id = ?`, tokens, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
 }
 
 // SetModelEnabled turns an alias on or off.
@@ -162,7 +175,7 @@ func scanModel(s rowScanner) (Model, error) {
 		m         Model
 		allowlist sql.NullString
 	)
-	err := s.Scan(&m.ID, &m.ProviderID, &m.UpstreamID, &m.Alias, &m.Enabled, &allowlist)
+	err := s.Scan(&m.ID, &m.ProviderID, &m.UpstreamID, &m.Alias, &m.Enabled, &allowlist, &m.ContextLength)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Model{}, ErrNotFound
 	}

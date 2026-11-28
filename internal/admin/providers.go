@@ -299,7 +299,7 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 
 	if models, err := catalog.ListModels(r.Context(), provider.BaseURL, string(apiKey)); err == nil {
 		data.Upstream = models
-		a.refreshPrices(data.Models, models)
+		a.refreshCatalog(data.Models, models)
 	} else if data.Err == "" {
 		data.Err = "Cannot reach the provider's model list: " + err.Error()
 	}
@@ -323,9 +323,11 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 }
 
 // refreshPrices records a new price snapshot for any exposed model whose
-// upstream pricing changed. SavePrices is a no-op when nothing changed, so this
-// keeps the audit trail current without writing duplicates.
-func (a *Admin) refreshPrices(exposed []storage.Model, upstream []catalog.UpstreamModel) {
+// refreshCatalog records the upstream pricing and context window of every
+// exposed model. SavePrices is a no-op when nothing changed, so this keeps the
+// audit trail current without writing duplicates. Context length rides along
+// here because it is the only place goro sees the upstream's model list.
+func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.UpstreamModel) {
 	for _, m := range exposed {
 		for _, u := range upstream {
 			if u.ID != m.UpstreamID {
@@ -333,6 +335,11 @@ func (a *Admin) refreshPrices(exposed []storage.Model, upstream []catalog.Upstre
 			}
 			if err := a.db.SavePrices(m.ID, u.Prices); err != nil {
 				log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
+			}
+			if m.ContextLength != u.ContextLength {
+				if err := a.db.SetModelContextLength(m.ID, u.ContextLength); err != nil {
+					log.Printf("goro: refresh context length for %s: %v", m.Alias, err)
+				}
 			}
 			break
 		}
@@ -378,6 +385,9 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 			if i := slices.IndexFunc(models, func(m catalog.UpstreamModel) bool { return m.ID == upstreamID }); i >= 0 {
 				if err := a.db.SavePrices(model.ID, models[i].Prices); err != nil {
 					log.Printf("goro: save prices for %s: %v", alias, err)
+				}
+				if err := a.db.SetModelContextLength(model.ID, models[i].ContextLength); err != nil {
+					log.Printf("goro: save context length for %s: %v", alias, err)
 				}
 			}
 		}
