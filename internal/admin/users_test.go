@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -224,5 +225,59 @@ func TestDuplicateUserStillSaysTaken(t *testing.T) {
 	}
 	if body := f.body(t, resp); !strings.Contains(body, "already taken") {
 		t.Fatalf("duplicate username lost its message: %s", body)
+	}
+}
+
+// TestAdminSetsUserModelAccess covers the grant page: saving a set, clearing it
+// back to "every model", and the admin-only guard.
+func TestAdminSetsUserModelAccess(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	bob := f.addUser(t, "bob", "pw", "user")
+
+	p, err := f.db.CreateProvider(storage.Provider{
+		Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1},
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	for _, alias := range []string{"fast", "big"} {
+		if _, err := f.db.CreateModel(p.ID, alias, "up/"+alias, nil); err != nil {
+			t.Fatalf("CreateModel %s: %v", alias, err)
+		}
+	}
+
+	adminSession := f.login(t, "admin", "pw")
+	grantPath := "/admin/users/" + itoa(bob.ID) + "/models"
+	page := f.body(t, f.get(t, grantPath, adminSession))
+	if !strings.Contains(page, "fast") || !strings.Contains(page, "big") {
+		t.Fatalf("grant page does not list the aliases: %s", page)
+	}
+
+	token := f.csrfFromGET(t, grantPath, adminSession)
+	resp := f.post(t, grantPath, url.Values{"csrf_token": {token}, "model": {"big"}}, adminSession)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save status = %d, want 303", resp.StatusCode)
+	}
+	got, err := f.db.UserByID(bob.ID)
+	if err != nil || !slices.Equal(got.AllowedModels, []string{"big"}) {
+		t.Fatalf("grant = %v, %v; want [big]", got.AllowedModels, err)
+	}
+
+	// "may use every model" clears the restriction.
+	token = f.csrfFromGET(t, grantPath, adminSession)
+	resp2 := f.post(t, grantPath, url.Values{"csrf_token": {token}, "all_models": {"1"}}, adminSession)
+	resp2.Body.Close()
+	if got, _ := f.db.UserByID(bob.ID); got.AllowedModels != nil {
+		t.Fatalf("after all_models: %#v, want nil", got.AllowedModels)
+	}
+
+	// A regular user cannot reach it.
+	bobSession := f.login(t, "bob", "pw")
+	denied := f.get(t, grantPath, bobSession)
+	denied.Body.Close()
+	if denied.StatusCode != http.StatusForbidden {
+		t.Fatalf("regular user grant page status = %d, want 403", denied.StatusCode)
 	}
 }
