@@ -43,7 +43,12 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	model, provider, err := p.route(req.Model)
+	user, err := p.keyUser(r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
+	model, provider, err := p.route(req.Model, user)
 	if errors.Is(err, storage.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "model "+req.Model+" not found", "invalid_request_error", "model_not_found")
 		return
@@ -97,13 +102,14 @@ func readCapped(r io.Reader, limit int64) ([]byte, error) {
 	return body, nil
 }
 
-// route resolves an alias to its model and provider, rejecting disabled models.
-func (p *Proxy) route(alias string) (storage.Model, storage.Provider, error) {
+// route resolves an alias to its model and provider, rejecting disabled models
+// and aliases outside the user's grant.
+func (p *Proxy) route(alias string, user storage.User) (storage.Model, storage.Provider, error) {
 	model, err := p.db.ModelByAlias(alias)
 	if err != nil {
 		return storage.Model{}, storage.Provider{}, err
 	}
-	if !model.Enabled {
+	if !model.Enabled || !modelAllowed(model.Alias, user.AllowedModels) {
 		return storage.Model{}, storage.Provider{}, storage.ErrNotFound
 	}
 	provider, err := p.db.ProviderByID(model.ProviderID)

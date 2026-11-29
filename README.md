@@ -139,7 +139,12 @@ password. It never runs automatically.
 ## Roles
 
 Admins manage providers, exposed models and users. Regular users manage their
-own API keys and see their own usage. Everyone sees the same model catalog.
+own API keys and see their own usage.
+
+Every user may call every exposed model unless an admin restricts them: on
+*users*, the *models* link next to an account picks that account's aliases. A
+restricted key gets `model_not_found` for anything outside the grant, and
+`/v1/models` lists only what the key's owner may use.
 
 ## Notes
 

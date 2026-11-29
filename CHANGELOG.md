@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Model access is per user: an admin can restrict one account, on
+  *users → models*, to a subset of the exposed aliases. Everyone else keeps the
+  full list, so nothing changes on upgrade. A restricted key gets
+  `model_not_found` for an alias outside its grant and no longer sees it in
+  `/v1/models`.
 - `goro -version`, which prints the release version. The release build stamps
   it; a source build says `dev`.
 - Prices are also read from the models.dev-shaped `cost` block that gateways
@@ -23,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Existing databases gain the `users.allowed_models` column on startup.
 - The admin models page now stores both limits alongside the pricing snapshot,
   so an already-exposed model picks them up the next time that page loads.
   Existing databases gain the columns on startup.

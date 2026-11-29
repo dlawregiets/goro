@@ -1,0 +1,27 @@
+{{define "user-models.html"}}{{template "header" .}}
+<p class="muted"><a href="/admin/users">&larr; Users</a></p>
+<h1>{{.Data.Target.Username}}</h1>
+<p class="lede">Which exposed models this user's API keys may call. Every model is allowed unless you restrict them here.</p>
+
+<div class="card">
+  <form method="post" action="/admin/users/{{.Data.Target.ID}}/models">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label class="check">
+      <input type="checkbox" name="all_models" value="1" {{if .Data.All}}checked{{end}}>
+      may use every model <span class="muted">— overrides the list below</span>
+    </label>
+    <div class="row">
+      {{range .Data.Models}}
+      <label class="check">
+        <input type="checkbox" name="model" value="{{.Alias}}" {{if .Granted}}checked{{end}}>
+        <code>{{.Alias}}</code>{{if not .Enabled}} <span class="muted">disabled</span>{{end}}
+      </label>
+      {{else}}
+      <p class="empty">No models exposed yet. Add one under <a href="/admin/providers">providers</a>.</p>
+      {{end}}
+    </div>
+    <button class="primary" type="submit">save access</button>
+  </form>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+</div>
+{{template "footer" .}}{{end}}

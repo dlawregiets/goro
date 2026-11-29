@@ -4,7 +4,9 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -14,6 +16,22 @@ import (
 // usersData is the users page payload.
 type usersData struct {
 	Users []storage.User
+}
+
+// userModelsData is the per-user model access page payload.
+type userModelsData struct {
+	Target storage.User
+	Models []userModelRow
+	// All is true when the user may use every model, so the page can tick the
+	// override box.
+	All bool
+}
+
+// userModelRow is one alias with its tick state.
+type userModelRow struct {
+	Alias   string
+	Enabled bool
+	Granted bool
 }
 
 // usersPage lists users and offers the create form.
@@ -88,4 +106,86 @@ func (a *Admin) deleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/users", "user-deleted"), http.StatusSeeOther)
+}
+
+// userModelsPage shows which models one user may use.
+func (a *Admin) userModelsPage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+		return
+	}
+	a.renderUserModels(w, http.StatusOK, r, id, "")
+}
+
+// renderUserModels renders the grant page, listing every exposed model so a
+// save never drops a grant for a model that is merely disabled.
+func (a *Admin) renderUserModels(w http.ResponseWriter, status int, r *http.Request, id int64, errMsg string) {
+	admin, _ := userFrom(r)
+	target, err := a.db.UserByID(id)
+	if errors.Is(err, storage.ErrNotFound) {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+		return
+	}
+	if err != nil {
+		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: admin, Error: "Cannot load that user."})
+		return
+	}
+	models, err := a.db.ListModels(false)
+	if err != nil {
+		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: admin, Error: "Cannot list models."})
+		return
+	}
+
+	rows := make([]userModelRow, 0, len(models))
+	for _, m := range models {
+		rows = append(rows, userModelRow{
+			Alias:   m.Alias,
+			Enabled: m.Enabled,
+			Granted: target.AllowedModels == nil || slices.Contains(target.AllowedModels, m.Alias),
+		})
+	}
+
+	a.render(w, status, "user-models.html", viewData{
+		User:   admin,
+		CSRF:   a.csrfToken(sessionToken(r)),
+		Active: "users",
+		Flash:  a.flash(r),
+		Error:  errMsg,
+		Data:   userModelsData{Target: target, Models: rows, All: target.AllowedModels == nil},
+	})
+}
+
+// saveUserModels stores a user's grant. The "every model" box wins; otherwise
+// the ticked aliases are the whole grant, so ticking none means no access.
+func (a *Admin) saveUserModels(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderUserModels(w, http.StatusBadRequest, r, id, "Malformed form submission.")
+		return
+	}
+
+	var aliases []string
+	if r.PostFormValue("all_models") == "" {
+		aliases = []string{} // restricted to nothing, which is a real setting
+		for _, alias := range r.PostForm["model"] {
+			if alias = strings.TrimSpace(alias); alias != "" {
+				aliases = append(aliases, alias)
+			}
+		}
+	}
+
+	if err := a.db.SetUserAllowedModels(id, aliases); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+			return
+		}
+		a.renderUserModels(w, http.StatusInternalServerError, r, id, "Cannot save model access.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/users", "models-saved"), http.StatusSeeOther)
 }

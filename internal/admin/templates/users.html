@@ -27,6 +27,7 @@
       <td>{{.Username}}</td>
       <td>{{.Role}}</td>
       <td>
+        <a href="/admin/users/{{.ID}}/models">models</a>
         <form class="inline" method="post" action="/admin/users/{{.ID}}/password"
               onsubmit="return confirm('Set a temporary password for {{.Username}}? They must change it at next sign-in.')">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
