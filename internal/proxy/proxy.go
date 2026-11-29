@@ -33,7 +33,14 @@ func New(db *storage.DB, c *crypto.Cipher) *Proxy {
 	// accepts the connection but never answers cannot hold requests and
 	// connections open indefinitely. The stream itself stays unbounded.
 	transport.ResponseHeaderTimeout = 60 * time.Second
-	return &Proxy{db: db, cipher: c, client: &http.Client{Transport: transport}}
+	// Redirects stay unfollowed: a redirecting upstream must not be able to
+	// aim Goro at loopback, private-network, or attacker-controlled servers,
+	// with Go forwarding Authorization to selected targets. The 3xx passes
+	// through to the client instead.
+	return &Proxy{db: db, cipher: c, client: &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 // Handler returns the client-facing API routes.

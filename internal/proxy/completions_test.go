@@ -628,3 +628,44 @@ func TestStreamLatencyIncludesUpstreamWait(t *testing.T) {
 		t.Fatalf("streaming latency = %dms, want at least the ~%v spent reading the request body", got, wait)
 	}
 }
+
+// TestUpstreamRedirectNotFollowed pins the egress boundary: a redirecting
+// upstream must not be able to aim Goro at another server. The 3xx passes
+// through to the client instead, and the redirect target is never contacted.
+func TestUpstreamRedirectNotFollowed(t *testing.T) {
+	f := newFixture(t)
+	target := newUpstream(t, http.StatusOK, upstreamOK)
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", target.URL+"/v1/chat/completions")
+		w.WriteHeader(http.StatusFound)
+		_, _ = io.WriteString(w, `{"error":{"message":"moved"}}`)
+	}))
+	t.Cleanup(redirector.Close)
+
+	sealed, err := f.p.cipher.Seal([]byte("sk"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p, err := f.db.CreateProvider(storage.Provider{
+		Name: "Redirector", Slug: "redir", BaseURL: redirector.URL, Kind: "openai", APIKeyEnc: sealed,
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d, want the 3xx passed through, not followed", resp.StatusCode)
+	}
+	if target.callCount != 0 {
+		t.Fatal("the upstream redirect was followed to a second server")
+	}
+}

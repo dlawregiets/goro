@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -63,6 +64,17 @@ func Open(path string) (*DB, error) {
 	if err := migrate(conn); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	// The database holds password hashes, sealed provider keys and session
+	// digests: keep it (and its WAL/SHM siblings) private regardless of umask.
+	// shortcut: a WAL file first created after this point keeps umask
+	// permissions until the next open; set a umask in the launcher if that
+	// window matters.
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(f, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = conn.Close()
+			return nil, fmt.Errorf("chmod %s: %w", f, err)
+		}
 	}
 	return &DB{sql: conn}, nil
 }

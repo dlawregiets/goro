@@ -147,6 +147,10 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	provider.BaseURL = strings.TrimSuffix(baseURL, "/")
 	provider.Kind = kind
 	provider.OpenCodeSession = wantsOpenCodeSession(r)
+	// A blank key field means "keep the stored key". The loaded ciphertext is
+	// dropped, not written back: a save from a stale tab must not resurrect an
+	// old key over a newer rotation done elsewhere.
+	provider.APIKeyEnc = nil
 	if apiKey != "" {
 		sealed, err := a.cipher.Seal([]byte(apiKey))
 		if err != nil {

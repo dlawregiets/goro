@@ -2,6 +2,8 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -79,5 +81,35 @@ func TestMigrateAddsModelLimits(t *testing.T) {
 	if len(models) != 1 || models[0].Alias != "old/alias" ||
 		models[0].ContextLength != 0 || models[0].MaxOutputTokens != 0 {
 		t.Fatalf("models = %+v, want the old row with no recorded limits", models)
+	}
+}
+
+// TestOpenSetsPrivateFileMode covers the local disclosure surface: the database
+// holds password hashes, sealed provider keys and session digests, so its file
+// permissions must not depend on the ambient umask.
+func TestOpenSetsPrivateFileMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "perms.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.sql.Exec(
+		`INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)`,
+		"alice", "hash", "user"); err != nil {
+		t.Fatalf("seed write: %v", err)
+	}
+
+	for _, f := range []string{path, path + "-wal"} {
+		info, err := os.Stat(f)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("stat %s: %v", f, err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("%s mode = %v, want 0600", f, got)
+		}
 	}
 }

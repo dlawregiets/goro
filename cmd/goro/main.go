@@ -103,8 +103,9 @@ func runWithArgs(args []string) int {
 		Addr:              cfg.listen,
 		Handler:           app.handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		// Requests are capped at 32 MiB, so a slow body has no business running
-		// longer than this. Idle prevents parked keep-alive connections piling up.
+		// Bodies are capped (32 MiB for completions, maxBodyBytes globally), so
+		// a slow body has no business running longer than this. Idle prevents
+		// parked keep-alive connections piling up.
 		ReadTimeout: 60 * time.Second,
 		IdleTimeout: 120 * time.Second,
 		// No WriteTimeout: streamed completions can run for a long time.
@@ -182,7 +183,10 @@ func newApp(cfg config) (*app, error) {
 		return nil, err
 	}
 
-	ui := admin.New(db, cipher, cfg.httpLoopback || cfg.insecureHTTP)
+	// Loopback mode sits behind a TLS-terminating proxy by design, so its
+	// cookies stay Secure; only the explicit GORO_INSECURE_HTTP development
+	// opt-in serves plain-HTTP cookies.
+	ui := admin.New(db, cipher, cfg.insecureHTTP)
 	if err := ui.BootstrapAdmin(cfg.adminPW); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("bootstrap admin: %w", err)
@@ -196,7 +200,21 @@ func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", a.proxy.Handler())
 	mux.Handle("/", a.admin.Handler())
-	return mux
+	return boundedBody(mux)
+}
+
+// maxBodyBytes bounds every request body, including unauthenticated ones like
+// the login form, whose multipart parsing would otherwise spill to unbounded
+// temporary files. It sits above the 32 MiB completion cap, which needs a
+// byte of slack to detect overage itself.
+const maxBodyBytes = 33 << 20
+
+// boundedBody caps the request body before any handler sees it.
+func boundedBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // tlsConfig returns the certificate to serve, using configured files when
