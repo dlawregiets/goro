@@ -124,3 +124,85 @@ func TestDuplicateUserIsAConflict(t *testing.T) {
 		t.Fatalf("duplicate username err = %v, want ErrConflict", err)
 	}
 }
+
+// TestChangePasswordAtomic covers the all-or-nothing contract: the hash, the
+// forced-change flag and the session revocation apply together, and an attempt
+// armed with a stale old hash (a concurrent change already applied) writes
+// nothing at all.
+func TestChangePasswordAtomic(t *testing.T) {
+	db := newTestDB(t)
+	u, err := db.CreateUser("alice", "old-hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	doomed, err := db.CreateSession(u.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	// A wrong current hash is rejected whole: no hash update, no flag, no
+	// session loss.
+	if err := db.ChangePassword(u.ID, "wrong-hash", "new-hash", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("wrong current hash: err = %v, want ErrNotFound", err)
+	}
+	after, err := db.UserByID(u.ID)
+	if err != nil {
+		t.Fatalf("UserByID: %v", err)
+	}
+	if after.PasswordHash != "old-hash" || after.MustChangePassword {
+		t.Fatalf("wrong-hash attempt wrote the password or flag: %+v", after)
+	}
+	if _, err := db.SessionUser(doomed); err != nil {
+		t.Fatalf("wrong-hash attempt revoked sessions: %v", err)
+	}
+
+	// The real change updates hash and flag and revokes every session in the
+	// same transaction.
+	if err := db.ChangePassword(u.ID, "old-hash", "new-hash", true); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	if _, err := db.SessionUser(doomed); !errors.Is(err, ErrNotFound) {
+		t.Fatal("session survived its user's password change")
+	}
+	after, err = db.UserByID(u.ID)
+	if err != nil {
+		t.Fatalf("UserByID: %v", err)
+	}
+	if after.PasswordHash != "new-hash" || !after.MustChangePassword {
+		t.Fatalf("password change did not apply: %+v", after)
+	}
+}
+
+// TestResetPasswordRevokesSessions covers the admin and recovery paths: they
+// need no old password, but must still replace the hash, set the flag and
+// revoke every session in one write.
+func TestResetPasswordRevokesSessions(t *testing.T) {
+	db := newTestDB(t)
+	u, err := db.CreateUser("alice", "old-hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	doomed, err := db.CreateSession(u.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	if err := db.ResetPassword(u.ID, "new-hash", true); err != nil {
+		t.Fatalf("ResetPassword: %v", err)
+	}
+	if _, err := db.SessionUser(doomed); !errors.Is(err, ErrNotFound) {
+		t.Fatal("session survived its user's password reset")
+	}
+	after, err := db.UserByID(u.ID)
+	if err != nil {
+		t.Fatalf("UserByID: %v", err)
+	}
+	if after.PasswordHash != "new-hash" || !after.MustChangePassword {
+		t.Fatalf("reset did not apply: %+v", after)
+	}
+
+	// An unknown user is an error, not a silent no-op.
+	if err := db.ResetPassword(u.ID+999, "hash-x", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown user: err = %v, want ErrNotFound", err)
+	}
+}

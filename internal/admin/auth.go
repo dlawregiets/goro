@@ -93,14 +93,14 @@ func (a *Admin) ResetAdminPassword(password string) error {
 	if !found {
 		return errors.New("no admin account to reset")
 	}
-	if err := a.setPassword(admin.ID, password); err != nil {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
 		return err
 	}
-	if err := a.db.SetMustChangePassword(admin.ID, true); err != nil {
-		return err
-	}
-	// Recovery means the old password is gone: every open session goes with it.
-	if err := a.db.DeleteUserSessions(admin.ID); err != nil {
+	// One transaction: the new hash, the re-armed forced change and the
+	// sign-out of every open session apply together. Recovery means the old
+	// password is gone, so every session goes with it.
+	if err := a.db.ResetPassword(admin.ID, string(hash), true); err != nil {
 		return err
 	}
 	log.Printf("goro: admin password reset; a new password must be chosen at next sign-in")
