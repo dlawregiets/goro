@@ -2,9 +2,7 @@ package storage
 
 import (
 	"crypto/rand"
-	"database/sql"
 	"encoding/base64"
-	"errors"
 	"time"
 )
 
@@ -29,16 +27,11 @@ func (db *DB) CreateSession(userID int64) (string, error) {
 
 // SessionUser resolves a session token to its user, rejecting expired sessions.
 func (db *DB) SessionUser(token string) (User, error) {
-	var u User
 	cutoff := formatTime(time.Now().UTC().Add(-sessionLifetime))
-	err := db.sql.QueryRow(
-		`SELECT u.id, u.username, u.password_hash, u.role, u.must_change_password FROM sessions s
-		 JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.created_at > ?`, token, cutoff).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.MustChangePassword)
-	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, ErrNotFound
-	}
-	return u, err
+	return scanUser(db.sql.QueryRow(
+		`SELECT u.id, u.username, u.password_hash, u.role, u.must_change_password, u.allowed_models
+		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.created_at > ?`,
+		token, cutoff))
 }
 
 // DeleteUserSessions ends every session of one user, so a password change signs

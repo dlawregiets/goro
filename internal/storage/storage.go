@@ -113,7 +113,18 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
-	_, err = conn.Exec(`PRAGMA user_version = 4`)
+	hasAllowed, err := columnExists(conn, "users", "allowed_models")
+	if err != nil {
+		return err
+	}
+	if !hasAllowed {
+		if _, err := conn.Exec(
+			`ALTER TABLE users ADD COLUMN allowed_models TEXT`); err != nil {
+			return err
+		}
+	}
+
+	_, err = conn.Exec(`PRAGMA user_version = 5`)
 	return err
 }
 

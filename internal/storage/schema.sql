@@ -3,7 +3,8 @@ CREATE TABLE IF NOT EXISTS users (
 	username      TEXT NOT NULL UNIQUE,
 	password_hash        TEXT NOT NULL,
 	role                 TEXT NOT NULL CHECK (role IN ('admin', 'user')),
-	must_change_password INTEGER NOT NULL DEFAULT 0
+	must_change_password INTEGER NOT NULL DEFAULT 0,
+	allowed_models       TEXT
 );
 
 CREATE TABLE IF NOT EXISTS providers (

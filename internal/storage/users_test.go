@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -35,7 +36,8 @@ func TestUserCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
 	}
-	if got != user {
+	if got.ID != user.ID || got.Username != user.Username || got.PasswordHash != user.PasswordHash ||
+		got.Role != user.Role || got.MustChangePassword != user.MustChangePassword || got.AllowedModels != nil {
 		t.Fatalf("UserByUsername = %+v, want %+v", got, user)
 	}
 
@@ -60,6 +62,53 @@ func TestUserCRUD(t *testing.T) {
 	}
 	if _, err := db.UserByUsername("alice"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("after delete: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestUserAllowedModels(t *testing.T) {
+	db := newTestDB(t)
+	u, err := db.CreateUser("dana", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	got, err := db.UserByID(u.ID)
+	if err != nil || got.AllowedModels != nil {
+		t.Fatalf("fresh user = %+v, %v; want nil AllowedModels", got, err)
+	}
+
+	if err := db.SetUserAllowedModels(u.ID, []string{"fast", "big"}); err != nil {
+		t.Fatalf("SetUserAllowedModels: %v", err)
+	}
+	if got, _ = db.UserByUsername("dana"); !slices.Equal(got.AllowedModels, []string{"fast", "big"}) {
+		t.Fatalf("AllowedModels = %v, want [fast big]", got.AllowedModels)
+	}
+
+	// An empty grant list is a real setting, not "unrestricted".
+	if err := db.SetUserAllowedModels(u.ID, []string{}); err != nil {
+		t.Fatalf("SetUserAllowedModels empty: %v", err)
+	}
+	if got, _ = db.UserByID(u.ID); got.AllowedModels == nil || len(got.AllowedModels) != 0 {
+		t.Fatalf("empty grant = %#v, want non-nil empty", got.AllowedModels)
+	}
+
+	users, err := db.ListUsers()
+	if err != nil || len(users) != 1 || users[0].AllowedModels == nil {
+		t.Fatalf("ListUsers = %+v, %v", users, err)
+	}
+
+	token, err := db.CreateSession(u.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if got, err = db.SessionUser(token); err != nil || got.AllowedModels == nil {
+		t.Fatalf("SessionUser = %+v, %v", got, err)
+	}
+
+	if err := db.SetUserAllowedModels(u.ID, nil); err != nil {
+		t.Fatalf("SetUserAllowedModels nil: %v", err)
+	}
+	if got, _ = db.UserByID(u.ID); got.AllowedModels != nil {
+		t.Fatalf("after clearing: %#v, want nil", got.AllowedModels)
 	}
 }
 
