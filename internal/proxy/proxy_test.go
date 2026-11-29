@@ -220,3 +220,68 @@ func TestModelsReportContextLength(t *testing.T) {
 		t.Fatalf("openrouter/unknown max_tokens = %d, want the field omitted", *n)
 	}
 }
+
+// TestModelsListHonoursUserGrant keeps /v1/models to what the key owner may
+// actually call.
+func TestModelsListHonoursUserGrant(t *testing.T) {
+	f := newFixture(t)
+	f.addModel(t, "openrouter/allowed", true)
+	f.addModel(t, "openrouter/hidden", true)
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if err := f.db.SetUserAllowedModels(alice.ID, []string{"openrouter/allowed"}); err != nil {
+		t.Fatalf("SetUserAllowedModels: %v", err)
+	}
+
+	resp, err := f.get(t, "/v1/models", f.key)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var body struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Data) != 1 || body.Data[0].ID != "openrouter/allowed" {
+		t.Fatalf("data = %+v, want only openrouter/allowed", body.Data)
+	}
+}
+
+// TestModelsListEmptyGrantHidesEverything covers the "no models" setting, which
+// must not read as "unrestricted".
+func TestModelsListEmptyGrantHidesEverything(t *testing.T) {
+	f := newFixture(t)
+	f.addModel(t, "openrouter/any", true)
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if err := f.db.SetUserAllowedModels(alice.ID, []string{}); err != nil {
+		t.Fatalf("SetUserAllowedModels: %v", err)
+	}
+
+	resp, err := f.get(t, "/v1/models", f.key)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var body struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Data) != 0 {
+		t.Fatalf("data = %+v, want none", body.Data)
+	}
+}

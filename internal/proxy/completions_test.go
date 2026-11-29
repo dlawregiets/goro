@@ -88,6 +88,41 @@ const completionBody = `{"model":"up/m","messages":[{"role":"user","content":"hi
 
 const upstreamOK = `{"id":"chatcmpl-1","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":40,"prompt_tokens_details":{"cached_tokens":25}}}`
 
+// TestChatCompletionsRejectsNonGrantedAlias keeps a restricted user out of an
+// alias they were not granted, without revealing that it exists.
+func TestChatCompletionsRejectsNonGrantedAlias(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if err := f.db.SetUserAllowedModels(alice.ID, []string{"up/other"}); err != nil {
+		t.Fatalf("SetUserAllowedModels: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "model_not_found") {
+		t.Fatalf("body = %s, want model_not_found", body)
+	}
+	if u.callCount != 0 {
+		t.Fatalf("upstream called %d times for a non-granted model", u.callCount)
+	}
+}
+
 func TestChatCompletionsForwardsAndAudits(t *testing.T) {
 	f := newFixture(t)
 	u := newUpstream(t, http.StatusOK, upstreamOK)

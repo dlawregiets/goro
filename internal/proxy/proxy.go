@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/dlawregiets/goro/internal/crypto"
@@ -72,8 +73,25 @@ func apiKeyFrom(r *http.Request) storage.APIKey {
 	return r.Context().Value(ctxAPIKey).(storage.APIKey)
 }
 
-// listModels returns the enabled aliases in OpenAI list shape.
+// modelAllowed reports whether an alias is within a user's grant. A nil grant
+// allows every model; an empty one allows none.
+func modelAllowed(alias string, allowed []string) bool {
+	return allowed == nil || slices.Contains(allowed, alias)
+}
+
+// keyUser resolves the owner of the authenticated key.
+func (p *Proxy) keyUser(r *http.Request) (storage.User, error) {
+	return p.db.UserByID(apiKeyFrom(r).UserID)
+}
+
+// listModels returns the enabled aliases the key owner may use in OpenAI list
+// shape.
 func (p *Proxy) listModels(w http.ResponseWriter, r *http.Request) {
+	user, err := p.keyUser(r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
 	models, err := p.db.ListModels(true)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
@@ -94,6 +112,9 @@ func (p *Proxy) listModels(w http.ResponseWriter, r *http.Request) {
 		Data   []model `json:"data"`
 	}{Object: "list", Data: make([]model, 0, len(models))}
 	for _, m := range models {
+		if !modelAllowed(m.Alias, user.AllowedModels) {
+			continue
+		}
 		out.Data = append(out.Data, model{ID: m.Alias, Object: "model", OwnedBy: "goro",
 			ContextLength: m.ContextLength, MaxTokens: m.MaxOutputTokens})
 	}
