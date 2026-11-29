@@ -24,7 +24,11 @@ type Proxy struct {
 func New(db *storage.DB, c *crypto.Cipher) *Proxy {
 	// No client-wide timeout: a streamed generation may legitimately run long.
 	// Non-streaming calls bound themselves with upstreamTimeout instead.
-	return &Proxy{db: db, cipher: c, client: &http.Client{}}
+	// The default transport keeps only 2 idle connections per host; parallel
+	// harness calls would pay a TLS handshake per request beyond that.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = 32
+	return &Proxy{db: db, cipher: c, client: &http.Client{Transport: transport}}
 }
 
 // Handler returns the client-facing API routes.

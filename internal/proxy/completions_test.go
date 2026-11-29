@@ -320,6 +320,33 @@ func TestChatCompletionsUpstreamError(t *testing.T) {
 	if requests[0].Status != 500 || requests[0].TokensIn != 0 || requests[0].TokensOut != 0 {
 		t.Fatalf("audit row = %+v", requests[0])
 	}
+	if !strings.Contains(requests[0].Error, "upstream boom") {
+		t.Fatalf("audit error = %q, want the upstream message", requests[0].Error)
+	}
+}
+
+// TestChatCompletionsRejectsOversizedBody pins the request cap to a clear 413:
+// silently truncating a big body would blame the client's JSON instead.
+func TestChatCompletionsRejectsOversizedBody(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	body := `{"model":"up/m","messages":[{"role":"user","content":"` + strings.Repeat("x", maxRequestBody) + `"}]}`
+	resp, err := f.post(t, "/v1/chat/completions", body)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", resp.StatusCode)
+	}
+	if u.callCount != 0 {
+		t.Fatalf("upstream called %d times, want 0", u.callCount)
+	}
 }
 
 // TestOpenCodeSessionHeader covers providers that require x-opencode-session.

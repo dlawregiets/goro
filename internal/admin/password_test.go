@@ -47,6 +47,7 @@ func TestChangeOwnPassword(t *testing.T) {
 	if oldLogin.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("old password still works: status = %d", oldLogin.StatusCode)
 	}
+	f.admin.guard = loginGuard{} // the failed old-password login would stall this one
 	f.login(t, "admin", "new-password")
 }
 

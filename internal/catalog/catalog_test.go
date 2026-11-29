@@ -3,10 +3,22 @@ package catalog
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dlawregiets/goro/internal/storage"
 )
+
+// TestSnippetKeepsValidUTF8 covers the error summary cut: a byte-offset cut can
+// split a multi-byte character, leaving a broken rune in the UI message.
+func TestSnippetKeepsValidUTF8(t *testing.T) {
+	body := []byte(strings.Repeat("a", 199) + "€")
+	got := snippet(body)
+	if !utf8.ValidString(got) {
+		t.Fatalf("snippet produced invalid UTF-8: %q", got)
+	}
+}
 
 func TestListModelsOpenRouter(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

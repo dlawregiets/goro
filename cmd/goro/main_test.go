@@ -446,7 +446,7 @@ func TestRunResetAdminPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
-	ui := admin.New(db, cipher)
+	ui := admin.New(db, cipher, false)
 	if err := ui.BootstrapAdmin("ignored-on-restart"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}

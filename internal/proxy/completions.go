@@ -32,7 +32,11 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	key := apiKeyFrom(r)
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody))
+	body, err := readCapped(r.Body, maxRequestBody)
+	if errors.Is(err, errResponseTooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large", "invalid_request_error", "")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "cannot read request body", "invalid_request_error", "")
 		return
@@ -77,7 +81,11 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u, _ := extractUsage(respBody)
-	p.audit(key, model, u, p.priceAt(model.ID, start, u), start, status, "")
+	errMsg := ""
+	if status >= 400 {
+		errMsg = truncateError(respBody)
+	}
+	p.audit(key, model, u, p.priceAt(model.ID, start, u), start, status, errMsg)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

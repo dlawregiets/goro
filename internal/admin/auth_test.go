@@ -49,7 +49,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("NewCipher: %v", err)
 	}
 
-	a := New(db, c)
+	a := New(db, c, false)
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
 	return &fixture{db: db, admin: a, srv: srv}
@@ -241,6 +241,7 @@ func TestLoginFailure(t *testing.T) {
 		"wrong password": {"username": {"admin"}, "password": {"nope"}},
 		"unknown user":   {"username": {"ghost"}, "password": {"pw"}},
 	} {
+		f.admin.guard = loginGuard{} // throttling has its own test; skip the sleeps here
 		resp, err := f.client().PostForm(f.srv.URL+"/login", form)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -515,7 +516,7 @@ func TestCSRFTokenSurvivesRestart(t *testing.T) {
 
 	// A second Admin over the same database stands in for a restart: fresh
 	// in-memory state, same sessions.
-	restarted := New(f.db, f.admin.cipher)
+	restarted := New(f.db, f.admin.cipher, false)
 	req := httptest.NewRequest(http.MethodPost, "/keys", strings.NewReader(url.Values{
 		"csrf_token": {token}, "name": {"from-an-old-form"},
 	}.Encode()))
@@ -541,6 +542,7 @@ func TestLoginHidesUnknownUsernames(t *testing.T) {
 	f.bootstrapAdmin(t, "admin-pw")
 
 	measure := func(username string) time.Duration {
+		f.admin.guard = loginGuard{} // compare bcrypt cost, not the brute-force delay
 		start := time.Now()
 		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
 			"username": {username}, "password": {"wrong-guess"},

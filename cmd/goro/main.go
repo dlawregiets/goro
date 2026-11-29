@@ -151,7 +151,7 @@ func newApp(cfg config) (*app, error) {
 		return nil, err
 	}
 
-	ui := admin.New(db, cipher)
+	ui := admin.New(db, cipher, cfg.httpLoopback || cfg.insecureHTTP)
 	if err := ui.BootstrapAdmin(cfg.adminPW); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("bootstrap admin: %w", err)

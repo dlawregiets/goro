@@ -11,6 +11,11 @@ const sessionLifetime = 30 * 24 * time.Hour
 
 // CreateSession starts a UI session and returns its opaque token.
 func (db *DB) CreateSession(userID int64) (string, error) {
+	// Sweep expired rows here: nothing else ever deletes them.
+	cutoff := formatTime(time.Now().UTC().Add(-sessionLifetime))
+	if _, err := db.sql.Exec(`DELETE FROM sessions WHERE created_at <= ?`, cutoff); err != nil {
+		return "", err
+	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err

@@ -30,6 +30,7 @@ type sseUpstream struct {
 	slow               bool // emit slowly so the client can disconnect
 	crlf               bool // terminate SSE lines with CRLF
 	usageOnFinalChoice bool // attach usage to the last choice-bearing chunk
+	usageAlways        bool // send a usage chunk even without stream_options
 	bigChunk           int  // size of one oversized single-event payload
 }
 
@@ -42,6 +43,7 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		u.bodies = append(u.bodies, string(body))
 		rejectOpts, rejectOther, slow := u.rejectOpts, u.rejectOther, u.slow
 		crlf, usageOnFinalChoice := u.crlf, u.usageOnFinalChoice
+		usageAlways := u.usageAlways
 		bigChunk := u.bigChunk
 		u.mu.Unlock()
 
@@ -72,7 +74,7 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"llo\"}}]}\n\n",
 		}
 		// A real upstream only reports usage when it was asked to.
-		if payload.StreamOptions != nil {
+		if payload.StreamOptions != nil || usageAlways {
 			events = append(events,
 				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":40,\"prompt_tokens_details\":{\"cached_tokens\":25}}}\n\n")
 		}
@@ -500,3 +502,63 @@ func TestTruncateErrorKeepsValidUTF8(t *testing.T) {
 		t.Fatalf("truncateError returned %d bytes, want at most 500", len(got))
 	}
 }
+
+// TestStreamRetryPreservesBigIntegers pins the retry body to the same fidelity
+// rewriteBody keeps: decoding through float64 rounds integers above 2^53.
+func TestStreamRetryPreservesBigIntegers(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.rejectOpts = true
+	f.addSSEModel(t, u)
+
+	body := `{"model":"up/m","stream":true,"seed":9007199254740993,"messages":[{"role":"user","content":"hi"}]}`
+	if _, status := f.streamGet(t, body); status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 after the compat retry", status)
+	}
+	calls := u.calls()
+	if len(calls) != 2 {
+		t.Fatalf("upstream calls = %d, want 2 (one retry)", len(calls))
+	}
+	if !strings.Contains(calls[1], "9007199254740993") {
+		t.Fatalf("retry body rounded the seed: %s", calls[1])
+	}
+}
+
+// TestStreamRetryPricesCapturedUsage covers a retry whose upstream volunteers a
+// usage chunk: the tokens are recorded, so the cost must be too.
+func TestStreamRetryPricesCapturedUsage(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.rejectOpts = true
+	u.usageAlways = true
+	m := f.addSSEModel(t, u)
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6}); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+
+	if _, status := f.streamGet(t, streamBody); status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 after the compat retry", status)
+	}
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	r := requests[0]
+	if r.TokensIn != 100 || r.TokensOut != 40 {
+		t.Fatalf("audit tokens = %d/%d, want 100/40", r.TokensIn, r.TokensOut)
+	}
+	if r.Cost == nil || *r.Cost <= 0 {
+		t.Fatalf("audit Cost = %v, want a positive cost for the captured usage", r.Cost)
+	}
+}
+
+// TestStreamChunkMultilineData covers the SSE spec's split data events: several
+// data: lines join with newlines into one payload, and usage must survive that.
+func TestStreamChunkMultilineData(t *testing.T) {
+	event := "data: {\"choices\":[],\ndata: \"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n"
+	u, has, usageOnly := streamChunk(event)
+	if !has || !usageOnly || u.In != 7 || u.Out != 3 {
+		t.Fatalf("streamChunk = %+v, %v, %v; want usage 7/3 from a split data event", u, has, usageOnly)
+	}
+}
+

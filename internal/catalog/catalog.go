@@ -209,11 +209,11 @@ func getJSON(ctx context.Context, url, apiKey string, out any) error {
 	return json.Unmarshal(body, out)
 }
 
-// snippet trims an error body for the message.
+// snippet trims an error body for the message, dropping a rune the cut split.
 func snippet(body []byte) string {
 	const limit = 200
 	if len(body) > limit {
-		return string(body[:limit])
+		return strings.ToValidUTF8(string(body[:limit]), "")
 	}
 	return string(body)
 }

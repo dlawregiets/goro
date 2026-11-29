@@ -6,7 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"log"
+	"net"
 	"net/http"
+	"sync"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -16,6 +19,50 @@ import (
 // dummyPasswordHash is a bcrypt hash of a throwaway password, compared when no
 // user matches so an unknown username costs the same as a known one.
 const dummyPasswordHash = "$2a$10$i1IG5bFhv3g6RCI0ngu67OezkbOgQ/ynlB5xfYb/nhUNkG2/OmKSS"
+
+// loginFailWindow is how long a failed attempt counts against an IP.
+const loginFailWindow = 15 * time.Minute
+
+// loginGuard stalls repeated password guessing per client IP: each recent
+// failure adds a second to the next attempt, capped at 8. A success clears the
+// slate, so a legit typo costs one second, and no one gets locked out.
+type loginGuard struct {
+	mu    sync.Mutex
+	fails map[string]loginFails
+}
+
+type loginFails struct {
+	n    int
+	last time.Time
+}
+
+// delay returns how long the next attempt from ip must wait.
+func (g *loginGuard) delay(ip string) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
+	for k, f := range g.fails {
+		if now.Sub(f.last) > loginFailWindow {
+			delete(g.fails, k)
+		}
+	}
+	return time.Duration(min(g.fails[ip].n, 8)) * time.Second
+}
+
+// record counts a failed attempt or clears the IP on success.
+func (g *loginGuard) record(ip string, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if ok {
+		delete(g.fails, ip)
+		return
+	}
+	if g.fails == nil {
+		g.fails = make(map[string]loginFails)
+	}
+	f := g.fails[ip]
+	g.fails[ip] = loginFails{n: f.n + 1, last: time.Now()}
+}
 
 // userKey is the context key holding the authenticated user.
 type userKey struct{}
@@ -107,7 +154,7 @@ func (a *Admin) BootstrapAdmin(password string) error {
 	if err := a.db.SetMustChangePassword(admin.ID, true); err != nil {
 		return err
 	}
-	if password != "" {
+	if !generated {
 		log.Printf("goro: first start: created admin with the password from GORO_ADMIN_PASSWORD; a new password must be chosen at first sign-in")
 	}
 	if generated {
@@ -142,6 +189,9 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	username := formValue(r, "username")
 	password := formValue(r, "password")
 
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	time.Sleep(a.guard.delay(ip))
+
 	user, err := a.db.UserByUsername(username)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		a.render(w, http.StatusInternalServerError, "login.html", viewData{Error: "Internal error."})
@@ -154,9 +204,11 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		hash = dummyPasswordHash
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+		a.guard.record(ip, false)
 		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return
 	}
+	a.guard.record(ip, true)
 
 	token, err := a.db.CreateSession(user.ID)
 	if err != nil {

@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -80,12 +81,20 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 // streamChunk reports the usage carried by an SSE event and whether the chunk is
 // the usage-only terminator (usage present, no choices).
 func streamChunk(event string) (usage, bool, bool) {
-	// The space after "data:" is optional in SSE; upstreams send it both ways.
-	payload, ok := strings.CutPrefix(strings.TrimSpace(event), "data:")
-	if !ok {
-		return usage{}, false, false
+	// SSE splits one payload across data: lines; join them back with newlines.
+	// The space after "data:" is optional; upstreams send it both ways.
+	var b strings.Builder
+	for line := range strings.SplitSeq(event, "\n") {
+		data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:")
+		if !ok {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(strings.TrimSpace(data))
 	}
-	payload = strings.TrimSpace(payload)
+	payload := b.String()
 	if !strings.Contains(payload, `"usage"`) {
 		return usage{}, false, false
 	}
@@ -146,9 +155,9 @@ func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.
 					w.Header().Set("X-Accel-Buffering", "no")
 					w.WriteHeader(retry.StatusCode)
 					u, _ := streamCopy(w, retry.Body, false)
-					// Usage may be absent: the upstream call carried no
-					// stream_options, so nothing forced a usage chunk.
-					p.audit(key, model, u, nil, start, retry.StatusCode, "")
+					// Usage may be absent (nothing forced a usage chunk), but when
+					// the upstream volunteered one it must be priced like any other.
+					p.audit(key, model, u, p.priceAt(model.ID, start, u), start, retry.StatusCode, "")
 					return
 				}
 				retry.Body.Close()
@@ -170,9 +179,11 @@ func rejectsStreamOptions(status int, body []byte) bool {
 	return strings.Contains(strings.ToLower(string(body)), "stream_options")
 }
 
-// withoutStreamOptions returns the body with stream_options removed.
+// withoutStreamOptions returns the body with stream_options removed. Raw
+// values keep untouched fields byte-exact, like rewriteBody: float64 would
+// round big integers.
 func withoutStreamOptions(upstreamBody []byte) ([]byte, error) {
-	var payload map[string]any
+	var payload map[string]jsontext.Value
 	if err := json.Unmarshal(upstreamBody, &payload); err != nil {
 		return nil, err
 	}
