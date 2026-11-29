@@ -561,4 +561,3 @@ func TestStreamChunkMultilineData(t *testing.T) {
 		t.Fatalf("streamChunk = %+v, %v, %v; want usage 7/3 from a split data event", u, has, usageOnly)
 	}
 }
-
