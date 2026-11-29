@@ -802,3 +802,32 @@ func TestTransportBoundsHeaderWait(t *testing.T) {
 		t.Fatal("transport has no ResponseHeaderTimeout: a silent upstream can hold requests forever")
 	}
 }
+
+// TestStreamRedirectIsAnError covers a 3xx on a streaming call: redirects are
+// no longer followed, so the 3xx must pass through as the upstream's error and
+// be audited as one, not open an empty event stream recorded as a clean run.
+func TestStreamRedirectIsAnError(t *testing.T) {
+	f := newFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://elsewhere.example/v1")
+		w.WriteHeader(http.StatusMovedPermanently)
+		_, _ = io.WriteString(w, `{"error":{"message":"moved"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	f.addModelAt(t, srv)
+
+	out, status := f.streamGet(t, streamBody)
+	if status != http.StatusMovedPermanently {
+		t.Fatalf("status = %d, want the 3xx passed through", status)
+	}
+	if !strings.Contains(out, "moved") {
+		t.Fatalf("the 3xx body did not reach the client: %q", out)
+	}
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; r.Error == "" {
+		t.Fatal("a 3xx stream was audited as a clean completion")
+	}
+}

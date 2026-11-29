@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -248,5 +249,27 @@ func TestCatalogPricePresence(t *testing.T) {
 	}
 	if p := models[3].Prices; p.Known {
 		t.Fatalf("no pricing block: %+v, want unknown", p)
+	}
+}
+
+// TestListModelsDoesNotFollowRedirects pins the egress boundary of the standing
+// catalog path: a redirecting provider must not be able to aim goro's model
+// listing at another server.
+func TestListModelsDoesNotFollowRedirects(t *testing.T) {
+	var reached atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+		_, _ = w.Write([]byte(`{"data":[{"id":"reached"}]}`))
+	}))
+	t.Cleanup(target.Close)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", target.URL+"/models")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	if _, err := ListModels(t.Context(), srv.URL, ""); err == nil || reached.Load() {
+		t.Fatalf("redirect followed: err = %v, target reached = %v", err, reached.Load())
 	}
 }

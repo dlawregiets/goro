@@ -17,6 +17,13 @@ import (
 // timeout bounds a catalog lookup; these are UI-triggered, not hot path.
 const timeout = 15 * time.Second
 
+// catalogClient does not follow redirects: a provider base URL must not be able
+// to aim goro's model listing (or the standing price refresh) at another
+// server.
+var catalogClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // UpstreamModel is one model offered by an upstream provider.
 type UpstreamModel struct {
 	ID              string
@@ -206,7 +213,7 @@ func getJSON(ctx context.Context, url, apiKey string, out any) error {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := catalogClient.Do(req)
 	if err != nil {
 		return err
 	}

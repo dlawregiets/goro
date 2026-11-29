@@ -37,9 +37,10 @@ type Admin struct {
 	cipher    *crypto.Cipher
 	templates *template.Template
 
-	// plainHTTP is true only when the operator explicitly chose plain HTTP
-	// (GORO_INSECURE_HTTP or loopback mode). Otherwise session cookies are
-	// Secure, including behind a TLS-terminating proxy where r.TLS is nil.
+	// plainHTTP is true only when the operator explicitly chose the
+	// development-only GORO_INSECURE_HTTP. Loopback mode serves behind a
+	// TLS-terminating proxy, so its cookies stay Secure even though r.TLS is
+	// nil.
 	plainHTTP bool
 
 	// guard slows repeated password guessing per client IP.

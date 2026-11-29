@@ -240,12 +240,36 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		a.render(w, http.StatusInternalServerError, "login.html", viewData{Error: "Internal error."})
 		return
 	}
+	// bcrypt gave a racing password change a window to commit between the
+	// lookup and this insert; do not hand out a session that outlives it.
+	if !a.recheckSession(user.ID, hash, token) {
+		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
+		return
+	}
 	a.setSessionCookie(w, r, token)
 	if user.MustChangePassword {
 		http.Redirect(w, r, "/account", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// recheckSession drops a freshly minted session when the password hash changed
+// since the login authenticated against it. A password change whose transaction
+// commits between the auth lookup and the session insert revokes every session
+// that existed — not this one — and a stolen old password timed into a change
+// would otherwise outlive the change.
+func (a *Admin) recheckSession(userID int64, authenticatedHash, token string) bool {
+	fresh, err := a.db.UserByID(userID)
+	if err != nil {
+		// The account vanished mid-login; the session join rejects it anyway.
+		return true
+	}
+	if fresh.PasswordHash == authenticatedHash {
+		return true
+	}
+	_ = a.db.DeleteSession(token)
+	return false
 }
 
 // crossSiteLogin reports whether the request was forged by another origin.

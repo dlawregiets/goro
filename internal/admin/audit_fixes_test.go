@@ -33,7 +33,7 @@ func TestSessionCookieSecureByDefault(t *testing.T) {
 }
 
 // TestSessionCookiePlainHTTPMode covers the explicit opt-out: an operator who
-// chose GORO_INSECURE_HTTP or loopback HTTP needs a cookie the browser sends.
+// chose GORO_INSECURE_HTTP needs a cookie the browser sends over plain HTTP.
 func TestSessionCookiePlainHTTPMode(t *testing.T) {
 	f := newFixture(t)
 	a := New(f.db, f.admin.cipher, true)

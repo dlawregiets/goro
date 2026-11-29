@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -670,5 +671,55 @@ func TestLoginRejectsCrossSitePOST(t *testing.T) {
 	resp3.Body.Close()
 	if resp3.StatusCode != http.StatusSeeOther {
 		t.Fatalf("origin-less login: status = %d, want 303", resp3.StatusCode)
+	}
+}
+
+// TestStaleAuthSessionIsRevoked covers the race finding 3 closes: a password
+// change whose transaction commits between the login's auth lookup and its
+// session insert deletes every session that existed — not the one the login is
+// about to mint. Re-checking the hash after the insert must catch it, or a
+// stolen old password timed into a change mints a session that outlives it.
+func TestStaleAuthSessionIsRevoked(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	oldHash := admin.PasswordHash
+
+	// The racing change commits after the login authenticated against
+	// oldHash, but before its session insert.
+	newHash := []byte("$2a$10$replacement-hash-value-aaaaaaaaaaaaaaaaaaaaa")
+	if err := f.db.ChangePassword(admin.ID, oldHash, string(newHash), false); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	token, err := f.db.CreateSession(admin.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	if f.admin.recheckSession(admin.ID, oldHash, token) {
+		t.Fatal("a session minted under the old password survived the change")
+	}
+	if _, err := f.db.SessionUser(token); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("revoked session still resolves, err = %v", err)
+	}
+
+	// With no race the recheck leaves the session alone.
+	fresh, err := f.db.UserByID(admin.ID)
+	if err != nil {
+		t.Fatalf("UserByID: %v", err)
+	}
+	keep, err := f.db.CreateSession(admin.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if !f.admin.recheckSession(admin.ID, fresh.PasswordHash, keep) {
+		t.Fatal("recheck revoked a session whose hash never changed")
+	}
+	if _, err := f.db.SessionUser(keep); err != nil {
+		t.Fatalf("session wrongly revoked: %v", err)
 	}
 }

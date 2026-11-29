@@ -58,12 +58,23 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 	}
 
 	for {
-		// A reader, not a scanner: an SSE event is as large as the model's chunk,
-		// and a fixed token limit would silently end the stream mid-response.
-		line, err := reader.ReadString('\n')
-		if line != "" {
-			line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
-			if line == "" {
+		// ReadSlice, not ReadString: a line longer than the read buffer comes
+		// back in bounded chunks, so an upstream that never sends a newline
+		// cannot grow memory past one buffer plus the event cap.
+		line, err := reader.ReadSlice('\n')
+		if len(line) > 0 {
+			if errors.Is(err, bufio.ErrBufferFull) {
+				// A line still in progress: assemble it without adding line
+				// breaks the upstream did not send.
+				event.WriteString(string(line))
+				if event.Len() > maxEventBytes {
+					return got, found, fmt.Errorf("SSE event exceeded %d MiB without a blank line", maxEventBytes>>20)
+				}
+				continue
+			}
+			trimmed := strings.TrimSuffix(string(line), "\n")
+			trimmed = strings.TrimSuffix(trimmed, "\r")
+			if trimmed == "" {
 				ok, done := dispatchEvent()
 				if !ok || done {
 					// A failed write means the client is gone; [DONE] means the
@@ -71,7 +82,7 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 					return got, found, nil
 				}
 			} else {
-				event.WriteString(line)
+				event.WriteString(trimmed)
 				event.WriteString("\n")
 				if event.Len() > maxEventBytes {
 					return got, found, fmt.Errorf("SSE event exceeded %d MiB without a blank line", maxEventBytes>>20)
@@ -148,7 +159,9 @@ func (p *Proxy) stream(w http.ResponseWriter, r *http.Request, model storage.Mod
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
+		// Redirects are never followed, so a 3xx is the upstream's answer,
+		// not a stream opening; anything but 2xx goes through the error path.
 		p.streamError(w, r, key, model, provider, resp, upstreamBody, injected, start)
 		return
 	}
@@ -196,7 +209,7 @@ func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.
 		stripped, err := withoutStreamOptions(upstreamBody)
 		if err == nil {
 			if retry, retryErr := p.openUpstream(r.Context(), provider, stripped); retryErr == nil {
-				if retry.StatusCode < 400 {
+				if retry.StatusCode < 300 {
 					defer retry.Body.Close()
 					w.Header().Set("Content-Type", "text/event-stream")
 					w.Header().Set("Cache-Control", "no-cache")
