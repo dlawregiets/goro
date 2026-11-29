@@ -561,3 +561,114 @@ func TestLoginHidesUnknownUsernames(t *testing.T) {
 		t.Fatalf("unknown username answered in %v, known username in %v; the gap leaks which accounts exist", unknown, known)
 	}
 }
+
+// TestLoginThrottleIsPerAccount covers the shared-IP deployment behind a TLS
+// proxy: one account's failures must not throttle another account's login.
+func TestLoginThrottleIsPerAccount(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	f.addUser(t, "bob", "bob-pw", "user")
+
+	// Burn three failures as alice from the test client's address.
+	for i := 0; i < 3; i++ {
+		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
+			"username": {"alice"}, "password": {"nope"},
+		})
+		if err != nil {
+			t.Fatalf("failed login %d: %v", i, err)
+		}
+		resp.Body.Close()
+	}
+
+	// bob signs in from the same address and must not pay alice's delay.
+	start := time.Now()
+	f.login(t, "bob", "bob-pw")
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("bob's login took %v: one account's failures throttled another account", took)
+	}
+}
+
+// TestLoginGuardCountsInFlight covers the parallel-guess bypass: attempts that
+// arrive together must not all observe zero failures.
+func TestLoginGuardCountsInFlight(t *testing.T) {
+	g := loginGuard{}
+	const key = "1.2.3.4|alice"
+	delays := make([]time.Duration, 3)
+	for i := range delays {
+		delays[i] = g.enter(key)
+		g.leave(key, false)
+	}
+	// The three concurrent (still settling) guesses: the first is free, the
+	// rest must see the pile growing.
+	live := make([]time.Duration, 3)
+	for i := range live {
+		live[i] = g.enter(key)
+	}
+	var worst time.Duration
+	for _, d := range live {
+		if d > worst {
+			worst = d
+		}
+	}
+	if worst < 2*time.Second {
+		t.Fatalf("parallel guesses all observed zero delay: %v", live)
+	}
+	for range live {
+		g.leave(key, false)
+	}
+	if d := g.enter(key); d < 5*time.Second {
+		t.Fatalf("after five failures the next wait is %v, want at least 5s", d)
+	}
+}
+
+// TestLoginRejectsCrossSitePOST covers login CSRF: another site can submit its
+// own credentials through a victim's browser, landing the victim signed into
+// the attacker's account. A mismatched Origin must be refused.
+func TestLoginRejectsCrossSitePOST(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+
+	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+
+	forged, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	forged.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	forged.Header.Set("Origin", "https://evil.example")
+	resp, err := f.client().Do(forged)
+	if err != nil {
+		t.Fatalf("forged post: %v", err)
+	}
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site login: status = %d, want 403; body %s", resp.StatusCode, body)
+	}
+	if len(resp.Cookies()) != 0 {
+		t.Fatal("cross-site login issued a session cookie")
+	}
+
+	// A same-origin POST is the normal form and must keep working, as must a
+	// POST without any Origin header (non-browser clients).
+	same, _ := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+	same.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	same.Header.Set("Origin", f.srv.URL)
+	resp2, err := f.client().Do(same)
+	if err != nil {
+		t.Fatalf("same-origin post: %v", err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("same-origin login: status = %d, want 303", resp2.StatusCode)
+	}
+
+	f.admin.guard = loginGuard{}
+	resp3, err := f.client().PostForm(f.srv.URL+"/login", form)
+	if err != nil {
+		t.Fatalf("origin-less post: %v", err)
+	}
+	resp3.Body.Close()
+	if resp3.StatusCode != http.StatusSeeOther {
+		t.Fatalf("origin-less login: status = %d, want 303", resp3.StatusCode)
+	}
+}

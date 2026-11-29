@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -23,45 +24,59 @@ const dummyPasswordHash = "$2a$10$i1IG5bFhv3g6RCI0ngu67OezkbOgQ/ynlB5xfYb/nhUNkG
 // loginFailWindow is how long a failed attempt counts against an IP.
 const loginFailWindow = 15 * time.Minute
 
-// loginGuard stalls repeated password guessing per client IP: each recent
-// failure adds a second to the next attempt, capped at 8. A success clears the
-// slate, so a legit typo costs one second, and no one gets locked out.
+// loginGuard stalls repeated password guessing per client IP and account:
+// each recent failure adds a second to the next attempt, capped at 8. The key
+// combines IP and username, so behind a reverse proxy — where every browser
+// shares one address — an attacker only throttles the account they are guessing
+// at, and a success clears only that account's slate. Attempts still in flight
+// count toward the delay, so parallel guesses cannot all observe zero failures
+// and run unthrottled.
 type loginGuard struct {
 	mu    sync.Mutex
 	fails map[string]loginFails
 }
 
 type loginFails struct {
-	n    int
-	last time.Time
+	n        int
+	inflight int
+	last     time.Time
 }
 
-// delay returns how long the next attempt from ip must wait.
-func (g *loginGuard) delay(ip string) time.Duration {
+// enter registers an attempt and returns how long it must wait first.
+func (g *loginGuard) enter(key string) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	now := time.Now()
-	for k, f := range g.fails {
-		if now.Sub(f.last) > loginFailWindow {
-			delete(g.fails, k)
-		}
-	}
-	return time.Duration(min(g.fails[ip].n, 8)) * time.Second
-}
-
-// record counts a failed attempt or clears the IP on success.
-func (g *loginGuard) record(ip string, ok bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if ok {
-		delete(g.fails, ip)
-		return
-	}
 	if g.fails == nil {
 		g.fails = make(map[string]loginFails)
 	}
-	f := g.fails[ip]
-	g.fails[ip] = loginFails{n: f.n + 1, last: time.Now()}
+	now := time.Now()
+	for k, f := range g.fails {
+		if now.Sub(f.last) > loginFailWindow && f.inflight == 0 {
+			delete(g.fails, k)
+		}
+	}
+	f := g.fails[key]
+	f.inflight++
+	g.fails[key] = f
+	return time.Duration(min(f.n+f.inflight-1, 8)) * time.Second
+}
+
+// leave settles an attempt: a success clears the slate, a failure counts.
+func (g *loginGuard) leave(key string, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f, present := g.fails[key]
+	if !present {
+		return
+	}
+	f.inflight--
+	if ok {
+		delete(g.fails, key)
+		return
+	}
+	f.n++
+	f.last = time.Now()
+	g.fails[key] = f
 }
 
 // userKey is the context key holding the authenticated user.
@@ -182,6 +197,14 @@ func (a *Admin) firstRunPending() bool {
 
 // login authenticates a username and password.
 func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
+	// Login has no session yet, so a CSRF token cannot protect it: a cross-site
+	// form would submit the attacker's own credentials through the victim's
+	// browser and land the victim in the attacker's account. Browsers always
+	// send Origin on cross-site posts; refuse the mismatch.
+	if crossSiteLogin(r) {
+		a.render(w, http.StatusForbidden, "login.html", viewData{Error: "Cross-site form submissions are not accepted."})
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		a.render(w, http.StatusBadRequest, "login.html", viewData{Error: "Malformed form submission."})
 		return
@@ -190,10 +213,12 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	password := formValue(r, "password")
 
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	time.Sleep(a.guard.delay(ip))
+	guardKey := ip + "|" + username
+	time.Sleep(a.guard.enter(guardKey))
 
 	user, err := a.db.UserByUsername(username)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		a.guard.leave(guardKey, false)
 		a.render(w, http.StatusInternalServerError, "login.html", viewData{Error: "Internal error."})
 		return
 	}
@@ -204,11 +229,11 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		hash = dummyPasswordHash
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
-		a.guard.record(ip, false)
+		a.guard.leave(guardKey, false)
 		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return
 	}
-	a.guard.record(ip, true)
+	a.guard.leave(guardKey, true)
 
 	token, err := a.db.CreateSession(user.ID)
 	if err != nil {
@@ -221,6 +246,21 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// crossSiteLogin reports whether the request was forged by another origin.
+// No Origin header means a non-browser client or an old same-origin form post;
+// both are fine.
+func crossSiteLogin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return true
+	}
+	return u.Host != r.Host
 }
 
 // logout ends the session.

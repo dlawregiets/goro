@@ -49,32 +49,43 @@ func TestSessionCookiePlainHTTPMode(t *testing.T) {
 // from one IP stall the next attempt, success clears it, old failures expire.
 func TestLoginGuardDelaysAndResets(t *testing.T) {
 	var g loginGuard
-	const ip = "1.2.3.4"
-	if d := g.delay(ip); d != 0 {
+	const key = "1.2.3.4|alice"
+	// enter/leave must pair even for the read-only checks, so every probe here
+	// is settled: true clears nothing, false counts as a failure.
+	if d := g.enter(key); d != 0 {
 		t.Fatalf("fresh guard delay = %v, want 0", d)
 	}
-	g.record(ip, false)
-	g.record(ip, false)
-	if d := g.delay(ip); d != 2*time.Second {
+	g.leave(key, true)
+	g.enter(key)
+	g.leave(key, false)
+	g.enter(key)
+	g.leave(key, false)
+	if d := g.enter(key); d != 2*time.Second {
 		t.Fatalf("delay after 2 failures = %v, want 2s", d)
 	}
+	g.leave(key, false)
 	for range 20 {
-		g.record(ip, false)
+		g.enter(key)
+		g.leave(key, false)
 	}
-	if d := g.delay(ip); d != 8*time.Second {
+	if d := g.enter(key); d != 8*time.Second {
 		t.Fatalf("delay after 22 failures = %v, want the 8s cap", d)
 	}
-	g.record(ip, true)
-	if d := g.delay(ip); d != 0 {
+	g.leave(key, false)
+	g.enter(key)
+	g.leave(key, true)
+	if d := g.enter(key); d != 0 {
 		t.Fatalf("delay after success = %v, want 0", d)
 	}
-	g.record(ip, false)
+	g.leave(key, true)
+	g.enter(key)
+	g.leave(key, false)
 	g.mu.Lock()
-	f := g.fails[ip]
+	f := g.fails[key]
 	f.last = time.Now().Add(-loginFailWindow - time.Minute)
-	g.fails[ip] = f
+	g.fails[key] = f
 	g.mu.Unlock()
-	if d := g.delay(ip); d != 0 {
+	if d := g.enter(key); d != 0 {
 		t.Fatalf("delay after the window passed = %v, want 0", d)
 	}
 }
