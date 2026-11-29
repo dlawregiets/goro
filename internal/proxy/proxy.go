@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dlawregiets/goro/internal/crypto"
 	"github.com/dlawregiets/goro/internal/storage"
@@ -28,6 +29,10 @@ func New(db *storage.DB, c *crypto.Cipher) *Proxy {
 	// harness calls would pay a TLS handshake per request beyond that.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = 32
+	// Bound the wait for the upstream's first response bytes: a provider that
+	// accepts the connection but never answers cannot hold requests and
+	// connections open indefinitely. The stream itself stays unbounded.
+	transport.ResponseHeaderTimeout = 60 * time.Second
 	return &Proxy{db: db, cipher: c, client: &http.Client{Transport: transport}}
 }
 

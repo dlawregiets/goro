@@ -30,6 +30,11 @@ func main() {
 // long, long enough to stay off the provider's radar.
 const priceRefreshInterval = 12 * time.Hour
 
+// shutdownGracePeriod is how long SIGTERM waits for in-flight streams. Ten
+// seconds cut paid generations mid-response; this outlasts any generation a
+// harness runs.
+const shutdownGracePeriod = 5 * time.Minute
+
 // version is stamped by the release build; it stays "dev" for a source build.
 var version = "dev"
 
@@ -139,7 +144,9 @@ func runWithArgs(args []string) int {
 		}
 	case <-ctx.Done():
 		log.Printf("goro: shutting down")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		// Generations run for minutes; give active streams time to finish and
+		// write their usage rows. The supervisor's kill timeout is the ceiling.
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGracePeriod)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			log.Printf("goro: shutdown: %v", err)

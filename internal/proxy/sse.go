@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -16,9 +17,16 @@ import (
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
+// maxEventBytes bounds one buffered SSE event: a real one is far smaller, and
+// an upstream that never terminates an event cannot exhaust memory.
+const maxEventBytes = 16 << 20
+
 // streamCopy forwards SSE events as they arrive, capturing usage from any chunk
 // that carries it. A usage-only chunk is dropped unless the client asked for it.
-func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (usage, bool) {
+// It returns the captured usage, whether any was seen, and the error that ended
+// the stream early: nil for a clean end, a [DONE], or the client hanging up; the
+// upstream's transport error when the response was truncated mid-generation.
+func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (usage, bool, error) {
 	var (
 		got    usage
 		found  bool
@@ -27,25 +35,26 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 		event  strings.Builder
 	)
 
-	// flushEvent writes one event followed by the blank line that terminates it.
-	// SSE clients dispatch an event only on that blank line.
-	flushEvent := func() bool {
+	// dispatchEvent writes one event followed by the blank line that terminates
+	// it. SSE clients dispatch an event only on that blank line. It reports
+	// whether the client still reads and whether the event was the [DONE] marker.
+	dispatchEvent := func() (ok, done bool) {
 		raw := event.String()
 		event.Reset()
 		if raw == "" {
-			return true
+			return true, false
 		}
 		if u, hasUsage, usageOnly := streamChunk(raw); hasUsage {
 			got, found = u, true
 			if usageOnly && !clientWantsUsage {
-				return true
+				return true, false
 			}
 		}
 		if _, err := io.WriteString(w, raw+"\n"); err != nil {
-			return false
+			return false, false
 		}
 		_ = rc.Flush()
-		return true
+		return true, isDoneEvent(raw)
 	}
 
 	for {
@@ -55,34 +64,40 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 		if line != "" {
 			line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 			if line == "" {
-				if !flushEvent() {
-					return got, found
+				ok, done := dispatchEvent()
+				if !ok || done {
+					// A failed write means the client is gone; [DONE] means the
+					// stream is over and no more reading is worth holding it for.
+					return got, found, nil
 				}
 			} else {
 				event.WriteString(line)
 				event.WriteString("\n")
+				if event.Len() > maxEventBytes {
+					return got, found, fmt.Errorf("SSE event exceeded %d MiB without a blank line", maxEventBytes>>20)
+				}
 			}
 		}
 		if err != nil {
-			// A transport failure mid-stream is worth a line in the log: the
-			// client sees the response end normally. A canceled request is the
-			// client hanging up, which happens on every user cancel or reconnect
-			// and is not goro's business.
-			if !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
-				log.Printf("goro: upstream stream ended early: %v", err)
+			// SSE clients dispatch only blank-line-terminated events, so a
+			// fragment at the end is discarded — except the odd upstream that
+			// sends its final [DONE] without the blank line.
+			if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
+				if isDoneEvent(event.String()) {
+					dispatchEvent()
+				}
+				return got, found, nil
 			}
-			break
+			// An upstream transport failure truncates the generation; return it
+			// so the audit row can say so instead of recording a clean success.
+			return got, found, err
 		}
 	}
-	flushEvent()
-	return got, found
 }
 
-// streamChunk reports the usage carried by an SSE event and whether the chunk is
-// the usage-only terminator (usage present, no choices).
-func streamChunk(event string) (usage, bool, bool) {
-	// SSE splits one payload across data: lines; join them back with newlines.
-	// The space after "data:" is optional; upstreams send it both ways.
+// dataPayload joins an SSE event's data lines, the payload a client dispatches.
+// The space after "data:" is optional; upstreams send it both ways.
+func dataPayload(event string) string {
 	var b strings.Builder
 	for line := range strings.SplitSeq(event, "\n") {
 		data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:")
@@ -94,7 +109,18 @@ func streamChunk(event string) (usage, bool, bool) {
 		}
 		b.WriteString(strings.TrimSpace(data))
 	}
-	payload := b.String()
+	return b.String()
+}
+
+// isDoneEvent reports whether a complete event is the stream's [DONE] marker.
+func isDoneEvent(event string) bool {
+	return dataPayload(event) == "[DONE]"
+}
+
+// streamChunk reports the usage carried by an SSE event and whether the chunk is
+// the usage-only terminator (usage present, no choices).
+func streamChunk(event string) (usage, bool, bool) {
+	payload := dataPayload(event)
 	if !strings.Contains(payload, `"usage"`) {
 		return usage{}, false, false
 	}
@@ -133,21 +159,38 @@ func (p *Proxy) stream(w http.ResponseWriter, r *http.Request, model storage.Mod
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(resp.StatusCode)
 
-	u, found := streamCopy(w, resp.Body, clientWantsUsage)
-	// No reported usage means an unknown cost, never a confident $0.
+	u, found, copyErr := streamCopy(w, resp.Body, clientWantsUsage)
+	// No reported usage means an unknown cost, never a confident $0. A
+	// truncated stream stays a 200 on the wire (the headers are long gone),
+	// but the audit row must say what actually happened.
+	errMsg := ""
+	if copyErr != nil {
+		errMsg = "stream ended early: " + copyErr.Error()
+	}
 	var cost *float64
 	if found {
 		cost = p.priceAt(model.ID, start, u)
 	}
-	p.audit(key, model, u, cost, start, resp.StatusCode, "")
+	p.audit(key, model, u, cost, start, resp.StatusCode, errMsg)
 }
 
 // streamError passes an upstream error through verbatim, retrying once without
 // stream_options when Goro injected the field and the upstream rejected it.
 func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.APIKey, model storage.Model, provider storage.Provider, resp *http.Response, upstreamBody []byte, injected bool, start time.Time) {
-	// An error body is small; the cap only stops a hostile one from filling memory.
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	resp.Body.Close()
+	// An error body is small; the cap only stops a hostile one from filling
+	// memory. A read failure or an oversized body is logged rather than
+	// silently passed off as the upstream's answer.
+	readErrorBody := func(r *http.Response) []byte {
+		body, readErr := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if readErr != nil {
+			log.Printf("goro: read upstream error body: %v", readErr)
+		} else if len(body) == 1<<20 {
+			log.Printf("goro: upstream error body exceeded %d bytes; truncated", 1<<20)
+		}
+		r.Body.Close()
+		return body
+	}
+	body := readErrorBody(resp)
 
 	if injected && rejectsStreamOptions(resp.StatusCode, body) {
 		stripped, err := withoutStreamOptions(upstreamBody)
@@ -159,7 +202,7 @@ func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.
 					w.Header().Set("Cache-Control", "no-cache")
 					w.Header().Set("X-Accel-Buffering", "no")
 					w.WriteHeader(retry.StatusCode)
-					u, found := streamCopy(w, retry.Body, false)
+					u, found, _ := streamCopy(w, retry.Body, false)
 					// Usage may be absent (nothing forced a usage chunk), but when
 					// the upstream volunteered one it must be priced like any other.
 					var cost *float64
@@ -169,7 +212,10 @@ func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.
 					p.audit(key, model, u, cost, start, retry.StatusCode, "")
 					return
 				}
-				retry.Body.Close()
+				// The retry failed too: its status and body are what the client
+				// must see and the audit must record, not the stale first
+				// rejection.
+				resp, body = retry, readErrorBody(retry)
 			}
 		}
 	}

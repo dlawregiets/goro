@@ -5,10 +5,9 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
-	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +26,7 @@ type sseUpstream struct {
 	bodies             []string
 	rejectOpts         bool // reject stream_options with 400
 	rejectOther        bool // reject with an unrelated 400
+	failRetry          bool // reject the follow-up (no stream_options) with its own error
 	slow               bool // emit slowly so the client can disconnect
 	crlf               bool // terminate SSE lines with CRLF
 	usageOnFinalChoice bool // attach usage to the last choice-bearing chunk
@@ -42,6 +42,7 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		u.mu.Lock()
 		u.bodies = append(u.bodies, string(body))
 		rejectOpts, rejectOther, slow := u.rejectOpts, u.rejectOther, u.slow
+		failRetry := u.failRetry
 		crlf, usageOnFinalChoice := u.crlf, u.usageOnFinalChoice
 		usageAlways := u.usageAlways
 		bigChunk := u.bigChunk
@@ -53,6 +54,11 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		_ = json.Unmarshal(body, &payload)
 
 		switch {
+		case failRetry && payload.StreamOptions == nil:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"rate limited, retry later"}}`)
+			return
 		case rejectOpts && payload.StreamOptions != nil:
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
@@ -143,25 +149,24 @@ func (f *fixture) streamGet(t *testing.T, body string) (string, int) {
 	return string(raw), resp.StatusCode
 }
 
-// TestStreamCopyLogsOnlyUpstreamFailures pins the line that used to fire on
-// every user cancel: a canceled request is routine, a truncated one is not.
-func TestStreamCopyLogsOnlyUpstreamFailures(t *testing.T) {
+// TestStreamCopyReturnsUpstreamFailures pins the contract the audit relies on:
+// a client hangup is routine and quiet, an upstream truncation is an error the
+// audit row must carry.
+func TestStreamCopyReturnsUpstreamFailures(t *testing.T) {
 	event := "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
 	for _, tc := range []struct {
-		name    string
-		err     error
-		wantLog bool
+		name string
+		err  error
+		want error
 	}{
-		{"client cancel", context.Canceled, false},
-		{"upstream truncation", io.ErrUnexpectedEOF, true},
+		{"client cancel", context.Canceled, nil},
+		{"clean end", io.EOF, nil},
+		{"upstream truncation", io.ErrUnexpectedEOF, io.ErrUnexpectedEOF},
 	} {
-		var logged bytes.Buffer
-		log.SetOutput(&logged)
 		body := io.MultiReader(strings.NewReader(event), iotest.ErrReader(tc.err))
-		streamCopy(httptest.NewRecorder(), body, false)
-		log.SetOutput(os.Stderr)
-		if got := logged.Len() > 0; got != tc.wantLog {
-			t.Errorf("%s: logged = %v, want %v (%q)", tc.name, got, tc.wantLog, logged.String())
+		_, _, err := streamCopy(httptest.NewRecorder(), body, false)
+		if (err == nil) != (tc.want == nil) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
 		}
 	}
 }
@@ -559,5 +564,241 @@ func TestStreamChunkMultilineData(t *testing.T) {
 	u, has, usageOnly := streamChunk(event)
 	if !has || !usageOnly || u.In != 7 || u.Out != 3 {
 		t.Fatalf("streamChunk = %+v, %v, %v; want usage 7/3 from a split data event", u, has, usageOnly)
+	}
+}
+
+// brokenStreamServer fakes an upstream that streams then breaks the connection
+// abruptly (RST), so the proxy sees a transport error, not a clean EOF.
+func brokenStreamServer(t *testing.T, events string, lingerZero bool) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, events)
+		_ = http.NewResponseController(w).Flush()
+		if lingerZero {
+			if hjer, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hjer.Hijack(); err == nil {
+					if tcp, ok := conn.(*net.TCPConn); ok {
+						_ = tcp.SetLinger(0)
+					}
+					_ = conn.Close()
+				}
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// addPlainModel exposes the fixture's model against an arbitrary server.
+func (f *fixture) addModelAt(t *testing.T, srv *httptest.Server) storage.Model {
+	t.Helper()
+	p := f.addProvider(t, &upstream{Server: srv})
+	m, err := f.db.CreateModel(p.ID, "m", "up/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	return m
+}
+
+// TestStreamTruncationIsAudited covers a generation the upstream breaks
+// mid-response: the audit row must say so instead of recording a clean 200.
+func TestStreamTruncationIsAudited(t *testing.T) {
+	f := newFixture(t)
+	srv := brokenStreamServer(t,
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"he\"}}]}\n\n", true)
+	f.addModelAt(t, srv)
+
+	out, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !strings.Contains(out, `"content":"he"`) {
+		t.Fatalf("complete event not delivered: %q", out)
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; r.Error == "" {
+		t.Fatal("truncated stream audited as clean: the error column is empty")
+	}
+}
+
+// TestStreamPartialEventNotDispatched covers the SSE rule clients implement:
+// only a blank line dispatches an event. An upstream dying mid-event leaves the
+// fragment undelivered and the truncation audited.
+func TestStreamPartialEventNotDispatched(t *testing.T) {
+	f := newFixture(t)
+	srv := brokenStreamServer(t,
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"he\"}}]}\n\ndata: {\"partial", true)
+	f.addModelAt(t, srv)
+
+	out, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if strings.Contains(out, "partial") {
+		t.Fatalf("an event with no terminating blank line was dispatched: %q", out)
+	}
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; r.Error == "" {
+		t.Fatal("mid-event truncation audited as clean")
+	}
+}
+
+// TestStreamDoneEndsStream covers the terminator: after [DONE] the proxy stops
+// reading, so an upstream that holds the connection open cannot keep the
+// request alive.
+func TestStreamDoneEndsStream(t *testing.T) {
+	f := newFixture(t)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		_ = http.NewResponseController(w).Flush()
+		<-release // the upstream never closes the connection
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	f.addModelAt(t, srv)
+
+	type result struct {
+		out    string
+		status int
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, status := f.streamGet(t, streamBody)
+		done <- result{out, status}
+	}()
+	select {
+	case r := <-done:
+		if r.status != http.StatusOK || !strings.Contains(r.out, "[DONE]") {
+			t.Fatalf("status = %d, body = %q", r.status, r.out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream did not end at [DONE]; the proxy kept waiting on the upstream")
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; r.Error != "" {
+		t.Fatalf("clean [DONE] audited with error %q", r.Error)
+	}
+}
+
+// TestStreamDoneWithoutBlankLine covers the quirk some upstreams show: the
+// final [DONE] arrives without the blank line that formally terminates it. It
+// must still reach the client.
+func TestStreamDoneWithoutBlankLine(t *testing.T) {
+	f := newFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n") // no blank line, then EOF
+	}))
+	t.Cleanup(srv.Close)
+	f.addModelAt(t, srv)
+
+	out, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !strings.Contains(out, "[DONE]") {
+		t.Fatalf("final [DONE] without a blank line was dropped: %q", out)
+	}
+}
+
+// TestStreamEventSizeBounded covers a hostile upstream: an event that never
+// terminates must not buffer without limit.
+func TestStreamEventSizeBounded(t *testing.T) {
+	f := newFixture(t)
+	big := "data: " + strings.Repeat("A", 17<<20)
+	srv := brokenStreamServer(t, big, true)
+	f.addModelAt(t, srv)
+
+	out, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if strings.Contains(out, "AAAA") {
+		t.Fatal("unterminated oversized event was forwarded")
+	}
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; r.Error == "" {
+		t.Fatal("oversized unterminated event audited as clean")
+	}
+}
+
+// TestStreamRetryFailureIsCurrent covers a compat retry that also fails: the
+// client and the audit must see the retry's own error, not the stale
+// stream_options rejection from the first attempt.
+func TestStreamRetryFailureIsCurrent(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.rejectOpts = true
+	u.failRetry = true
+	f.addSSEModel(t, u)
+
+	out, status := f.streamGet(t, streamBody)
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", status)
+	}
+	if !strings.Contains(out, "rate limited") {
+		t.Fatalf("client saw the stale first error, not the retry's: %q", out)
+	}
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; !strings.Contains(r.Error, "rate limited") {
+		t.Fatalf("audit recorded the stale first error: %q", r.Error)
+	}
+}
+
+// TestStreamExplicitUsageOptOut pins the contract for clients that say no: an
+// explicit include_usage:false (or an empty stream_options) must not earn a
+// volunteered usage-only event, even when the upstream sends one.
+func TestStreamExplicitUsageOptOut(t *testing.T) {
+	for name, opts := range map[string]string{
+		"explicit false": `"stream_options":{"include_usage":false}`,
+		"empty object":   `"stream_options":{}`,
+	} {
+		f := newFixture(t)
+		u := newSSEUpstream(t)
+		u.usageAlways = true
+		f.addSSEModel(t, u)
+
+		out, status := f.streamGet(t,
+			`{"model":"up/m","stream":true,`+opts+`,"messages":[]}`)
+		if status != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200", name, status)
+		}
+		if strings.Contains(out, `"usage"`) {
+			t.Fatalf("%s: usage event forced on a client that opted out: %q", name, out)
+		}
+	}
+}
+
+// TestTransportBoundsHeaderWait pins the guard against a provider that accepts
+// the connection but never answers: the wait for the first response bytes is
+// bounded even though the stream itself may run long.
+func TestTransportBoundsHeaderWait(t *testing.T) {
+	tr := New(nil, nil).client.Transport.(*http.Transport)
+	if tr.ResponseHeaderTimeout <= 0 {
+		t.Fatal("transport has no ResponseHeaderTimeout: a silent upstream can hold requests forever")
 	}
 }
