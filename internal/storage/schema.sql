@@ -34,7 +34,12 @@ CREATE TABLE IF NOT EXISTS price_snapshots (
 	ts         TEXT NOT NULL,
 	prompt     REAL NOT NULL,
 	completion REAL NOT NULL,
-	cache_read REAL NOT NULL
+	cache_read REAL NOT NULL,
+	-- known = the upstream published these prices (an all-zero row is then a
+	-- real $0, not unknown pricing); cache_read_known = the cache price
+	-- specifically, so a free cache is not billed at the prompt price.
+	known            INTEGER NOT NULL DEFAULT 1,
+	cache_read_known INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_price_snapshots_model ON price_snapshots (model_id, ts);

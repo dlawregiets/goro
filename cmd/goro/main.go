@@ -25,6 +25,11 @@ func main() {
 	os.Exit(run())
 }
 
+// priceRefreshInterval is how often the background refresher re-reads provider
+// catalogs. Short enough that a provider price change cannot stay unnoticed for
+// long, long enough to stay off the provider's radar.
+const priceRefreshInterval = 12 * time.Hour
+
 // version is stamped by the release build; it stays "dev" for a source build.
 var version = "dev"
 
@@ -69,6 +74,25 @@ func runWithArgs(args []string) int {
 		}
 		return 0
 	}
+
+	// Price snapshots used to refresh only when an admin opened a provider's
+	// models page; keep them current on their own so historical cost matches
+	// what providers actually charge.
+	refresherCtx, stopRefresher := context.WithCancel(context.Background())
+	defer stopRefresher()
+	go func() {
+		app.admin.RefreshPrices(refresherCtx)
+		tick := time.NewTicker(priceRefreshInterval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-refresherCtx.Done():
+				return
+			case <-tick.C:
+				app.admin.RefreshPrices(refresherCtx)
+			}
+		}
+	}()
 
 	srv := &http.Server{
 		Addr:              cfg.listen,

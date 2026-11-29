@@ -532,7 +532,7 @@ func TestStreamRetryPricesCapturedUsage(t *testing.T) {
 	u.rejectOpts = true
 	u.usageAlways = true
 	m := f.addSSEModel(t, u)
-	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6}); err != nil {
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6, Known: true}); err != nil {
 		t.Fatalf("SavePrices: %v", err)
 	}
 

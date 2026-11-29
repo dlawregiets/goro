@@ -109,9 +109,9 @@ func streamChunk(event string) (usage, bool, bool) {
 }
 
 // stream performs the streaming call, including the stream_options compat
-// retry, and audits the result.
-func (p *Proxy) stream(w http.ResponseWriter, r *http.Request, model storage.Model, provider storage.Provider, upstreamBody []byte, injected bool) {
-	start := time.Now()
+// retry, and audits the result. clientWantsUsage reports whether the client
+// asked for usage-only stream events.
+func (p *Proxy) stream(w http.ResponseWriter, r *http.Request, model storage.Model, provider storage.Provider, upstreamBody []byte, injected, clientWantsUsage bool, start time.Time) {
 	key := apiKeyFrom(r)
 
 	resp, err := p.openUpstream(r.Context(), provider, upstreamBody)
@@ -133,8 +133,13 @@ func (p *Proxy) stream(w http.ResponseWriter, r *http.Request, model storage.Mod
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(resp.StatusCode)
 
-	u, _ := streamCopy(w, resp.Body, !injected)
-	p.audit(key, model, u, p.priceAt(model.ID, start, u), start, resp.StatusCode, "")
+	u, found := streamCopy(w, resp.Body, clientWantsUsage)
+	// No reported usage means an unknown cost, never a confident $0.
+	var cost *float64
+	if found {
+		cost = p.priceAt(model.ID, start, u)
+	}
+	p.audit(key, model, u, cost, start, resp.StatusCode, "")
 }
 
 // streamError passes an upstream error through verbatim, retrying once without
@@ -154,10 +159,14 @@ func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.
 					w.Header().Set("Cache-Control", "no-cache")
 					w.Header().Set("X-Accel-Buffering", "no")
 					w.WriteHeader(retry.StatusCode)
-					u, _ := streamCopy(w, retry.Body, false)
+					u, found := streamCopy(w, retry.Body, false)
 					// Usage may be absent (nothing forced a usage chunk), but when
 					// the upstream volunteered one it must be priced like any other.
-					p.audit(key, model, u, p.priceAt(model.ID, start, u), start, retry.StatusCode, "")
+					var cost *float64
+					if found {
+						cost = p.priceAt(model.ID, start, u)
+					}
+					p.audit(key, model, u, cost, start, retry.StatusCode, "")
 					return
 				}
 				retry.Body.Close()

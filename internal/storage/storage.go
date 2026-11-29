@@ -124,6 +124,27 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
+	hasPriceKnown, err := columnExists(conn, "price_snapshots", "known")
+	if err != nil {
+		return err
+	}
+	if !hasPriceKnown {
+		if _, err := conn.Exec(
+			`ALTER TABLE price_snapshots ADD COLUMN known INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+	}
+	hasCacheKnown, err := columnExists(conn, "price_snapshots", "cache_read_known")
+	if err != nil {
+		return err
+	}
+	if !hasCacheKnown {
+		if _, err := conn.Exec(
+			`ALTER TABLE price_snapshots ADD COLUMN cache_read_known INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
 	// Schema v6: sessions began storing only the token's SHA-256 digest. Rows
 	// from before the upgrade hold raw tokens that hash lookup can never
 	// resolve, so they are invalidated once here (users sign in again).

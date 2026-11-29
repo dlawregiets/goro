@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/dlawregiets/goro/internal/storage"
@@ -185,7 +186,7 @@ func TestChatCompletionsForwardsAndAudits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateModel: %v", err)
 	}
-	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6}); err != nil {
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6, Known: true, CacheReadKnown: true}); err != nil {
 		t.Fatalf("SavePrices: %v", err)
 	}
 
@@ -476,5 +477,154 @@ func TestReadCapped(t *testing.T) {
 
 	if _, err := readCapped(strings.NewReader("123456789"), 8); !errors.Is(err, errResponseTooLarge) {
 		t.Fatalf("readCapped err = %v, want errResponseTooLarge", err)
+	}
+}
+
+// TestAuditCostOnlyWhenUsageReported covers the accounting semantics: prices may
+// exist while the upstream reported no token counts, and that combination must
+// stay an unknown cost, not a confident $0.00.
+func TestAuditCostOnlyWhenUsageReported(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK,
+		`{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`)
+	p := f.addProvider(t, u)
+	m, err := f.db.CreateModel(p.ID, "m", "up/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Known: true}); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; r.Cost != nil {
+		t.Fatalf("cost = %v, want nil: the upstream reported no usage", *r.Cost)
+	}
+}
+
+// TestStreamWithoutUsageLeavesCostBlank is the streaming half of the same rule:
+// an upstream that ignores the injected include_usage reports no tokens, and the
+// audit row must show an unknown cost rather than $0.00.
+func TestStreamWithoutUsageLeavesCostBlank(t *testing.T) {
+	f := newFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	sealed, err := f.p.cipher.Seal([]byte("sk"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p, err := f.db.CreateProvider(storage.Provider{
+		Name: "Up", Slug: "up", BaseURL: srv.URL, Kind: "openai", APIKeyEnc: sealed,
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "m", "up/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Known: true}); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+
+	if _, status := f.streamGet(t, streamBody); status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; r.Cost != nil {
+		t.Fatalf("streaming cost = %v, want nil: no usage was ever reported", *r.Cost)
+	}
+}
+
+// pauseReader delays the first Read once, standing in for a slow upload.
+type pauseReader struct {
+	delay time.Duration
+	done  bool
+}
+
+func (p *pauseReader) Read(buf []byte) (int, error) {
+	if !p.done {
+		p.done = true
+		time.Sleep(p.delay)
+	}
+	return 0, io.EOF
+}
+
+// TestStreamLatencyIncludesUpstreamWait covers the start time streaming must
+// share with non-streaming calls: measured from the request start, not reset
+// after the body is read and rewritten, or the time a slow upload spends in
+// flight vanishes from the audit row.
+func TestStreamLatencyIncludesUpstreamWait(t *testing.T) {
+	f := newFixture(t)
+	const wait = 200 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	sealed, err := f.p.cipher.Seal([]byte("sk"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p, err := f.db.CreateProvider(storage.Provider{
+		Name: "Up", Slug: "up", BaseURL: srv.URL, Kind: "openai", APIKeyEnc: sealed,
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	// A body that arrives slowly stands in for a large upload: the proxy has
+	// read it whole before it first talks to the upstream.
+	slow := struct{ io.Reader }{io.MultiReader(
+		strings.NewReader(streamBody[:len(streamBody)/2]),
+		&pauseReader{delay: wait},
+		strings.NewReader(streamBody[len(streamBody)/2:]),
+	)}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.srv.URL+"/v1/chat/completions", slow)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+f.key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if got := requests[0].LatencyMS; got < 150 {
+		t.Fatalf("streaming latency = %dms, want at least the ~%v spent reading the request body", got, wait)
 	}
 }

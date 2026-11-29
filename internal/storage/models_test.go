@@ -137,15 +137,15 @@ func TestPriceSnapshotVersioning(t *testing.T) {
 		t.Fatalf("CreateModel: %v", err)
 	}
 
-	if err := db.SavePrices(m.ID, Prices{Prompt: 1e-6}); err != nil {
+	if err := db.SavePrices(m.ID, Prices{Prompt: 1e-6, Known: true}); err != nil {
 		t.Fatalf("SavePrices 1: %v", err)
 	}
 	mid := time.Now().UTC()
 	time.Sleep(time.Millisecond)
-	if err := db.SavePrices(m.ID, Prices{Prompt: 1e-6}); err != nil {
+	if err := db.SavePrices(m.ID, Prices{Prompt: 1e-6, Known: true}); err != nil {
 		t.Fatalf("SavePrices 2: %v", err)
 	}
-	if err := db.SavePrices(m.ID, Prices{Prompt: 2e-6}); err != nil {
+	if err := db.SavePrices(m.ID, Prices{Prompt: 2e-6, Known: true}); err != nil {
 		t.Fatalf("SavePrices 3: %v", err)
 	}
 
@@ -252,5 +252,52 @@ func TestToggleModelEnabledIsAtomic(t *testing.T) {
 	}
 	if err := db.ToggleModelEnabled(9999); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("toggle of a missing model err = %v, want ErrNotFound", err)
+	}
+}
+
+// TestSavePricesKnownVsUnknown covers the snapshot semantics: unknown pricing
+// never becomes a row, and a known zero cache price keeps its known-ness through
+// the round trip so free cache reads are not billed at the prompt price.
+func TestSavePricesKnownVsUnknown(t *testing.T) {
+	db := newTestDB(t)
+	p := mustProvider(t, db)
+	m, err := db.CreateModel(p.ID, "up/m", "alias/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	// Unknown pricing: no row at all, so the cost stays blank.
+	if err := db.SavePrices(m.ID, Prices{}); err != nil {
+		t.Fatalf("SavePrices unknown: %v", err)
+	}
+	var rows int
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM price_snapshots WHERE model_id = ?`, m.ID).Scan(&rows); err != nil {
+		t.Fatalf("count snapshots: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("unknown pricing wrote %d rows, want 0", rows)
+	}
+
+	free := Prices{Prompt: 1e-6, Known: true, CacheReadKnown: true}
+	if err := db.SavePrices(m.ID, free); err != nil {
+		t.Fatalf("SavePrices known: %v", err)
+	}
+	at, err := db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if !at.Known || !at.CacheReadKnown {
+		t.Fatalf("presence flags lost over the round trip: %+v", at)
+	}
+
+	// Unchanged prices still write no duplicate row.
+	if err := db.SavePrices(m.ID, free); err != nil {
+		t.Fatalf("SavePrices repeat: %v", err)
+	}
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM price_snapshots WHERE model_id = ?`, m.ID).Scan(&rows); err != nil {
+		t.Fatalf("count snapshots: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("snapshot rows = %d, want 1", rows)
 	}
 }

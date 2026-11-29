@@ -51,7 +51,7 @@ func TestExtractUsage(t *testing.T) {
 
 func TestCostOf(t *testing.T) {
 	u := usage{In: 1000, Out: 500, CacheRead: 400}
-	prices := storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6}
+	prices := storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6, Known: true, CacheReadKnown: true}
 
 	got := costOf(u, prices)
 	if got == nil {
@@ -68,7 +68,7 @@ func TestCostOf(t *testing.T) {
 	}
 
 	// Cache-read price unknown: cache tokens fall back to the prompt price.
-	fallback := costOf(u, storage.Prices{Prompt: 1e-6})
+	fallback := costOf(u, storage.Prices{Prompt: 1e-6, Known: true})
 	if fallback == nil {
 		t.Fatal("costOf with prompt-only prices = nil, want a cost")
 	}
@@ -89,4 +89,24 @@ func TestExtractUsageStreamChunk(t *testing.T) {
 		t.Fatalf("usage = %+v", got)
 	}
 	_ = json.Marshal
+}
+
+func TestCostOfZeroVsUnknown(t *testing.T) {
+	u := usage{In: 1000, CacheRead: 400}
+
+	// The upstream published an explicit zero cache price: cached tokens are
+	// free, not billed at the prompt price.
+	freeCache := costOf(u, storage.Prices{Prompt: 1e-6, Known: true, CacheReadKnown: true})
+	if freeCache == nil {
+		t.Fatal("explicit free cache price: costOf = nil, want a cost")
+	}
+	if *freeCache != 600*1e-6 {
+		t.Fatalf("explicit free cache priced as %v, want only the 600 uncached tokens", *freeCache)
+	}
+
+	// A fully known zero price is a real $0, not an unknown cost.
+	allFree := costOf(usage{In: 10, Out: 5}, storage.Prices{Known: true})
+	if allFree == nil || *allFree != 0 {
+		t.Fatalf("known-free model cost = %v, want a real $0", allFree)
+	}
 }

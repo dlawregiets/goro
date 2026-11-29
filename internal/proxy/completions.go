@@ -69,7 +69,11 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
-		p.stream(w, r, model, provider, upstreamBody, injected)
+		// Only an explicit include_usage counts as the client asking for the
+		// usage-only stream event; the original start is passed so streaming
+		// prices and times from the same moment non-streaming would.
+		p.stream(w, r, model, provider, upstreamBody, injected,
+			req.StreamOptions != nil && req.StreamOptions.IncludeUsage, start)
 		return
 	}
 
@@ -80,12 +84,17 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, _ := extractUsage(respBody)
+	u, usageFound := extractUsage(respBody)
 	errMsg := ""
 	if status >= 400 {
 		errMsg = truncateError(respBody)
 	}
-	p.audit(key, model, u, p.priceAt(model.ID, start, u), start, status, errMsg)
+	// No reported usage means an unknown cost, never a confident $0.
+	var cost *float64
+	if usageFound {
+		cost = p.priceAt(model.ID, start, u)
+	}
+	p.audit(key, model, u, cost, start, status, errMsg)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
