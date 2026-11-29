@@ -128,8 +128,12 @@ func TestSVGBarChartShowsTotalAndShare(t *testing.T) {
 	}
 	// The readout must sit after the total, not on top of it.
 	var totalX, shareX int
-	fmt.Sscanf(svg[strings.Index(svg, `class="total"`):], `class="total" x="%d"`, &totalX)
-	fmt.Sscanf(svg[strings.Index(svg, `class="share"`):], `class="share" x="%d"`, &shareX)
+	if _, err := fmt.Sscanf(svg[strings.Index(svg, `class="total"`):], `class="total" x="%d"`, &totalX); err != nil {
+		t.Fatalf("parse total x: %v", err)
+	}
+	if _, err := fmt.Sscanf(svg[strings.Index(svg, `class="share"`):], `class="share" x="%d"`, &shareX); err != nil {
+		t.Fatalf("parse share x: %v", err)
+	}
 	if shareX <= totalX {
 		t.Fatalf("share x = %d, total x = %d; the readout overlaps the total", shareX, totalX)
 	}

@@ -510,11 +510,12 @@ func TestRunWithArgsVersion(t *testing.T) {
 	code := runWithArgs([]string{"-version"})
 
 	os.Stdout = stdout
-	w.Close()
+	_ = w.Close()
 	out, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatalf("read stdout: %v", err)
 	}
+	_ = r.Close()
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)

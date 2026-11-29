@@ -1,0 +1,16 @@
+version: "2"
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  settings:
+    errcheck:
+      # Closing a drained reader or handle has no actionable error: the read
+      # results and rows.Err() are the errors that matter, and both are checked.
+      exclude-functions:
+        - (io.ReadCloser).Close
+        - (*database/sql.Rows).Close
+        - (*github.com/dlawregiets/goro/internal/storage.DB).Close
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
