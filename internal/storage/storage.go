@@ -124,8 +124,22 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
-	_, err = conn.Exec(`PRAGMA user_version = 5`)
-	return err
+	// Schema v6: sessions began storing only the token's SHA-256 digest. Rows
+	// from before the upgrade hold raw tokens that hash lookup can never
+	// resolve, so they are invalidated once here (users sign in again).
+	var version int
+	if err := conn.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version < 6 {
+		if _, err := conn.Exec(`DELETE FROM sessions`); err != nil {
+			return err
+		}
+		if _, err := conn.Exec(`PRAGMA user_version = 6`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // columnExists reports whether table has a column, per SQLite's introspection.

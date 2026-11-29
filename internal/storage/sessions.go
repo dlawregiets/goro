@@ -21,9 +21,11 @@ func (db *DB) CreateSession(userID int64) (string, error) {
 		return "", err
 	}
 	token := base64.RawURLEncoding.EncodeToString(buf)
+	// Only the digest is stored, like api_keys: a database disclosure must not
+	// yield a usable session.
 	_, err := db.sql.Exec(
 		`INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)`,
-		token, userID, formatTime(time.Now().UTC()))
+		hashKey(token), userID, formatTime(time.Now().UTC()))
 	if err != nil {
 		return "", err
 	}
@@ -36,7 +38,7 @@ func (db *DB) SessionUser(token string) (User, error) {
 	return scanUser(db.sql.QueryRow(
 		`SELECT u.id, u.username, u.password_hash, u.role, u.must_change_password, u.allowed_models
 		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.created_at > ?`,
-		token, cutoff))
+		hashKey(token), cutoff))
 }
 
 // DeleteUserSessions ends every session of one user, so a password change signs
@@ -48,6 +50,6 @@ func (db *DB) DeleteUserSessions(userID int64) error {
 
 // DeleteSession ends a session.
 func (db *DB) DeleteSession(token string) error {
-	_, err := db.sql.Exec(`DELETE FROM sessions WHERE token = ?`, token)
+	_, err := db.sql.Exec(`DELETE FROM sessions WHERE token = ?`, hashKey(token))
 	return err
 }

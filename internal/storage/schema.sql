@@ -69,6 +69,7 @@ CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests (ts);
 CREATE INDEX IF NOT EXISTS idx_requests_user_ts ON requests (user_id, ts);
 
 CREATE TABLE IF NOT EXISTS sessions (
+	-- the SHA-256 hex digest of the cookie value, never the token itself
 	token      TEXT PRIMARY KEY,
 	user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
 	created_at TEXT NOT NULL
