@@ -1,10 +1,13 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // minPasswordLength is the shortest password any entry point accepts.
@@ -46,20 +49,29 @@ func (a *Admin) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := a.setPassword(user.ID, next); err != nil {
+	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if err != nil {
 		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
-	if err := a.db.SetMustChangePassword(user.ID, false); err != nil {
+	// One transaction: hash, flag and session revocation apply together, and a
+	// concurrent change armed with a stale old hash is rejected whole.
+	if err := a.db.ChangePassword(user.ID, user.PasswordHash, string(hash), false); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			a.renderAccount(w, http.StatusBadRequest, r, "The current password is incorrect.")
+			return
+		}
 		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
-	// Every other browser holding a session for this user is now stale; this
-	// one gets a fresh cookie so the change does not log its own author out.
-	if err := a.renewSession(w, r, user.ID); err != nil {
+	// The transaction revoked every session; this browser gets a fresh cookie so
+	// the change does not log its own author out.
+	token, err := a.db.CreateSession(user.ID)
+	if err != nil {
 		a.renderAccount(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
+	a.setSessionCookie(w, r, token)
 	http.Redirect(w, r, okWith("/account", "password-changed"), http.StatusSeeOther)
 }
 
@@ -75,43 +87,21 @@ func (a *Admin) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusBadRequest, r, "The password must be at least 8 characters.")
 		return
 	}
-	if err := a.setPassword(id, password); err != nil {
-		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
-		return
-	}
-	// An admin-set password is temporary: the user picks their own next login.
-	if err := a.db.SetMustChangePassword(id, true); err != nil {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
 		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
-	// Sign the user out everywhere: the old password may have leaked, and that
-	// is usually why an admin resets it.
-	if err := a.db.DeleteUserSessions(id); err != nil {
+	// One transaction: the new hash, the forced change and the sign-out of the
+	// user's every session apply together. The old password may have leaked,
+	// and that is usually why an admin resets it.
+	if err := a.db.ResetPassword(id, string(hash), true); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+			return
+		}
 		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/users", "password-reset"), http.StatusSeeOther)
-}
-
-// renewSession drops every session of a user and issues a new one for this
-// browser, so a password change signs out everyone else.
-func (a *Admin) renewSession(w http.ResponseWriter, r *http.Request, userID int64) error {
-	if err := a.db.DeleteUserSessions(userID); err != nil {
-		return err
-	}
-	token, err := a.db.CreateSession(userID)
-	if err != nil {
-		return err
-	}
-	a.setSessionCookie(w, r, token)
-	return nil
-}
-
-// setPassword hashes and stores a new password for a user.
-func (a *Admin) setPassword(userID int64, password string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	return a.db.SetPasswordHash(userID, string(hash))
 }

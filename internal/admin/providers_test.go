@@ -15,7 +15,7 @@ import (
 
 // storagePrices builds a price snapshot with only the prompt price set.
 func storagePrices(prompt float64) storage.Prices {
-	return storage.Prices{Prompt: prompt}
+	return storage.Prices{Prompt: prompt, Known: true}
 }
 
 // catalogServer fakes an OpenRouter-shaped upstream: /models plus per-model
@@ -620,5 +620,44 @@ func TestSetModelAllowlistRedirectFlash(t *testing.T) {
 	resp2.Body.Close()
 	if got, want := resp2.Header.Get("Location"), "/admin/providers/"+itoa(providers[0].ID)+"/models?ok=allowlist-saved"; got != want {
 		t.Fatalf("Location = %q, want %q", got, want)
+	}
+}
+
+// TestRefreshPricesUpdatesSnapshots covers the background refresher: prices
+// refresh without an admin opening the models page, so cost reports cannot go
+// stale for weeks.
+func TestRefreshPricesUpdatesSnapshots(t *testing.T) {
+	f := newFixture(t)
+	upstream := catalogServer(t)
+
+	sealed, err := f.admin.cipher.Seal([]byte("sk"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p, err := f.db.CreateProvider(storage.Provider{
+		Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter", APIKeyEnc: sealed,
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", "or/deepseek", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	// A stale snapshot, as if the provider changed its price since the last
+	// admin visit to the models page.
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 9e-6, Known: true}); err != nil {
+		t.Fatalf("SavePrices stale: %v", err)
+	}
+
+	// Nobody opens the models page; the refresher does the work.
+	f.admin.RefreshPrices(t.Context())
+
+	at, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if at.Prompt != 0.000000256 || !at.Known || !at.CacheReadKnown {
+		t.Fatalf("prices after refresh = %+v, want the catalog's", at)
 	}
 }

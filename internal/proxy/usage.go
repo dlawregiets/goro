@@ -55,14 +55,17 @@ func extractUsage(body []byte) (usage, bool) {
 	return payload.Usage.usage(), true
 }
 
-// costOf prices a request from a snapshot, returning nil when the upstream
-// reported no pricing.
+// costOf prices a request from a snapshot, returning nil when the pricing is
+// unknown. A known all-zero price is a real $0, and a known zero cache price
+// means cached tokens are free rather than billed at the prompt rate.
 func costOf(u usage, p storage.Prices) *float64 {
-	if p == (storage.Prices{}) {
+	if !p.Known {
 		return nil
 	}
 	cachePrice := p.CacheRead
-	if cachePrice == 0 {
+	if !p.CacheReadKnown {
+		// The upstream published no cache-read price; the prompt price is the
+		// stand-in for cached tokens.
 		cachePrice = p.Prompt
 	}
 	uncached := max(u.In-u.CacheRead, 0)

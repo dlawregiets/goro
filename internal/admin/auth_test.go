@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("NewCipher: %v", err)
 	}
 
-	a := New(db, c)
+	a := New(db, c, false)
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
 	return &fixture{db: db, admin: a, srv: srv}
@@ -241,6 +242,7 @@ func TestLoginFailure(t *testing.T) {
 		"wrong password": {"username": {"admin"}, "password": {"nope"}},
 		"unknown user":   {"username": {"ghost"}, "password": {"pw"}},
 	} {
+		f.admin.guard = loginGuard{} // throttling has its own test; skip the sleeps here
 		resp, err := f.client().PostForm(f.srv.URL+"/login", form)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -515,7 +517,7 @@ func TestCSRFTokenSurvivesRestart(t *testing.T) {
 
 	// A second Admin over the same database stands in for a restart: fresh
 	// in-memory state, same sessions.
-	restarted := New(f.db, f.admin.cipher)
+	restarted := New(f.db, f.admin.cipher, false)
 	req := httptest.NewRequest(http.MethodPost, "/keys", strings.NewReader(url.Values{
 		"csrf_token": {token}, "name": {"from-an-old-form"},
 	}.Encode()))
@@ -541,6 +543,7 @@ func TestLoginHidesUnknownUsernames(t *testing.T) {
 	f.bootstrapAdmin(t, "admin-pw")
 
 	measure := func(username string) time.Duration {
+		f.admin.guard = loginGuard{} // compare bcrypt cost, not the brute-force delay
 		start := time.Now()
 		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
 			"username": {username}, "password": {"wrong-guess"},
@@ -557,5 +560,166 @@ func TestLoginHidesUnknownUsernames(t *testing.T) {
 	known, unknown := measure("admin"), measure("no-such-user")
 	if unknown*2 < known {
 		t.Fatalf("unknown username answered in %v, known username in %v; the gap leaks which accounts exist", unknown, known)
+	}
+}
+
+// TestLoginThrottleIsPerAccount covers the shared-IP deployment behind a TLS
+// proxy: one account's failures must not throttle another account's login.
+func TestLoginThrottleIsPerAccount(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	f.addUser(t, "bob", "bob-pw", "user")
+
+	// Burn three failures as alice from the test client's address.
+	for i := range 3 {
+		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
+			"username": {"alice"}, "password": {"nope"},
+		})
+		if err != nil {
+			t.Fatalf("failed login %d: %v", i, err)
+		}
+		resp.Body.Close()
+	}
+
+	// bob signs in from the same address and must not pay alice's delay.
+	start := time.Now()
+	f.login(t, "bob", "bob-pw")
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("bob's login took %v: one account's failures throttled another account", took)
+	}
+}
+
+// TestLoginGuardCountsInFlight covers the parallel-guess bypass: attempts that
+// arrive together must not all observe zero failures.
+func TestLoginGuardCountsInFlight(t *testing.T) {
+	g := loginGuard{}
+	const key = "1.2.3.4|alice"
+	delays := make([]time.Duration, 3)
+	for i := range delays {
+		delays[i] = g.enter(key)
+		g.leave(key, false)
+	}
+	// The three concurrent (still settling) guesses: the first is free, the
+	// rest must see the pile growing.
+	live := make([]time.Duration, 3)
+	for i := range live {
+		live[i] = g.enter(key)
+	}
+	var worst time.Duration
+	for _, d := range live {
+		if d > worst {
+			worst = d
+		}
+	}
+	if worst < 2*time.Second {
+		t.Fatalf("parallel guesses all observed zero delay: %v", live)
+	}
+	for range live {
+		g.leave(key, false)
+	}
+	if d := g.enter(key); d < 5*time.Second {
+		t.Fatalf("after five failures the next wait is %v, want at least 5s", d)
+	}
+}
+
+// TestLoginRejectsCrossSitePOST covers login CSRF: another site can submit its
+// own credentials through a victim's browser, landing the victim signed into
+// the attacker's account. A mismatched Origin must be refused.
+func TestLoginRejectsCrossSitePOST(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+
+	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+
+	forged, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	forged.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	forged.Header.Set("Origin", "https://evil.example")
+	resp, err := f.client().Do(forged)
+	if err != nil {
+		t.Fatalf("forged post: %v", err)
+	}
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site login: status = %d, want 403; body %s", resp.StatusCode, body)
+	}
+	if len(resp.Cookies()) != 0 {
+		t.Fatal("cross-site login issued a session cookie")
+	}
+
+	// A same-origin POST is the normal form and must keep working, as must a
+	// POST without any Origin header (non-browser clients).
+	same, _ := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+	same.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	same.Header.Set("Origin", f.srv.URL)
+	resp2, err := f.client().Do(same)
+	if err != nil {
+		t.Fatalf("same-origin post: %v", err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("same-origin login: status = %d, want 303", resp2.StatusCode)
+	}
+
+	f.admin.guard = loginGuard{}
+	resp3, err := f.client().PostForm(f.srv.URL+"/login", form)
+	if err != nil {
+		t.Fatalf("origin-less post: %v", err)
+	}
+	resp3.Body.Close()
+	if resp3.StatusCode != http.StatusSeeOther {
+		t.Fatalf("origin-less login: status = %d, want 303", resp3.StatusCode)
+	}
+}
+
+// TestStaleAuthSessionIsRevoked covers the race finding 3 closes: a password
+// change whose transaction commits between the login's auth lookup and its
+// session insert deletes every session that existed — not the one the login is
+// about to mint. Re-checking the hash after the insert must catch it, or a
+// stolen old password timed into a change mints a session that outlives it.
+func TestStaleAuthSessionIsRevoked(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	oldHash := admin.PasswordHash
+
+	// The racing change commits after the login authenticated against
+	// oldHash, but before its session insert.
+	newHash := []byte("$2a$10$replacement-hash-value-aaaaaaaaaaaaaaaaaaaaa")
+	if err := f.db.ChangePassword(admin.ID, oldHash, string(newHash), false); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	token, err := f.db.CreateSession(admin.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	if f.admin.recheckSession(admin.ID, oldHash, token) {
+		t.Fatal("a session minted under the old password survived the change")
+	}
+	if _, err := f.db.SessionUser(token); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("revoked session still resolves, err = %v", err)
+	}
+
+	// With no race the recheck leaves the session alone.
+	fresh, err := f.db.UserByID(admin.ID)
+	if err != nil {
+		t.Fatalf("UserByID: %v", err)
+	}
+	keep, err := f.db.CreateSession(admin.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if !f.admin.recheckSession(admin.ID, fresh.PasswordHash, keep) {
+		t.Fatal("recheck revoked a session whose hash never changed")
+	}
+	if _, err := f.db.SessionUser(keep); err != nil {
+		t.Fatalf("session wrongly revoked: %v", err)
 	}
 }

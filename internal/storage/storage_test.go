@@ -2,8 +2,11 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestOpenCreatesSchema(t *testing.T) {
@@ -79,5 +82,92 @@ func TestMigrateAddsModelLimits(t *testing.T) {
 	if len(models) != 1 || models[0].Alias != "old/alias" ||
 		models[0].ContextLength != 0 || models[0].MaxOutputTokens != 0 {
 		t.Fatalf("models = %+v, want the old row with no recorded limits", models)
+	}
+}
+
+// TestMigrateKeepsLegacyZeroPricesUnknown covers the upgrade of a database
+// written before price snapshots carried `known`. Back then an all-zero row
+// meant "the upstream published no price", so the migration must keep that
+// meaning rather than turn the row into a free model: a confident $0.00 that
+// SavePrices could never correct, because unknown pricing writes no row.
+func TestMigrateKeepsLegacyZeroPricesUnknown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old-prices.db")
+
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open old db: %v", err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE price_snapshots (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			model_id   INTEGER NOT NULL,
+			ts         TEXT NOT NULL,
+			prompt     REAL NOT NULL,
+			completion REAL NOT NULL,
+			cache_read REAL NOT NULL
+		);
+		-- 1: written when the upstream published nothing (all zeros).
+		INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read)
+			VALUES (1, '2020-01-01T00:00:00.000000000Z', 0, 0, 0);
+		-- 2: written when the upstream did publish prices.
+		INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read)
+			VALUES (2, '2020-01-01T00:00:00.000000000Z', 1e-6, 2e-6, 0);
+		PRAGMA user_version = 5;`); err != nil {
+		t.Fatalf("seed old schema: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	now := time.Now().UTC()
+	unpriced, err := db.PricesAt(1, now)
+	if err != nil {
+		t.Fatalf("PricesAt unpriced: %v", err)
+	}
+	if unpriced.Known {
+		t.Fatalf("legacy all-zero snapshot became known pricing %+v: cost would be a confident $0", unpriced)
+	}
+	priced, err := db.PricesAt(2, now)
+	if err != nil {
+		t.Fatalf("PricesAt priced: %v", err)
+	}
+	if !priced.Known || priced.Prompt != 1e-6 || priced.CacheReadKnown {
+		t.Fatalf("published legacy snapshot = %+v, want known prompt price and unknown cache price", priced)
+	}
+}
+
+// TestOpenSetsPrivateFileMode covers the local disclosure surface: the database
+// holds password hashes, sealed provider keys and session digests, so its file
+// permissions must not depend on the ambient umask.
+func TestOpenSetsPrivateFileMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "perms.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.sql.Exec(
+		`INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)`,
+		"alice", "hash", "user"); err != nil {
+		t.Fatalf("seed write: %v", err)
+	}
+
+	for _, f := range []string{path, path + "-wal"} {
+		info, err := os.Stat(f)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("stat %s: %v", f, err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("%s mode = %v, want 0600", f, got)
+		}
 	}
 }

@@ -125,15 +125,6 @@ func (db *DB) ListUsers() ([]User, error) {
 	return users, rows.Err()
 }
 
-// SetPasswordHash replaces a user's password hash.
-func (db *DB) SetPasswordHash(id int64, hash string) error {
-	res, err := db.sql.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, hash, id)
-	if err != nil {
-		return err
-	}
-	return requireAffected(res)
-}
-
 // DeleteUser removes a user and, by cascade, their keys, sessions and requests.
 func (db *DB) DeleteUser(id int64) error {
 	res, err := db.sql.Exec(`DELETE FROM users WHERE id = ?`, id)
@@ -148,4 +139,58 @@ func (db *DB) DeleteUser(id int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// withTx runs fn inside one transaction, rolling back on any error so callers
+// get all-or-nothing writes.
+func (db *DB) withTx(fn func(tx *sql.Tx) error) error {
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// ChangePassword replaces a user's password hash and forced-change flag and
+// revokes their sessions in one transaction, conditional on the current hash:
+// a concurrent change that already applied leaves nothing for this call to
+// write, and ErrNotFound reports that. A failure mid-change therefore never
+// leaves a new password with old sessions alive.
+func (db *DB) ChangePassword(userID int64, oldHash, newHash string, mustChange bool) error {
+	return db.withTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ? AND password_hash = ?`,
+			newHash, mustChange, userID, oldHash)
+		if err != nil {
+			return err
+		}
+		if err := requireAffected(res); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
+		return err
+	})
+}
+
+// ResetPassword replaces a user's password hash, sets the forced-change flag
+// and revokes every session in one transaction: an admin reset or a recovery
+// must never leave stale sessions behind a half-applied write.
+func (db *DB) ResetPassword(userID int64, newHash string, mustChange bool) error {
+	return db.withTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?`,
+			newHash, mustChange, userID)
+		if err != nil {
+			return err
+		}
+		if err := requireAffected(res); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
+		return err
+	})
 }

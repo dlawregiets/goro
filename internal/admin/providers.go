@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -146,6 +147,10 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	provider.BaseURL = strings.TrimSuffix(baseURL, "/")
 	provider.Kind = kind
 	provider.OpenCodeSession = wantsOpenCodeSession(r)
+	// A blank key field means "keep the stored key". The loaded ciphertext is
+	// dropped, not written back: a save from a stale tab must not resurrect an
+	// old key over a newer rotation done elsewhere.
+	provider.APIKeyEnc = nil
 	if apiKey != "" {
 		sealed, err := a.cipher.Seal([]byte(apiKey))
 		if err != nil {
@@ -435,4 +440,43 @@ func (a *Admin) deleteModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "model-deleted"), http.StatusSeeOther)
+}
+
+// RefreshPrices re-reads every provider's catalog and updates the exposed
+// models' price snapshots and token limits. The models page triggers it on
+// demand; main also runs it periodically, so prices cannot silently go stale
+// because nobody opened that page.
+func (a *Admin) RefreshPrices(ctx context.Context) {
+	providers, err := a.db.ListProviders()
+	if err != nil {
+		log.Printf("goro: refresh prices: %v", err)
+		return
+	}
+	models, err := a.db.ListModels(false)
+	if err != nil {
+		log.Printf("goro: refresh prices: %v", err)
+		return
+	}
+	for _, p := range providers {
+		var exposed []storage.Model
+		for _, m := range models {
+			if m.ProviderID == p.ID {
+				exposed = append(exposed, m)
+			}
+		}
+		if len(exposed) == 0 {
+			continue
+		}
+		apiKey, err := a.cipher.Open(p.APIKeyEnc)
+		if err != nil {
+			log.Printf("goro: refresh prices for %s: %v", p.Slug, err)
+			continue
+		}
+		upstream, err := catalog.ListModels(ctx, p.BaseURL, string(apiKey))
+		if err != nil {
+			log.Printf("goro: refresh prices for %s: %v", p.Slug, err)
+			continue
+		}
+		a.refreshCatalog(exposed, upstream)
+	}
 }

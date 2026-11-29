@@ -34,7 +34,12 @@ CREATE TABLE IF NOT EXISTS price_snapshots (
 	ts         TEXT NOT NULL,
 	prompt     REAL NOT NULL,
 	completion REAL NOT NULL,
-	cache_read REAL NOT NULL
+	cache_read REAL NOT NULL,
+	-- known = the upstream published these prices (an all-zero row is then a
+	-- real $0, not unknown pricing); cache_read_known = the cache price
+	-- specifically, so a free cache is not billed at the prompt price.
+	known            INTEGER NOT NULL DEFAULT 1,
+	cache_read_known INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_price_snapshots_model ON price_snapshots (model_id, ts);
@@ -69,6 +74,7 @@ CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests (ts);
 CREATE INDEX IF NOT EXISTS idx_requests_user_ts ON requests (user_id, ts);
 
 CREATE TABLE IF NOT EXISTS sessions (
+	-- the SHA-256 hex digest of the cookie value, never the token itself
 	token      TEXT PRIMARY KEY,
 	user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
 	created_at TEXT NOT NULL

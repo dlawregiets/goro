@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"net/http"
 	"testing"
@@ -78,6 +79,48 @@ func TestOpenRouterProviderAllowlist(t *testing.T) {
 		}
 		if payload.Provider.AllowFallbacks == nil || *payload.Provider.AllowFallbacks {
 			t.Fatalf("%s: allow_fallbacks = %v, want false", name, payload.Provider.AllowFallbacks)
+		}
+	}
+}
+
+// TestClientModelFallbackStripped covers model authorization: a client can
+// request an allowed alias while smuggling an unexposed OpenRouter fallback
+// through the top-level models or fallbacks fields. Both must be stripped so
+// the only model OpenRouter can serve is the one Goro exposed.
+func TestClientModelFallbackStripped(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+
+	sealed, err := f.p.cipher.Seal([]byte("sk-or"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	or, err := f.db.CreateProvider(storage.Provider{Name: "OpenRouter", Slug: "openrouter", BaseURL: u.URL, Kind: "openrouter", APIKeyEnc: sealed})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if _, err := f.db.CreateModel(or.ID, "deepseek/deepseek-chat", "openrouter/deepseek", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions",
+		`{"model":"openrouter/deepseek","messages":[],`+
+			`"models":["deepseek/deepseek-chat","hidden/fallback-model"],`+
+			`"fallbacks":["hidden/fallback-model"]}`)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+
+	if bytes.Contains(u.gotBody, []byte("hidden/fallback-model")) {
+		t.Fatalf("unexposed fallback model reached the upstream: %s", u.gotBody)
+	}
+	for _, field := range []string{`"models"`, `"fallbacks"`} {
+		if bytes.Contains(u.gotBody, []byte(field)) {
+			t.Fatalf("upstream body still carries %s: %s", field, u.gotBody)
 		}
 	}
 }

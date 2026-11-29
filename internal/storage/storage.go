@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -57,12 +58,23 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 	if _, err := conn.Exec(schema); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 	if err := migrate(conn); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	// The database holds password hashes, sealed provider keys and session
+	// digests: keep it (and its WAL/SHM siblings) private regardless of umask.
+	// shortcut: a WAL file first created after this point keeps umask
+	// permissions until the next open; set a umask in the launcher if that
+	// window matters.
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(f, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = conn.Close()
+			return nil, fmt.Errorf("chmod %s: %w", f, err)
+		}
 	}
 	return &DB{sql: conn}, nil
 }
@@ -124,8 +136,51 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
-	_, err = conn.Exec(`PRAGMA user_version = 5`)
-	return err
+	hasPriceKnown, err := columnExists(conn, "price_snapshots", "known")
+	if err != nil {
+		return err
+	}
+	if !hasPriceKnown {
+		if _, err := conn.Exec(
+			`ALTER TABLE price_snapshots ADD COLUMN known INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+		// Rows written before this column existed cannot say whether the
+		// upstream published a price, and an all-zero one meant "unknown" back
+		// then: keep that meaning instead of turning it into a free model. The
+		// next catalog refresh writes a known row once prices are published.
+		if _, err := conn.Exec(
+			`UPDATE price_snapshots SET known = 0 WHERE prompt = 0 AND completion = 0 AND cache_read = 0`); err != nil {
+			return err
+		}
+	}
+	hasCacheKnown, err := columnExists(conn, "price_snapshots", "cache_read_known")
+	if err != nil {
+		return err
+	}
+	if !hasCacheKnown {
+		if _, err := conn.Exec(
+			`ALTER TABLE price_snapshots ADD COLUMN cache_read_known INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
+	// Schema v6: sessions began storing only the token's SHA-256 digest. Rows
+	// from before the upgrade hold raw tokens that hash lookup can never
+	// resolve, so they are invalidated once here (users sign in again).
+	var version int
+	if err := conn.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version < 6 {
+		if _, err := conn.Exec(`DELETE FROM sessions`); err != nil {
+			return err
+		}
+		if _, err := conn.Exec(`PRAGMA user_version = 6`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // columnExists reports whether table has a column, per SQLite's introspection.

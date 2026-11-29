@@ -8,11 +8,17 @@ import (
 	"time"
 )
 
-// Prices are USD per token. A zero field means the upstream did not report it.
+// Prices are USD per token.
 type Prices struct {
 	Prompt     float64
 	Completion float64
 	CacheRead  float64
+	// Known reports whether the upstream published any pricing at all: a
+	// known all-zero price is a real $0, an unknown one is a blank cost.
+	Known bool
+	// CacheReadKnown reports whether the cache-read price specifically was
+	// published, so an explicit free cache is not mistaken for a missing one.
+	CacheReadKnown bool
 }
 
 // Model is an upstream model exposed to clients under an alias.
@@ -142,33 +148,59 @@ func (db *DB) DeleteModel(id int64) error {
 	return requireAffected(res)
 }
 
-// SavePrices records a price snapshot, skipping the insert when the pricing has
-// not changed since the latest snapshot.
+// SavePrices records a price snapshot, skipping the insert when the pricing
+// has not changed since the latest snapshot. Unknown pricing (nothing the
+// upstream published) never becomes a row: no snapshot means a blank cost.
+// The compare-and-insert runs in one transaction so two concurrent catalog
+// refreshes cannot both decide they are the latest and both write.
 func (db *DB) SavePrices(modelID int64, p Prices) error {
-	latest, err := db.PricesAt(modelID, time.Now().UTC().Add(time.Second))
-	if err != nil {
-		return err
-	}
-	if latest == p {
+	if !p.Known {
 		return nil
 	}
-	_, err = db.sql.Exec(
-		`INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read) VALUES (?, ?, ?, ?, ?)`,
-		modelID, formatTime(time.Now().UTC()), p.Prompt, p.Completion, p.CacheRead)
-	return err
+	return db.withTx(func(tx *sql.Tx) error {
+		var (
+			prompt, completion, cacheRead float64
+			known, cacheKnown             int
+		)
+		err := tx.QueryRow(
+			`SELECT prompt, completion, cache_read, known, cache_read_known FROM price_snapshots
+			 WHERE model_id = ? ORDER BY ts DESC LIMIT 1`, modelID).
+			Scan(&prompt, &completion, &cacheRead, &known, &cacheKnown)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && prompt == p.Prompt && completion == p.Completion && cacheRead == p.CacheRead &&
+			(known == 1) == p.Known && (cacheKnown == 1) == p.CacheReadKnown {
+			return nil
+		}
+		_, err = tx.Exec(
+			`INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read, known, cache_read_known)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			modelID, formatTime(time.Now().UTC()), p.Prompt, p.Completion, p.CacheRead,
+			p.Known, p.CacheReadKnown)
+		return err
+	})
 }
 
 // PricesAt returns the pricing in effect at ts, or the zero Prices if none.
 func (db *DB) PricesAt(modelID int64, ts time.Time) (Prices, error) {
-	var p Prices
+	var (
+		p                 Prices
+		known, cacheKnown int
+	)
 	err := db.sql.QueryRow(
-		`SELECT prompt, completion, cache_read FROM price_snapshots
+		`SELECT prompt, completion, cache_read, known, cache_read_known FROM price_snapshots
 		 WHERE model_id = ? AND ts <= ? ORDER BY ts DESC LIMIT 1`,
-		modelID, formatTime(ts)).Scan(&p.Prompt, &p.Completion, &p.CacheRead)
+		modelID, formatTime(ts)).Scan(&p.Prompt, &p.Completion, &p.CacheRead, &known, &cacheKnown)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Prices{}, nil
 	}
-	return p, err
+	if err != nil {
+		return Prices{}, err
+	}
+	p.Known = known != 0
+	p.CacheReadKnown = cacheKnown != 0
+	return p, nil
 }
 
 // rowScanner is satisfied by both *sql.Row and *sql.Rows.

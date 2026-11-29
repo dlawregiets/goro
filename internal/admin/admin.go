@@ -37,19 +37,29 @@ type Admin struct {
 	cipher    *crypto.Cipher
 	templates *template.Template
 
+	// plainHTTP is true only when the operator explicitly chose the
+	// development-only GORO_INSECURE_HTTP. Loopback mode serves behind a
+	// TLS-terminating proxy, so its cookies stay Secure even though r.TLS is
+	// nil.
+	plainHTTP bool
+
+	// guard slows repeated password guessing per client IP.
+	guard loginGuard
+
 	// openRouterBase is the API root used for per-model endpoint lookups.
 	// Tests point it at a fake upstream.
 	openRouterBase string
 }
 
 // New builds the admin UI.
-func New(db *storage.DB, c *crypto.Cipher) *Admin {
+func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool) *Admin {
 	return &Admin{
 		db:     db,
 		cipher: c,
 		templates: template.Must(template.New("goro").
 			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt, "comma": comma}).
 			ParseFS(templateFS, "templates/*.html")),
+		plainHTTP:      plainHTTP,
 		openRouterBase: defaultOpenRouterBase,
 	}
 }
@@ -173,8 +183,8 @@ func (a *Admin) render(w http.ResponseWriter, status int, name string, data view
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := a.templates.ExecuteTemplate(w, name, data); err != nil {
-		// Headers are already written; log-worthy but not recoverable here.
-		_ = err
+		// Headers are already written; the log is the only trace left.
+		log.Printf("goro: render %s: %v", name, err)
 	}
 }
 
@@ -252,7 +262,7 @@ func (a *Admin) setSessionCookie(w http.ResponseWriter, r *http.Request, token s
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   r.TLS != nil,
+		Secure:   !a.plainHTTP,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -265,7 +275,7 @@ func (a *Admin) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
-		Secure:   r.TLS != nil,
+		Secure:   !a.plainHTTP,
 		SameSite: http.SameSiteLaxMode,
 	})
 }

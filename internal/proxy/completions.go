@@ -32,7 +32,11 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	key := apiKeyFrom(r)
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody))
+	body, err := readCapped(r.Body, maxRequestBody)
+	if errors.Is(err, errResponseTooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large", "invalid_request_error", "")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "cannot read request body", "invalid_request_error", "")
 		return
@@ -65,7 +69,11 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
-		p.stream(w, r, model, provider, upstreamBody, injected)
+		// Only an explicit include_usage counts as the client asking for the
+		// usage-only stream event; the original start is passed so streaming
+		// prices and times from the same moment non-streaming would.
+		p.stream(w, r, model, provider, upstreamBody, injected,
+			req.StreamOptions != nil && req.StreamOptions.IncludeUsage, start)
 		return
 	}
 
@@ -76,8 +84,17 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, _ := extractUsage(respBody)
-	p.audit(key, model, u, p.priceAt(model.ID, start, u), start, status, "")
+	u, usageFound := extractUsage(respBody)
+	errMsg := ""
+	if status >= 400 {
+		errMsg = truncateError(respBody)
+	}
+	// No reported usage means an unknown cost, never a confident $0.
+	var cost *float64
+	if usageFound {
+		cost = p.priceAt(model.ID, start, u)
+	}
+	p.audit(key, model, u, cost, start, status, errMsg)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -87,7 +104,8 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 // maxRequestBody bounds how much of a client request is buffered.
 const maxRequestBody = 32 << 20
 
-// errResponseTooLarge reports an upstream answer bigger than Goro will buffer.
+// errResponseTooLarge reports a body bigger than Goro will buffer, in either
+// direction.
 var errResponseTooLarge = errors.New("upstream response too large")
 
 // readCapped reads at most limit bytes, failing rather than truncating.
@@ -132,6 +150,11 @@ func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.P
 	if payload["model"], err = json.Marshal(model.UpstreamID); err != nil {
 		return nil, false, err
 	}
+	// OpenRouter's top-level models/fallbacks would let a client reach a
+	// model Goro never exposed under an allowed alias, billed as the alias.
+	// The provider routing below is the only fallback control Goro honors.
+	delete(payload, "models")
+	delete(payload, "fallbacks")
 
 	// Ask for usage on streams so the audit has token counts. A client that set
 	// stream_options itself keeps full control of the field.

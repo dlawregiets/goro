@@ -17,6 +17,13 @@ import (
 // timeout bounds a catalog lookup; these are UI-triggered, not hot path.
 const timeout = 15 * time.Second
 
+// catalogClient does not follow redirects: a provider base URL must not be able
+// to aim goro's model listing (or the standing price refresh) at another
+// server.
+var catalogClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // UpstreamModel is one model offered by an upstream provider.
 type UpstreamModel struct {
 	ID              string
@@ -41,25 +48,33 @@ type priceStrings struct {
 	CacheRead  string `json:"input_cache_read"`
 }
 
-// prices converts the string-encoded prices to float64, ignoring unparseable
-// entries so one odd field cannot fail a whole listing.
+// prices converts the string-encoded prices to float64, reporting which
+// prices the upstream actually published: an explicit "0" is a known free
+// price, an empty or unparseable field is an unknown one.
 func (p priceStrings) prices() storage.Prices {
+	prompt, promptKnown := parsePriceKnown(p.Prompt)
+	completion, completionKnown := parsePriceKnown(p.Completion)
+	cacheRead, cacheKnown := parsePriceKnown(p.CacheRead)
 	return storage.Prices{
-		Prompt:     parsePrice(p.Prompt),
-		Completion: parsePrice(p.Completion),
-		CacheRead:  parsePrice(p.CacheRead),
+		Prompt:         prompt,
+		Completion:     completion,
+		CacheRead:      cacheRead,
+		Known:          promptKnown || completionKnown || cacheKnown,
+		CacheReadKnown: cacheKnown,
 	}
 }
 
-func parsePrice(s string) float64 {
+// parsePriceKnown parses a per-token price, reporting whether the upstream
+// published one.
+func parsePriceKnown(s string) (float64, bool) {
 	if s == "" {
-		return 0
+		return 0, false
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil || f < 0 {
-		return 0
+		return 0, false
 	}
-	return f
+	return f, true
 }
 
 // costPerMillion mirrors the models.dev pricing block that gateways such as
@@ -85,6 +100,11 @@ func (c costPerMillion) prices() storage.Prices {
 		Prompt:     c.Text.Input.Price / million,
 		Completion: c.Text.Output.Price / million,
 		CacheRead:  c.Text.Input.Cache.Read / million,
+		// A cost block being present means the prices are published.
+		Known: true,
+		// shortcut: models.dev's cache.read has no "published" marker, so a 0
+		// there keeps the prompt-price fallback; switch if a gateway ever
+		// distinguishes free cache reads.
 	}
 }
 
@@ -107,14 +127,14 @@ func firstNonZero(counts ...int) int {
 func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, error) {
 	var payload struct {
 		Data []struct {
-			ID              string         `json:"id"`
-			ContextLength   int            `json:"context_length"`
-			ContextWindow   int            `json:"context_window"`
-			MaxOutputTokens int            `json:"max_output_tokens"`
-			MaxCompletion   int            `json:"max_completion_tokens"`
-			MaxTokens       int            `json:"max_tokens"`
-			Pricing         priceStrings   `json:"pricing"`
-			Cost            costPerMillion `json:"cost"`
+			ID              string          `json:"id"`
+			ContextLength   int             `json:"context_length"`
+			ContextWindow   int             `json:"context_window"`
+			MaxOutputTokens int             `json:"max_output_tokens"`
+			MaxCompletion   int             `json:"max_completion_tokens"`
+			MaxTokens       int             `json:"max_tokens"`
+			Pricing         priceStrings    `json:"pricing"`
+			Cost            *costPerMillion `json:"cost"`
 			Limit           struct {
 				Context int `json:"context"`
 				Output  int `json:"output"`
@@ -134,7 +154,7 @@ func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, e
 		// OpenRouter publishes per-token strings under pricing; models.dev-shaped
 		// gateways publish per-million numbers under cost.
 		prices := m.Pricing.prices()
-		if prices == (storage.Prices{}) {
+		if m.Cost != nil && prices == (storage.Prices{}) {
 			prices = m.Cost.prices()
 		}
 		models = append(models, UpstreamModel{
@@ -193,7 +213,7 @@ func getJSON(ctx context.Context, url, apiKey string, out any) error {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := catalogClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -209,11 +229,11 @@ func getJSON(ctx context.Context, url, apiKey string, out any) error {
 	return json.Unmarshal(body, out)
 }
 
-// snippet trims an error body for the message.
+// snippet trims an error body for the message, dropping a rune the cut split.
 func snippet(body []byte) string {
 	const limit = 200
 	if len(body) > limit {
-		return string(body[:limit])
+		return strings.ToValidUTF8(string(body[:limit]), "")
 	}
 	return string(body)
 }

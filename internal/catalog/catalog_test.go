@@ -3,10 +3,23 @@ package catalog
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dlawregiets/goro/internal/storage"
 )
+
+// TestSnippetKeepsValidUTF8 covers the error summary cut: a byte-offset cut can
+// split a multi-byte character, leaving a broken rune in the UI message.
+func TestSnippetKeepsValidUTF8(t *testing.T) {
+	body := []byte(strings.Repeat("a", 199) + "€")
+	got := snippet(body)
+	if !utf8.ValidString(got) {
+		t.Fatalf("snippet produced invalid UTF-8: %q", got)
+	}
+}
 
 func TestListModelsOpenRouter(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +51,8 @@ func TestListModelsOpenRouter(t *testing.T) {
 	if got.ID != "deepseek/deepseek-chat" || got.ContextLength != 163840 || got.MaxOutputTokens != 128000 {
 		t.Fatalf("model = %+v", got)
 	}
-	want := storage.Prices{Prompt: 0.000000256, Completion: 0.000000712, CacheRead: 0.0000000256}
+	want := storage.Prices{Prompt: 0.000000256, Completion: 0.000000712, CacheRead: 0.0000000256,
+		Known: true, CacheReadKnown: true}
 	if got.Prices != want {
 		t.Fatalf("prices = %+v, want %+v", got.Prices, want)
 	}
@@ -83,7 +97,7 @@ func TestListModelsModelsDevCost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListModels: %v", err)
 	}
-	want := storage.Prices{Prompt: 1.4e-6, Completion: 4.4e-6, CacheRead: 2.6e-7}
+	want := storage.Prices{Prompt: 1.4e-6, Completion: 4.4e-6, CacheRead: 2.6e-7, Known: true}
 	if len(models) != 1 || models[0].Prices != want {
 		t.Fatalf("prices = %+v, want %+v", models[0].Prices, want)
 	}
@@ -199,5 +213,63 @@ func TestOpenRouterEndpointsError(t *testing.T) {
 
 	if _, err := OpenRouterEndpointsAt(t.Context(), srv.URL, "nope/nope"); err == nil {
 		t.Fatal("OpenRouterEndpointsAt accepted a 404")
+	}
+}
+
+// TestCatalogPricePresence covers the distinction the cost math needs: an
+// explicit "0" price is known-free, an absent field is unknown, and a model
+// without any pricing block is entirely unknown.
+func TestCatalogPricePresence(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"explicit-zero-cache","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0"}},
+			{"id":"no-cache-field","pricing":{"prompt":"0.000001","completion":"0.000002"}},
+			{"id":"free-model","pricing":{"prompt":"0","completion":"0"}},
+			{"id":"no-pricing"}
+		]}`))
+	}))
+	defer srv.Close()
+
+	models, err := ListModels(t.Context(), srv.URL, "")
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 4 {
+		t.Fatalf("len = %d, want 4", len(models))
+	}
+
+	if p := models[0].Prices; !p.Known || !p.CacheReadKnown {
+		t.Fatalf("explicit zero cache: %+v, want known and cache-known", p)
+	}
+	if p := models[1].Prices; !p.Known || p.CacheReadKnown {
+		t.Fatalf("missing cache field: %+v, want known without cache-known", p)
+	}
+	if p := models[2].Prices; !p.Known {
+		t.Fatalf("all-zero published price: %+v, want known (a real free model)", p)
+	}
+	if p := models[3].Prices; p.Known {
+		t.Fatalf("no pricing block: %+v, want unknown", p)
+	}
+}
+
+// TestListModelsDoesNotFollowRedirects pins the egress boundary of the standing
+// catalog path: a redirecting provider must not be able to aim goro's model
+// listing at another server.
+func TestListModelsDoesNotFollowRedirects(t *testing.T) {
+	var reached atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+		_, _ = w.Write([]byte(`{"data":[{"id":"reached"}]}`))
+	}))
+	t.Cleanup(target.Close)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", target.URL+"/models")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	if _, err := ListModels(t.Context(), srv.URL, ""); err == nil || reached.Load() {
+		t.Fatalf("redirect followed: err = %v, target reached = %v", err, reached.Load())
 	}
 }

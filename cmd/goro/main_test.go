@@ -446,7 +446,7 @@ func TestRunResetAdminPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
-	ui := admin.New(db, cipher)
+	ui := admin.New(db, cipher, false)
 	if err := ui.BootstrapAdmin("ignored-on-restart"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
@@ -510,11 +510,12 @@ func TestRunWithArgsVersion(t *testing.T) {
 	code := runWithArgs([]string{"-version"})
 
 	os.Stdout = stdout
-	w.Close()
+	_ = w.Close()
 	out, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatalf("read stdout: %v", err)
 	}
+	_ = r.Close()
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
@@ -524,5 +525,68 @@ func TestRunWithArgsVersion(t *testing.T) {
 	}
 	if version == "" {
 		t.Fatal("version is empty; the linker must stamp it or the default must be set")
+	}
+}
+
+// TestLoopbackIssuesSecureCookies covers the recommended deployment: goro on
+// loopback plain HTTP behind a TLS-terminating proxy. The cookie the browser
+// carries must be Secure so it cannot leak over the proxy's plaintext port.
+func TestLoopbackIssuesSecureCookies(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config{
+		masterKey:    strings.Repeat("ab", 32),
+		adminPW:      "loopback-pw",
+		dbPath:       filepath.Join(dir, "loopback.db"),
+		listen:       "127.0.0.1:0",
+		httpLoopback: true,
+	}
+	app, err := newApp(cfg)
+	if err != nil {
+		t.Fatalf("newApp: %v", err)
+	}
+	defer app.db.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(
+		url.Values{"username": {"admin"}, "password": {"loopback-pw"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	app.handler().ServeHTTP(rec, req)
+	resp := rec.Result()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login status = %d, want 303", resp.StatusCode)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == "goro_session" && !c.Secure {
+			t.Fatal("loopback mode behind a TLS proxy issued a non-Secure session cookie")
+		}
+	}
+}
+
+// TestBoundedBodyCapsEveryRequest pins the global body bound: whatever a
+// handler below the middleware does, it can never buffer more than the cap.
+// (net/http caps urlencoded form parsing itself and never parses multipart
+// unsolicited, so existing routes were already bounded incidentally — this
+// makes the bound explicit and future-handler-proof.)
+func TestBoundedBodyCapsEveryRequest(t *testing.T) {
+	payload := strings.Repeat("x", maxBodyBytes+1024)
+
+	var got int64
+	bounded := boundedBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.Copy(io.Discard, r.Body)
+	}))
+	bounded.ServeHTTP(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(payload)))
+	if got != maxBodyBytes {
+		t.Fatalf("handler read %d bytes through the bound, want exactly the %d cap", got, maxBodyBytes)
+	}
+
+	// Sanity: without the middleware the same handler would read it all.
+	unbounded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.Copy(io.Discard, r.Body)
+	})
+	unbounded.ServeHTTP(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(payload)))
+	if got != int64(len(payload)) {
+		t.Fatalf("sanity check: unbounded handler read %d, want %d", got, len(payload))
 	}
 }

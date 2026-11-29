@@ -112,7 +112,7 @@ models to expose, then create an API key and point your harness at
 | `GORO_LISTEN` | `:8443` | Listen address. |
 | `GORO_TLS_CERT`, `GORO_TLS_KEY` | unset | Use your own certificate instead of the self-signed one. Set both. |
 | `GORO_ADMIN_PASSWORD` | unset | First start only: the password for the initial `admin` account (surrounding whitespace is trimmed). Goro forces a password change at first sign-in, and this value is never re-applied, so changing it later has no effect. Unset it and one is generated and printed once. |
-| `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy or during development. |
+| `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy. Session cookies stay `Secure`, so for development with a browser talking to Goro directly, use `GORO_INSECURE_HTTP=1` with a loopback `GORO_LISTEN` instead. |
 | `GORO_INSECURE_HTTP=1` | off | Serve plain HTTP on any `GORO_LISTEN` address, including non-localhost. Only for networks you already trust (a private LAN or a container network); keys and prompts are unencrypted on the wire. Mutually exclusive with `GORO_HTTP_LOOPBACK`. |
 
 ### Locked out of the admin account?

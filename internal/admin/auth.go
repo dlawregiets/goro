@@ -6,7 +6,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
+	"sync"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -16,6 +20,64 @@ import (
 // dummyPasswordHash is a bcrypt hash of a throwaway password, compared when no
 // user matches so an unknown username costs the same as a known one.
 const dummyPasswordHash = "$2a$10$i1IG5bFhv3g6RCI0ngu67OezkbOgQ/ynlB5xfYb/nhUNkG2/OmKSS"
+
+// loginFailWindow is how long a failed attempt counts against an IP.
+const loginFailWindow = 15 * time.Minute
+
+// loginGuard stalls repeated password guessing per client IP and account:
+// each recent failure adds a second to the next attempt, capped at 8. The key
+// combines IP and username, so behind a reverse proxy — where every browser
+// shares one address — an attacker only throttles the account they are guessing
+// at, and a success clears only that account's slate. Attempts still in flight
+// count toward the delay, so parallel guesses cannot all observe zero failures
+// and run unthrottled.
+type loginGuard struct {
+	mu    sync.Mutex
+	fails map[string]loginFails
+}
+
+type loginFails struct {
+	n        int
+	inflight int
+	last     time.Time
+}
+
+// enter registers an attempt and returns how long it must wait first.
+func (g *loginGuard) enter(key string) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fails == nil {
+		g.fails = make(map[string]loginFails)
+	}
+	now := time.Now()
+	for k, f := range g.fails {
+		if now.Sub(f.last) > loginFailWindow && f.inflight == 0 {
+			delete(g.fails, k)
+		}
+	}
+	f := g.fails[key]
+	f.inflight++
+	g.fails[key] = f
+	return time.Duration(min(f.n+f.inflight-1, 8)) * time.Second
+}
+
+// leave settles an attempt: a success clears the slate, a failure counts.
+func (g *loginGuard) leave(key string, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f, present := g.fails[key]
+	if !present {
+		return
+	}
+	f.inflight--
+	if ok {
+		delete(g.fails, key)
+		return
+	}
+	f.n++
+	f.last = time.Now()
+	g.fails[key] = f
+}
 
 // userKey is the context key holding the authenticated user.
 type userKey struct{}
@@ -46,14 +108,14 @@ func (a *Admin) ResetAdminPassword(password string) error {
 	if !found {
 		return errors.New("no admin account to reset")
 	}
-	if err := a.setPassword(admin.ID, password); err != nil {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
 		return err
 	}
-	if err := a.db.SetMustChangePassword(admin.ID, true); err != nil {
-		return err
-	}
-	// Recovery means the old password is gone: every open session goes with it.
-	if err := a.db.DeleteUserSessions(admin.ID); err != nil {
+	// One transaction: the new hash, the re-armed forced change and the
+	// sign-out of every open session apply together. Recovery means the old
+	// password is gone, so every session goes with it.
+	if err := a.db.ResetPassword(admin.ID, string(hash), true); err != nil {
 		return err
 	}
 	log.Printf("goro: admin password reset; a new password must be chosen at next sign-in")
@@ -107,7 +169,7 @@ func (a *Admin) BootstrapAdmin(password string) error {
 	if err := a.db.SetMustChangePassword(admin.ID, true); err != nil {
 		return err
 	}
-	if password != "" {
+	if !generated {
 		log.Printf("goro: first start: created admin with the password from GORO_ADMIN_PASSWORD; a new password must be chosen at first sign-in")
 	}
 	if generated {
@@ -135,6 +197,14 @@ func (a *Admin) firstRunPending() bool {
 
 // login authenticates a username and password.
 func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
+	// Login has no session yet, so a CSRF token cannot protect it: a cross-site
+	// form would submit the attacker's own credentials through the victim's
+	// browser and land the victim in the attacker's account. Browsers always
+	// send Origin on cross-site posts; refuse the mismatch.
+	if crossSiteLogin(r) {
+		a.render(w, http.StatusForbidden, "login.html", viewData{Error: "Cross-site form submissions are not accepted."})
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		a.render(w, http.StatusBadRequest, "login.html", viewData{Error: "Malformed form submission."})
 		return
@@ -142,8 +212,13 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	username := formValue(r, "username")
 	password := formValue(r, "password")
 
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	guardKey := ip + "|" + username
+	time.Sleep(a.guard.enter(guardKey))
+
 	user, err := a.db.UserByUsername(username)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		a.guard.leave(guardKey, false)
 		a.render(w, http.StatusInternalServerError, "login.html", viewData{Error: "Internal error."})
 		return
 	}
@@ -154,13 +229,21 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		hash = dummyPasswordHash
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+		a.guard.leave(guardKey, false)
 		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return
 	}
+	a.guard.leave(guardKey, true)
 
 	token, err := a.db.CreateSession(user.ID)
 	if err != nil {
 		a.render(w, http.StatusInternalServerError, "login.html", viewData{Error: "Internal error."})
+		return
+	}
+	// bcrypt gave a racing password change a window to commit between the
+	// lookup and this insert; do not hand out a session that outlives it.
+	if !a.recheckSession(user.ID, hash, token) {
+		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return
 	}
 	a.setSessionCookie(w, r, token)
@@ -169,6 +252,39 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// recheckSession drops a freshly minted session when the password hash changed
+// since the login authenticated against it. A password change whose transaction
+// commits between the auth lookup and the session insert revokes every session
+// that existed — not this one — and a stolen old password timed into a change
+// would otherwise outlive the change.
+func (a *Admin) recheckSession(userID int64, authenticatedHash, token string) bool {
+	fresh, err := a.db.UserByID(userID)
+	if err != nil {
+		// The account vanished mid-login; the session join rejects it anyway.
+		return true
+	}
+	if fresh.PasswordHash == authenticatedHash {
+		return true
+	}
+	_ = a.db.DeleteSession(token)
+	return false
+}
+
+// crossSiteLogin reports whether the request was forged by another origin.
+// No Origin header means a non-browser client or an old same-origin form post;
+// both are fine.
+func crossSiteLogin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return true
+	}
+	return u.Host != r.Host
 }
 
 // logout ends the session.
