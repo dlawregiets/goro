@@ -145,6 +145,14 @@ func migrate(conn *sql.DB) error {
 			`ALTER TABLE price_snapshots ADD COLUMN known INTEGER NOT NULL DEFAULT 1`); err != nil {
 			return err
 		}
+		// Rows written before this column existed cannot say whether the
+		// upstream published a price, and an all-zero one meant "unknown" back
+		// then: keep that meaning instead of turning it into a free model. The
+		// next catalog refresh writes a known row once prices are published.
+		if _, err := conn.Exec(
+			`UPDATE price_snapshots SET known = 0 WHERE prompt = 0 AND completion = 0 AND cache_read = 0`); err != nil {
+			return err
+		}
 	}
 	hasCacheKnown, err := columnExists(conn, "price_snapshots", "cache_read_known")
 	if err != nil {

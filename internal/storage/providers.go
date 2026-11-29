@@ -38,21 +38,14 @@ func (db *DB) CreateProvider(p Provider) (Provider, error) {
 }
 
 // UpdateProvider rewrites a provider's mutable fields. A nil APIKeyEnc means
-// "no new key supplied": the stored key column is left untouched, so a save
-// from a stale tab cannot write an old ciphertext back over a newer rotation.
+// "no new key supplied": COALESCE leaves the stored key column untouched, so a
+// save from a stale tab cannot write an old ciphertext back over a newer
+// rotation.
 func (db *DB) UpdateProvider(p Provider) error {
-	var res sql.Result
-	var err error
-	if p.APIKeyEnc == nil {
-		res, err = db.sql.Exec(
-			`UPDATE providers SET name = ?, slug = ?, base_url = ?, kind = ?, opencode_session = ? WHERE id = ?`,
-			p.Name, p.Slug, p.BaseURL, p.Kind, p.OpenCodeSession, p.ID)
-	} else {
-		res, err = db.sql.Exec(
-			`UPDATE providers SET name = ?, slug = ?, base_url = ?, api_key_enc = ?, kind = ?,
-				opencode_session = ? WHERE id = ?`,
-			p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, p.ID)
-	}
+	res, err := db.sql.Exec(
+		`UPDATE providers SET name = ?, slug = ?, base_url = ?,
+			api_key_enc = COALESCE(?, api_key_enc), kind = ?, opencode_session = ? WHERE id = ?`,
+		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, p.ID)
 	if err != nil {
 		return asConflict(err)
 	}

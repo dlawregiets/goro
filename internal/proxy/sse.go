@@ -215,14 +215,18 @@ func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.
 					w.Header().Set("Cache-Control", "no-cache")
 					w.Header().Set("X-Accel-Buffering", "no")
 					w.WriteHeader(retry.StatusCode)
-					u, found, _ := streamCopy(w, retry.Body, false)
+					u, found, copyErr := streamCopy(w, retry.Body, false)
 					// Usage may be absent (nothing forced a usage chunk), but when
 					// the upstream volunteered one it must be priced like any other.
 					var cost *float64
 					if found {
 						cost = p.priceAt(model.ID, start, u)
 					}
-					p.audit(key, model, u, cost, start, retry.StatusCode, "")
+					errMsg := ""
+					if copyErr != nil {
+						errMsg = "stream ended early: " + copyErr.Error()
+					}
+					p.audit(key, model, u, cost, start, retry.StatusCode, errMsg)
 					return
 				}
 				// The retry failed too: its status and body are what the client

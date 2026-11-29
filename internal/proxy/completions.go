@@ -104,7 +104,8 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 // maxRequestBody bounds how much of a client request is buffered.
 const maxRequestBody = 32 << 20
 
-// errResponseTooLarge reports an upstream answer bigger than Goro will buffer.
+// errResponseTooLarge reports a body bigger than Goro will buffer, in either
+// direction.
 var errResponseTooLarge = errors.New("upstream response too large")
 
 // readCapped reads at most limit bytes, failing rather than truncating.

@@ -32,6 +32,7 @@ type sseUpstream struct {
 	usageOnFinalChoice bool // attach usage to the last choice-bearing chunk
 	usageAlways        bool // send a usage chunk even without stream_options
 	bigChunk           int  // size of one oversized single-event payload
+	breakRetry         bool // drop the connection on the retried (no stream_options) call
 }
 
 func newSSEUpstream(t *testing.T) *sseUpstream {
@@ -46,6 +47,7 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		crlf, usageOnFinalChoice := u.crlf, u.usageOnFinalChoice
 		usageAlways := u.usageAlways
 		bigChunk := u.bigChunk
+		breakRetry := u.breakRetry
 		u.mu.Unlock()
 
 		var payload struct {
@@ -95,7 +97,7 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		}
 		events = append(events, "data: [DONE]\n\n")
 
-		for _, event := range events {
+		for i, event := range events {
 			if crlf {
 				event = strings.ReplaceAll(event, "\n", "\r\n")
 			}
@@ -103,6 +105,18 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 				return
 			}
 			_ = rc.Flush()
+			if breakRetry && payload.StreamOptions == nil && i == 0 {
+				// The compat retry's stream dies mid-response.
+				if hjer, ok := w.(http.Hijacker); ok {
+					if conn, _, err := hjer.Hijack(); err == nil {
+						if tcp, ok := conn.(*net.TCPConn); ok {
+							_ = tcp.SetLinger(0)
+						}
+						_ = conn.Close()
+					}
+				}
+				return
+			}
 			if slow {
 				select {
 				case <-r.Context().Done():
@@ -766,6 +780,32 @@ func TestStreamRetryFailureIsCurrent(t *testing.T) {
 	}
 	if r := requests[0]; !strings.Contains(r.Error, "rate limited") {
 		t.Fatalf("audit recorded the stale first error: %q", r.Error)
+	}
+}
+
+// TestStreamRetryTruncationIsAudited covers a compat retry whose stream the
+// upstream breaks mid-response: the audit row must say so, like the first
+// attempt's, instead of recording a clean 200.
+func TestStreamRetryTruncationIsAudited(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.rejectOpts = true
+	u.breakRetry = true
+	f.addSSEModel(t, u)
+
+	out, status := f.streamGet(t, streamBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 after the compat retry", status)
+	}
+	if !strings.Contains(out, `"content":"he"`) {
+		t.Fatalf("event before the break not delivered: %q", out)
+	}
+	requests, err := f.db.ListRequests(0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
+	}
+	if r := requests[0]; r.Error == "" {
+		t.Fatal("truncated retry stream audited as clean: the error column is empty")
 	}
 }
 
