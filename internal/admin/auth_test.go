@@ -570,7 +570,7 @@ func TestLoginThrottleIsPerAccount(t *testing.T) {
 	f.addUser(t, "bob", "bob-pw", "user")
 
 	// Burn three failures as alice from the test client's address.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
 			"username": {"alice"}, "password": {"nope"},
 		})

@@ -617,7 +617,7 @@ func TestStreamLatencyIncludesUpstreamWait(t *testing.T) {
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
-	io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 
 	requests, err := f.db.ListRequests(0, 10)
