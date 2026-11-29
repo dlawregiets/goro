@@ -75,11 +75,17 @@ func (f *fixture) addProvider(t *testing.T, u *upstream) storage.Provider {
 
 func (f *fixture) post(t *testing.T, path, body string) (*http.Response, error) {
 	t.Helper()
+	return f.postAs(t, path, body, f.key)
+}
+
+// postAs sends a completion request as an arbitrary key.
+func (f *fixture) postAs(t *testing.T, path, body, bearer string) (*http.Response, error) {
+	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.srv.URL+path, strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+f.key)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
 	return http.DefaultClient.Do(req)
 }
@@ -120,6 +126,54 @@ func TestChatCompletionsRejectsNonGrantedAlias(t *testing.T) {
 	}
 	if u.callCount != 0 {
 		t.Fatalf("upstream called %d times for a non-granted model", u.callCount)
+	}
+}
+
+// TestModelGrantIsPerUser pins the feature's core claim: two users, one key
+// each, the same alias, different answers.
+func TestModelGrantIsPerUser(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if err := f.db.SetUserAllowedModels(alice.ID, []string{"up/other"}); err != nil {
+		t.Fatalf("SetUserAllowedModels: %v", err)
+	}
+	bob, err := f.db.CreateUser("bob", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, bobKey, err := f.db.CreateAPIKey(bob.ID, "bob")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+
+	denied, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post as alice: %v", err)
+	}
+	denied.Body.Close()
+	if denied.StatusCode != http.StatusNotFound {
+		t.Fatalf("restricted alice: status = %d, want 404", denied.StatusCode)
+	}
+	if u.callCount != 0 {
+		t.Fatalf("upstream called %d times for a restricted user", u.callCount)
+	}
+
+	allowed, err := f.postAs(t, "/v1/chat/completions", completionBody, bobKey)
+	if err != nil {
+		t.Fatalf("post as bob: %v", err)
+	}
+	allowed.Body.Close()
+	if allowed.StatusCode != http.StatusOK {
+		t.Fatalf("unrestricted bob: status = %d, want 200", allowed.StatusCode)
 	}
 }
 
