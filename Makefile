@@ -1,6 +1,6 @@
 BINARY := build/goro
 
-.PHONY: build test race vet run clean
+.PHONY: build install test race vet run clean
 
 build:
 	go build -o $(BINARY) ./cmd/goro
@@ -13,6 +13,9 @@ race:
 
 vet:
 	go vet ./...
+
+install:
+	go install ./cmd/goro
 
 # Requires GORO_MASTER_KEY in the environment.
 run:
