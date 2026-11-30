@@ -23,6 +23,19 @@ providers you configure, with per-request usage accounting.
 > the public internet without your own review and a TLS-terminating proxy in
 > front of it. Reports and fixes are welcome — see [SECURITY.md](SECURITY.md).
 
+## Reason for existing
+
+Goro exists because I got tired of managing a huge list of models I want to use in
+my coding harnesses (pi/opencode/etc). I also want to allow my kids to use my
+subscriptions/credits (OpenCode Go, CommandCode GOAT, DeepSeek API, OpenRouter)
+in an easier way for me to manage.
+
+I created Goro to live in my home network as a router where different agents around
+the house can have a single configured endpoint for all of their needs.
+
+Admins control the providers, the models allowed via exposed aliases (eg. ds/ds-flash),
+and users and their individually allowed model access. Users can create API keys.
+
 ## Install
 
 ### Docker
