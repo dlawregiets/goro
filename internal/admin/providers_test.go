@@ -20,7 +20,9 @@ func storagePrices(prompt float64) storage.Prices {
 }
 
 // devSnapshot is a models.dev api.json fixture: the two providers goro can
-// proxy, plus one on a native SDK that the snapshot filters out.
+// proxy, one on a native SDK that the snapshot filters out, and two the Task-1
+// filter lets through but the provider form cannot store (a relative api base
+// URL and an id with a space).
 const devSnapshot = `{
   "openrouter": {"id":"openrouter","name":"OpenRouter","api":"https://openrouter.ai/api/v1",
     "npm":"@openrouter/ai-sdk-provider",
@@ -28,7 +30,7 @@ const devSnapshot = `{
       "z-ai/glm-4.6":{"id":"z-ai/glm-4.6","limit":{"context":200000,"output":131072},
         "cost":{"input":0.6,"output":2.2}}
     }},
-  "deepseek": {"id":"deepseek","name":"DeepSeek","api":"https://api.deepseek.com",
+  "deepseek": {"id":"deepseek","name":"DeepSeek","api":"https://api.deepseek.com/",
     "npm":"@ai-sdk/openai-compatible",
     "models":{
       "deepseek-chat":{"id":"deepseek-chat","limit":{"context":128000,"output":8192},
@@ -36,7 +38,11 @@ const devSnapshot = `{
     }},
   "native": {"id":"native","name":"Native","api":"https://example.test/v1",
     "npm":"@ai-sdk/anthropic",
-    "models":{"claude":{"id":"claude","limit":{"context":1000,"output":100}}}}
+    "models":{"claude":{"id":"claude","limit":{"context":1000,"output":100}}}},
+  "spaced": {"id":"bad slug","name":"Bad Slug","api":"https://example.test/v1",
+    "npm":"@ai-sdk/openai-compatible","models":{}},
+  "relapi": {"id":"relapi","name":"Rel API","api":"api.rel.test",
+    "npm":"@ai-sdk/openai-compatible","models":{}}
 }`
 
 // devServer fakes both upstreams the admin reads: the models.dev snapshot at
@@ -200,7 +206,8 @@ func TestCreateProviderFromModelsDevRejectsUnknownAndDuplicate(t *testing.T) {
 }
 
 // TestProvidersPageOffersModelsDevPicker covers the picker itself: a datalist
-// of the providers goro can proxy, without the ones the snapshot filters out.
+// of the providers goro can proxy, labelled with the destination the sealed key
+// would be sent to, without the ones the snapshot filters out.
 func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
@@ -209,8 +216,8 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	page := f.body(t, f.get(t, "/admin/providers", session))
 	for _, want := range []string{
 		`name="dev_id"`,
-		`<option value="deepseek">DeepSeek</option>`,
-		`<option value="openrouter">OpenRouter</option>`,
+		`<option value="deepseek">DeepSeek · https://api.deepseek.com/</option>`,
+		`<option value="openrouter">OpenRouter · https://openrouter.ai/api/v1</option>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("providers page lacks %q: %s", want, page)
@@ -218,6 +225,31 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	}
 	if strings.Contains(page, `value="native"`) {
 		t.Fatalf("picker offers a provider on a native SDK: %s", page)
+	}
+}
+
+// TestCreateProviderFromModelsDevRejectsUnusableEntry covers the snapshot
+// entries that pass the Task-1 filter but not the provider form's validation.
+func TestCreateProviderFromModelsDevRejectsUnusableEntry(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	for devID, reason := range map[string]string{
+		"bad slug": "The slug cannot contain spaces or slashes.",
+		"relapi":   "The base URL must be absolute",
+	} {
+		resp := f.post(t, "/admin/providers", url.Values{
+			"csrf_token": {token}, "dev_id": {devID}, "api_key": {"sk"},
+		}, session)
+		body := f.body(t, resp)
+		if resp.StatusCode != http.StatusBadRequest ||
+			!strings.Contains(body, "That models.dev entry cannot be used. "+reason) {
+			t.Fatalf("dev_id %q: status = %d, body %s", devID, resp.StatusCode, body)
+		}
+	}
+	if providers, _ := f.db.ListProviders(); len(providers) != 0 {
+		t.Fatalf("providers = %v, want none", providers)
 	}
 }
 

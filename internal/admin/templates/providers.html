@@ -8,7 +8,7 @@
     <div><label for="dev_id">From models.dev</label>
       <input id="dev_id" name="dev_id" type="text" list="devproviders" placeholder="deepseek" required>
       <datalist id="devproviders">
-        {{range .Data.Dev}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+        {{range .Data.Dev}}<option value="{{.ID}}">{{.Name}} · {{.API}}</option>{{end}}
       </datalist>
     </div>
     <div><label for="dev_api_key">API key</label><input id="dev_api_key" name="api_key" type="password" required></div>

@@ -236,7 +236,13 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		name, slug, baseURL, kind = dev.Name, dev.ID, dev.API, dev.Kind()
-	} else if msg := validateProvider(name, slug, baseURL, kind); msg != "" {
+	}
+	if msg := validateProvider(name, slug, baseURL, kind); msg != "" {
+		// The snapshot filter only checks api and npm, so the fields it supplies
+		// are validated like typed ones.
+		if devID != "" {
+			msg = "That models.dev entry cannot be used. " + msg
+		}
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
 		return
 	}
