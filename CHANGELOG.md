@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `model_not_found` for an alias outside its grant and no longer sees it in
   `/v1/models`.
 - `goro -version`, which prints the release version. The release build stamps
-  it; a source build says `dev`.
+  it, a `go install ...@vX.Y.Z` build reports the module version it was built
+  from, and a build with no version control information says `dev`.
 - Providers are added from the [models.dev](https://models.dev) catalog: picking
   an entry fills in its name, slug, base URL and kind, and the models available
   to expose, with their pricing and reasoning support, come from the same

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -35,8 +36,19 @@ const priceRefreshInterval = 12 * time.Hour
 // harness runs.
 const shutdownGracePeriod = 5 * time.Minute
 
-// version is stamped by the release build; it stays "dev" for a source build.
+// version is stamped by the release build; a `go install ...@vX.Y.Z` build falls
+// back to the module version from its build info, and only a local build shows
+// "dev".
 var version = "dev"
+
+func init() {
+	if version != "dev" {
+		return
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		version = bi.Main.Version
+	}
+}
 
 // run is main without the exit call, so tests can drive it.
 func run() int {
