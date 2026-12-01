@@ -16,18 +16,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/v1/models`.
 - `goro -version`, which prints the release version. The release build stamps
   it; a source build says `dev`.
-- Prices are also read from the models.dev-shaped `cost` block that gateways
-  such as OpenCode publish (dollars per million tokens), so their requests
-  finally land a cost in the audit trail.
+- Providers are added from the [models.dev](https://models.dev) catalog: picking
+  an entry fills in its name, slug, base URL and kind, and the models available
+  to expose, with their pricing and reasoning support, come from the same
+  snapshot. The snapshot is cached for 12 hours.
+- A model models.dev does not list can still be exposed by typing its upstream
+  ID, so a brand-new model works before the snapshot catches up.
 - `/v1/models` reports each alias's `context_length` and `max_tokens`, taken
-  from the upstream catalog, whether it names its limits OpenRouter-style
-  (`context_length`), DeepSeek-style (`context_window`) or models.dev-style
-  (`limit.context`). Clients that size their context window from them
+  from the models.dev snapshot. Clients that size their context window from them
   (Pi, OpenRouter-shaped harnesses) no longer fall back to a 128k window and a
   16k output cap for a 1M-token model.
 
 ### Changed
 
+- The per-vendor `/models` parsing is gone. models.dev is now the only source of
+  a provider's model list, pricing, token limits and reasoning support, so one
+  snapshot replaces the OpenRouter, DeepSeek and OpenCode response shapes. Cost
+  tiers, `context_over_200k`, cache writes and per-reasoning-token prices are not
+  billed: a request is priced from the base input, output and cache-read prices
+  alone.
+- Providers created before this change have no `dev_id`, so their model list is
+  unavailable. Re-create one from the picker to link it; deleting a provider also
+  removes its exposed models and price history. Existing databases gain the
+  `providers.dev_id` link and the models' `reasoning` and `reasoning_effort`
+  columns on startup.
 - Existing databases gain the `users.allowed_models` column on startup.
 - The admin models page now stores both limits alongside the pricing snapshot,
   so an already-exposed model picks them up the next time that page loads.

@@ -112,9 +112,19 @@ requires. The value is a fresh UUID per request.
 Sign in as `admin` with that starter password. Goro locks everything except the
 account page until you choose your own password, then lets you through.
 
-Add a provider (base URL, API key, slug, kind), pick the upstream
-models to expose, then create an API key and point your harness at
-`https://localhost:8443/v1`.
+Add a provider from the [models.dev](https://models.dev) picker: choosing an
+entry fills in its name, slug, base URL and kind, leaving only the API key. The
+models you can then expose, with their pricing and reasoning support, come from
+that same snapshot, which Goro caches for 12 hours. A model the snapshot does not
+list can still be exposed by typing its upstream ID; it starts with no prices or
+limits and picks them up once the snapshot lists it.
+
+Providers created before Goro read models.dev are not linked to it, so their
+model list is unavailable. To link one, delete it and create it again from the
+picker; deleting a provider also removes its exposed models and their price
+history.
+
+Then create an API key and point your harness at `https://localhost:8443/v1`.
 
 ## Configuration
 

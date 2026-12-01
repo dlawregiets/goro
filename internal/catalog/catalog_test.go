@@ -7,8 +7,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // TestSnippetKeepsValidUTF8 covers the error summary cut: a byte-offset cut can
@@ -18,143 +16,6 @@ func TestSnippetKeepsValidUTF8(t *testing.T) {
 	got := snippet(body)
 	if !utf8.ValidString(got) {
 		t.Fatalf("snippet produced invalid UTF-8: %q", got)
-	}
-}
-
-func TestListModelsOpenRouter(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/models" {
-			t.Errorf("path = %q, want /api/v1/models", r.URL.Path)
-		}
-		if got := r.Header.Get("Authorization"); got != "Bearer sk-test" {
-			t.Errorf("Authorization = %q", got)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[
-			{"id":"deepseek/deepseek-chat","name":"DeepSeek V3","context_length":163840,
-			 "top_provider":{"context_length":163840,"max_completion_tokens":128000},
-			 "pricing":{"prompt":"0.000000256","completion":"0.000000712","input_cache_read":"0.0000000256"}},
-			{"id":"free/model","context_length":8192}
-		]}`))
-	}))
-	defer srv.Close()
-
-	models, err := ListModels(t.Context(), srv.URL+"/api/v1", "sk-test")
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
-	if len(models) != 2 {
-		t.Fatalf("len = %d, want 2", len(models))
-	}
-
-	got := models[0]
-	if got.ID != "deepseek/deepseek-chat" || got.ContextLength != 163840 || got.MaxOutputTokens != 128000 {
-		t.Fatalf("model = %+v", got)
-	}
-	want := storage.Prices{Prompt: 0.000000256, Completion: 0.000000712, CacheRead: 0.0000000256,
-		Known: true, CacheReadKnown: true}
-	if got.Prices != want {
-		t.Fatalf("prices = %+v, want %+v", got.Prices, want)
-	}
-	if models[1].Prices != (storage.Prices{}) {
-		t.Fatalf("model without pricing = %+v, want zero prices", models[1].Prices)
-	}
-	if models[1].MaxOutputTokens != 0 {
-		t.Fatalf("model without top_provider = %d output tokens, want 0", models[1].MaxOutputTokens)
-	}
-}
-
-func TestListModelsPlainOpenAI(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-x","object":"model","owned_by":"system"}]}`))
-	}))
-	defer srv.Close()
-
-	models, err := ListModels(t.Context(), srv.URL, "sk-test")
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
-	if len(models) != 1 || models[0].ID != "gpt-x" {
-		t.Fatalf("models = %+v", models)
-	}
-	if models[0].Prices != (storage.Prices{}) {
-		t.Fatalf("prices = %+v, want zero", models[0].Prices)
-	}
-}
-
-// TestListModelsModelsDevCost covers the pricing shape gateways such as
-// OpenCode publish: dollars per million tokens under cost.text.
-func TestListModelsModelsDevCost(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"object":"list","data":[
-			{"id":"glm-5.3","object":"model","limit":{"context":1000000,"output":131072},
-			 "cost":{"text":{"input":{"price":1.4,"cache":{"read":0.26}},"output":{"price":4.4}}}}
-		]}`))
-	}))
-	defer srv.Close()
-
-	models, err := ListModels(t.Context(), srv.URL, "")
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
-	want := storage.Prices{Prompt: 1.4e-6, Completion: 4.4e-6, CacheRead: 2.6e-7, Known: true}
-	if len(models) != 1 || models[0].Prices != want {
-		t.Fatalf("prices = %+v, want %+v", models[0].Prices, want)
-	}
-}
-
-// TestListModelsDeepSeekShape covers DeepSeek, which names its limits
-// context_window and max_output_tokens (per the List Models API reference).
-func TestListModelsDeepSeekShape(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"object":"list","data":[
-			{"id":"deepseek-flash","object":"model","owned_by":"deepseek","name":"DeepSeek-V4.1-Flash",
-			 "context_window":1048576,"max_output_tokens":393216}
-		]}`))
-	}))
-	defer srv.Close()
-
-	models, err := ListModels(t.Context(), srv.URL, "sk-test")
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
-	if len(models) != 1 || models[0].ContextLength != 1048576 || models[0].MaxOutputTokens != 393216 {
-		t.Fatalf("models = %+v, want 1048576/393216", models)
-	}
-}
-
-// TestListModelsLimitShape covers models.dev-shaped gateways such as OpenCode,
-// which report limits as limit.context and limit.output.
-func TestListModelsLimitShape(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"object":"list","data":[
-			{"id":"glm-5.3","object":"model","owned_by":"opencode","limit":{"context":1000000,"output":131072}}
-		]}`))
-	}))
-	defer srv.Close()
-
-	models, err := ListModels(t.Context(), srv.URL, "")
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
-	if len(models) != 1 || models[0].ContextLength != 1000000 || models[0].MaxOutputTokens != 131072 {
-		t.Fatalf("models = %+v, want 1000000/131072", models)
-	}
-}
-
-func TestListModelsErrors(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
-	}))
-	defer srv.Close()
-
-	if _, err := ListModels(t.Context(), srv.URL, "bad"); err == nil {
-		t.Fatal("ListModels accepted a 401")
-	}
-
-	if _, err := ListModels(t.Context(), "http://127.0.0.1:1", ""); err == nil {
-		t.Fatal("ListModels accepted an unreachable base URL")
 	}
 }
 
@@ -216,60 +77,60 @@ func TestOpenRouterEndpointsError(t *testing.T) {
 	}
 }
 
-// TestCatalogPricePresence covers the distinction the cost math needs: an
-// explicit "0" price is known-free, an absent field is unknown, and a model
+// TestEndpointPricePresence covers the distinction the cost math needs: an
+// explicit "0" price is known-free, an absent field is unknown, and an endpoint
 // without any pricing block is entirely unknown.
-func TestCatalogPricePresence(t *testing.T) {
+func TestEndpointPricePresence(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[
-			{"id":"explicit-zero-cache","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0"}},
-			{"id":"no-cache-field","pricing":{"prompt":"0.000001","completion":"0.000002"}},
-			{"id":"free-model","pricing":{"prompt":"0","completion":"0"}},
-			{"id":"no-pricing"}
-		]}`))
+		_, _ = w.Write([]byte(`{"data":{"endpoints":[
+			{"tag":"a","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0"}},
+			{"tag":"b","pricing":{"prompt":"0.000001","completion":"0.000002"}},
+			{"tag":"c","pricing":{"prompt":"0","completion":"0"}},
+			{"tag":"d"}
+		]}}`))
 	}))
 	defer srv.Close()
 
-	models, err := ListModels(t.Context(), srv.URL, "")
+	endpoints, err := OpenRouterEndpointsAt(t.Context(), srv.URL, "m")
 	if err != nil {
-		t.Fatalf("ListModels: %v", err)
+		t.Fatalf("OpenRouterEndpointsAt: %v", err)
 	}
-	if len(models) != 4 {
-		t.Fatalf("len = %d, want 4", len(models))
+	if len(endpoints) != 4 {
+		t.Fatalf("len = %d, want 4", len(endpoints))
 	}
 
-	if p := models[0].Prices; !p.Known || !p.CacheReadKnown {
+	if p := endpoints[0].Prices; !p.Known || !p.CacheReadKnown {
 		t.Fatalf("explicit zero cache: %+v, want known and cache-known", p)
 	}
-	if p := models[1].Prices; !p.Known || p.CacheReadKnown {
+	if p := endpoints[1].Prices; !p.Known || p.CacheReadKnown {
 		t.Fatalf("missing cache field: %+v, want known without cache-known", p)
 	}
-	if p := models[2].Prices; !p.Known {
+	if p := endpoints[2].Prices; !p.Known {
 		t.Fatalf("all-zero published price: %+v, want known (a real free model)", p)
 	}
-	if p := models[3].Prices; p.Known {
+	if p := endpoints[3].Prices; p.Known {
 		t.Fatalf("no pricing block: %+v, want unknown", p)
 	}
 }
 
-// TestListModelsDoesNotFollowRedirects pins the egress boundary of the standing
-// catalog path: a redirecting provider must not be able to aim goro's model
-// listing at another server.
-func TestListModelsDoesNotFollowRedirects(t *testing.T) {
+// TestDevSnapshotDoesNotFollowRedirects pins the egress boundary of the
+// standing snapshot refresh: a redirecting models.dev must not be able to aim
+// goro's snapshot fetch at another server.
+func TestDevSnapshotDoesNotFollowRedirects(t *testing.T) {
 	var reached atomic.Bool
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached.Store(true)
-		_, _ = w.Write([]byte(`{"data":[{"id":"reached"}]}`))
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(target.Close)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Location", target.URL+"/models")
+		w.Header().Set("Location", target.URL+"/api.json")
 		w.WriteHeader(http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
 
-	if _, err := ListModels(t.Context(), srv.URL, ""); err == nil || reached.Load() {
+	if err := NewDevSource(srv.URL + "/api.json").Refresh(t.Context()); err == nil || reached.Load() {
 		t.Fatalf("redirect followed: err = %v, target reached = %v", err, reached.Load())
 	}
 }

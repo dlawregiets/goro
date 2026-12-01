@@ -1,4 +1,5 @@
-// Package catalog queries upstream providers for their model lists and pricing.
+// Package catalog serves the models.dev snapshot and queries OpenRouter's
+// per-model endpoints.
 package catalog
 
 import (
@@ -14,22 +15,13 @@ import (
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
-// timeout bounds a catalog lookup; these are UI-triggered, not hot path.
+// timeout bounds a catalog fetch; these are not hot path.
 const timeout = 15 * time.Second
 
-// catalogClient does not follow redirects: a provider base URL must not be able
-// to aim goro's model listing (or the standing price refresh) at another
-// server.
+// catalogClient does not follow redirects: an upstream must not be able to aim
+// goro's snapshot fetch or endpoint lookup at another server.
 var catalogClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-// UpstreamModel is one model offered by an upstream provider.
-type UpstreamModel struct {
-	ID              string
-	Prices          storage.Prices
-	ContextLength   int
-	MaxOutputTokens int
 }
 
 // Endpoint is one upstream serving a specific OpenRouter model.
@@ -75,96 +67,6 @@ func parsePriceKnown(s string) (float64, bool) {
 		return 0, false
 	}
 	return f, true
-}
-
-// costPerMillion mirrors the models.dev pricing block that gateways such as
-// OpenCode publish. Its prices are in dollars per million tokens, unlike
-// OpenRouter's per-token strings.
-type costPerMillion struct {
-	Text struct {
-		Input struct {
-			Price float64 `json:"price"`
-			Cache struct {
-				Read float64 `json:"read"`
-			} `json:"cache"`
-		} `json:"input"`
-		Output struct {
-			Price float64 `json:"price"`
-		} `json:"output"`
-	} `json:"text"`
-}
-
-func (c costPerMillion) prices() storage.Prices {
-	const million = 1e6
-	return storage.Prices{
-		Prompt:     c.Text.Input.Price / million,
-		Completion: c.Text.Output.Price / million,
-		CacheRead:  c.Text.Input.Cache.Read / million,
-		// A cost block being present means the prices are published.
-		Known: true,
-		// shortcut: models.dev's cache.read has no "published" marker, so a 0
-		// there keeps the prompt-price fallback; switch if a gateway ever
-		// distinguishes free cache reads.
-	}
-}
-
-// firstNonZero returns the first positive count, so an upstream may report its
-// limits under any of the names in use in the wild.
-func firstNonZero(counts ...int) int {
-	for _, n := range counts {
-		if n > 0 {
-			return n
-		}
-	}
-	return 0
-}
-
-// ListModels fetches the model catalog from an upstream's /models endpoint.
-// Limits come under different names per vendor: OpenRouter uses context_length
-// and top_provider.max_completion_tokens, DeepSeek context_window and
-// max_output_tokens, models.dev-shaped gateways (OpenCode) limit.context and
-// limit.output.
-func ListModels(ctx context.Context, baseURL, apiKey string) ([]UpstreamModel, error) {
-	var payload struct {
-		Data []struct {
-			ID              string          `json:"id"`
-			ContextLength   int             `json:"context_length"`
-			ContextWindow   int             `json:"context_window"`
-			MaxOutputTokens int             `json:"max_output_tokens"`
-			MaxCompletion   int             `json:"max_completion_tokens"`
-			MaxTokens       int             `json:"max_tokens"`
-			Pricing         priceStrings    `json:"pricing"`
-			Cost            *costPerMillion `json:"cost"`
-			Limit           struct {
-				Context int `json:"context"`
-				Output  int `json:"output"`
-			} `json:"limit"`
-			// OpenRouter puts the completion cap on the top provider.
-			TopProvider struct {
-				MaxCompletionTokens int `json:"max_completion_tokens"`
-			} `json:"top_provider"`
-		} `json:"data"`
-	}
-	if err := getJSON(ctx, strings.TrimSuffix(baseURL, "/")+"/models", apiKey, &payload); err != nil {
-		return nil, err
-	}
-
-	models := make([]UpstreamModel, 0, len(payload.Data))
-	for _, m := range payload.Data {
-		// OpenRouter publishes per-token strings under pricing; models.dev-shaped
-		// gateways publish per-million numbers under cost.
-		prices := m.Pricing.prices()
-		if m.Cost != nil && prices == (storage.Prices{}) {
-			prices = m.Cost.prices()
-		}
-		models = append(models, UpstreamModel{
-			ID:              m.ID,
-			Prices:          prices,
-			ContextLength:   firstNonZero(m.ContextLength, m.ContextWindow, m.Limit.Context),
-			MaxOutputTokens: firstNonZero(m.MaxOutputTokens, m.MaxCompletion, m.TopProvider.MaxCompletionTokens, m.Limit.Output, m.MaxTokens),
-		})
-	}
-	return models, nil
 }
 
 // OpenRouterEndpointsAt lists the providers serving an OpenRouter model, against
