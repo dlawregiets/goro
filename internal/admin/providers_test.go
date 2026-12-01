@@ -438,47 +438,94 @@ func TestModelsPageExplainsUnlinkedProvider(t *testing.T) {
 	}
 }
 
-// TestExposeTypedUpstreamID covers the escape hatch: an ID the snapshot lacks
-// is accepted unchanged and saves no prices.
-func TestExposeTypedUpstreamID(t *testing.T) {
+// TestModelsPageExplainsColdSnapshot covers a first visit before the snapshot
+// downloaded: the page asks for a reload and keeps the typed-ID form, instead of
+// blaming the API key for the empty list.
+func TestModelsPageExplainsColdSnapshot(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
 	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
-		"csrf_token": {token}, "name": {"Own"}, "slug": {"own"},
-		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk"},
+		"csrf_token": {token}, "dev_id": {"deepseek"}, "api_key": {"sk"},
 	}, session)
 	resp.Body.Close()
 	providers, _ := f.db.ListProviders()
-	id := itoa(providers[0].ID)
 
-	resp2 := f.post(t, "/admin/providers/"+id+"/models", url.Values{
-		"csrf_token":  {token},
-		"upstream_id": {"z-ai/glm-4.6:free"},
-		"alias":       {"x/custom"},
-	}, session)
-	defer resp2.Body.Close()
-	if resp2.StatusCode != http.StatusSeeOther {
-		t.Fatalf("status = %d, want 303; body %s", resp2.StatusCode, f.body(t, resp2))
+	// A source that never loaded, as just after a restart.
+	f.admin.dev = catalog.NewDevSource("http://127.0.0.1:1/api.json")
+
+	page := f.body(t, f.get(t, "/admin/providers/"+itoa(providers[0].ID)+"/models", session))
+	for _, want := range []string{
+		"The models.dev catalog is not loaded yet. Reload in a few seconds.",
+		`name="upstream_id"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page lacks %q: %s", want, page)
+		}
+	}
+	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key"} {
+		if strings.Contains(page, unwanted) {
+			t.Fatalf("models page shows %q: %s", unwanted, page)
+		}
+	}
+}
+
+// TestExposeTypedUpstreamID covers the escape hatch: an ID the snapshot lacks
+// is accepted unchanged and saves no prices. Both paths reach the miss — a
+// provider the snapshot cannot describe, and one linked to a provider whose
+// models do not include the typed ID.
+func TestExposeTypedUpstreamID(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	for _, form := range []url.Values{
+		{"name": {"Own"}, "slug": {"own"}, "base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk"}},
+		{"dev_id": {"deepseek"}, "api_key": {"sk"}},
+	} {
+		form.Set("csrf_token", token)
+		resp := f.post(t, "/admin/providers", form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("create provider %v: status = %d, want 303", form, resp.StatusCode)
+		}
+	}
+	providers, _ := f.db.ListProviders()
+	if len(providers) != 2 {
+		t.Fatalf("providers = %v, want the manual and the linked one", providers)
 	}
 
-	m, err := f.db.ModelByAlias("x/custom")
-	if err != nil {
-		t.Fatalf("ModelByAlias: %v", err)
-	}
-	if m.UpstreamID != "z-ai/glm-4.6:free" {
-		t.Fatalf("upstream id = %q, want it unchanged", m.UpstreamID)
-	}
-	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("PricesAt: %v", err)
-	}
-	if prices != (storage.Prices{}) {
-		t.Fatalf("prices = %+v, want unknown for a typed ID", prices)
-	}
-	if m.Reasoning || m.ReasoningEffort != nil || m.ContextLength != 0 || m.MaxOutputTokens != 0 {
-		t.Fatalf("typed ID saved snapshot metadata: %+v", m)
+	for _, p := range providers {
+		alias := p.Slug + "/custom"
+		resp := f.post(t, "/admin/providers/"+itoa(p.ID)+"/models", url.Values{
+			"csrf_token":  {token},
+			"upstream_id": {"z-ai/glm-4.6:free"},
+			"alias":       {alias},
+		}, session)
+		body := f.body(t, resp)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("expose for %q: status = %d, want 303; body %s", p.Slug, resp.StatusCode, body)
+		}
+
+		m, err := f.db.ModelByAlias(alias)
+		if err != nil {
+			t.Fatalf("ModelByAlias(%q): %v", alias, err)
+		}
+		if m.UpstreamID != "z-ai/glm-4.6:free" {
+			t.Fatalf("upstream id for %q = %q, want it unchanged", p.Slug, m.UpstreamID)
+		}
+		prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+		if err != nil {
+			t.Fatalf("PricesAt(%q): %v", alias, err)
+		}
+		if prices != (storage.Prices{}) {
+			t.Fatalf("prices for %q = %+v, want unknown for a typed ID", alias, prices)
+		}
+		if m.Reasoning || m.ReasoningEffort != nil || m.ContextLength != 0 || m.MaxOutputTokens != 0 {
+			t.Fatalf("typed ID for %q saved snapshot metadata: %+v", p.Slug, m)
+		}
 	}
 }
 
@@ -738,55 +785,14 @@ func TestSetModelAllowlistAcceptsCommaSeparated(t *testing.T) {
 	}
 }
 
-// TestRefreshPricesKeepsPriceHistory proves a price change in the snapshot is
-// recorded on refresh, with the old price still in effect for earlier requests.
-func TestRefreshPricesKeepsPriceHistory(t *testing.T) {
-	f := newFixture(t)
-	upstream := devServer(t)
-	session, token := setupProviders(t, f, upstream)
-
-	resp := f.post(t, "/admin/providers", url.Values{
-		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
-	}, session)
-	resp.Body.Close()
-	providers, _ := f.db.ListProviders()
-	p := providers[0]
-
-	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID)+"/models", url.Values{
-		"csrf_token": {token}, "upstream_id": {"z-ai/glm-4.6"}, "alias": {"openrouter/glm-4.6"},
-	}, session)
-	resp2.Body.Close()
-	m, err := f.db.ModelByAlias("openrouter/glm-4.6")
-	if err != nil {
-		t.Fatalf("ModelByAlias: %v", err)
-	}
-	before := time.Now().UTC()
-
-	// The snapshot raises its price, then the periodic refresher runs.
-	f.admin.dev = catalog.NewDevSource(priceySnapshot(t, 1.2).URL + "/api.json")
-	time.Sleep(2 * time.Millisecond)
-	f.admin.RefreshPrices(t.Context())
-
-	after := time.Now().UTC()
-	old, err := f.db.PricesAt(m.ID, before)
-	if err != nil {
-		t.Fatalf("PricesAt(before): %v", err)
-	}
-	if old.Prompt != 0.6/1e6 {
-		t.Fatalf("historical price = %v, want the original 6e-07", old.Prompt)
-	}
-	now, err := f.db.PricesAt(m.ID, after)
-	if err != nil {
-		t.Fatalf("PricesAt(after): %v", err)
-	}
-	if now.Prompt != 1.2/1e6 {
-		t.Fatalf("current price = %v, want the refreshed 1.2e-06", now.Prompt)
-	}
-}
-
 // priceySnapshot serves a models.dev snapshot with an overridden prompt price.
-func priceySnapshot(t *testing.T, prompt float64) *httptest.Server {
+// withLimits=false drops the limit block, which a snapshot entry may omit.
+func priceySnapshot(t *testing.T, prompt float64, withLimits bool) *httptest.Server {
 	t.Helper()
+	limit := `"limit":{"context":200000,"output":131072},`
+	if !withLimits {
+		limit = ""
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api.json" {
 			t.Errorf("unexpected catalog path %q", r.URL.Path)
@@ -796,12 +802,71 @@ func priceySnapshot(t *testing.T, prompt float64) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"openrouter":{"id":"openrouter","name":"OpenRouter",
 			"api":"https://openrouter.ai/api/v1","npm":"@openrouter/ai-sdk-provider",
-			"models":{"z-ai/glm-4.6":{"id":"z-ai/glm-4.6",
-				"limit":{"context":200000,"output":131072},
+			"models":{"z-ai/glm-4.6":{"id":"z-ai/glm-4.6",`+limit+`
 				"cost":{"input":`+strconv.FormatFloat(prompt, 'g', -1, 64)+`,"output":2.2}}}}}`)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// seedProvider stores a provider with a sealed placeholder key, bypassing the
+// form: the refresher tests only care about what the database holds.
+func seedProvider(t *testing.T, f *fixture, p storage.Provider) storage.Provider {
+	t.Helper()
+	sealed, err := f.admin.cipher.Seal([]byte("sk"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p.APIKeyEnc = sealed
+	got, err := f.db.CreateProvider(p)
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	return got
+}
+
+// seedExposed stores an exposed model with a price snapshot, a token window and
+// reasoning, which is what a refresh must leave alone when it has no better
+// figure to offer.
+func seedExposed(t *testing.T, f *fixture, providerID int64, upstreamID, alias string) storage.Model {
+	t.Helper()
+	m, err := f.db.CreateModel(providerID, upstreamID, alias, nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storagePrices(3e-6)); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+	if err := f.db.SetModelLimits(m.ID, 64000, 4096); err != nil {
+		t.Fatalf("SetModelLimits: %v", err)
+	}
+	if err := f.db.SetModelReasoning(m.ID, true, []string{"low"}); err != nil {
+		t.Fatalf("SetModelReasoning: %v", err)
+	}
+	return m
+}
+
+// assertStoredMetadata checks the seeded price, window and reasoning of a model
+// survived a refresh.
+func assertStoredMetadata(t *testing.T, f *fixture, modelID int64, alias string) {
+	t.Helper()
+	prices, err := f.db.PricesAt(modelID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 3e-6 || !prices.Known {
+		t.Fatalf("prices for %s = %+v, want the stored 3e-06", alias, prices)
+	}
+	m, err := f.db.ModelByID(modelID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if m.ContextLength != 64000 || m.MaxOutputTokens != 4096 {
+		t.Fatalf("limits for %s = %d/%d, want the stored 64000/4096", alias, m.ContextLength, m.MaxOutputTokens)
+	}
+	if !m.Reasoning || len(m.ReasoningEffort) != 1 || m.ReasoningEffort[0] != "low" {
+		t.Fatalf("reasoning for %s = %v, effort = %v", alias, m.Reasoning, m.ReasoningEffort)
+	}
 }
 
 // TestProviderOpenCodeCheckbox covers creating and editing a provider with the
@@ -876,31 +941,24 @@ func TestSetModelAllowlistRedirectFlash(t *testing.T) {
 	}
 }
 
-// TestRefreshPricesUpdatesSnapshots covers the background refresher: prices,
-// limits and reasoning refresh without an admin opening the models page, so
-// cost reports cannot go stale for weeks.
-func TestRefreshPricesUpdatesSnapshots(t *testing.T) {
+// TestRefreshPricesUsesSnapshot covers the background refresher: a linked
+// provider's exposed model takes its prices, limits and reasoning from the
+// snapshot without an admin opening the models page, and a price change appends
+// a snapshot row while the old price still holds for earlier requests.
+func TestRefreshPricesUsesSnapshot(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
 	setupProviders(t, f, upstream)
 
-	sealed, err := f.admin.cipher.Seal([]byte("sk"))
-	if err != nil {
-		t.Fatalf("Seal: %v", err)
-	}
-	p, err := f.db.CreateProvider(storage.Provider{
-		Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter",
-		DevID: "openrouter", APIKeyEnc: sealed,
+	p := seedProvider(t, f, storage.Provider{
+		Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter", DevID: "openrouter",
 	})
-	if err != nil {
-		t.Fatalf("CreateProvider: %v", err)
-	}
 	m, err := f.db.CreateModel(p.ID, "z-ai/glm-4.6", "or/glm", nil)
 	if err != nil {
 		t.Fatalf("CreateModel: %v", err)
 	}
-	// A stale snapshot, as if the provider changed its price since the last
-	// admin visit to the models page.
+	// A stale price, no limits, no reasoning: the model was exposed before
+	// anyone opened the models page.
 	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 9e-6, Known: true}); err != nil {
 		t.Fatalf("SavePrices stale: %v", err)
 	}
@@ -924,5 +982,118 @@ func TestRefreshPricesUpdatesSnapshots(t *testing.T) {
 	}
 	if !got.Reasoning || len(got.ReasoningEffort) != 3 {
 		t.Fatalf("reasoning after refresh = %v, effort = %v", got.Reasoning, got.ReasoningEffort)
+	}
+
+	// The snapshot raises its price, then the refresher runs again. Reading the
+	// history through PricesAt proves the change wrote a new row and left the
+	// old one in force; that unchanged prices add none is pinned by storage's
+	// TestSavePricesKnownVsUnknown, which can count rows this package cannot.
+	beforeChange := time.Now().UTC()
+	time.Sleep(2 * time.Millisecond)
+	f.admin.dev = catalog.NewDevSource(priceySnapshot(t, 1.2, true).URL + "/api.json")
+	f.admin.RefreshPrices(t.Context())
+
+	old, err := f.db.PricesAt(m.ID, beforeChange)
+	if err != nil {
+		t.Fatalf("PricesAt(before): %v", err)
+	}
+	if old.Prompt != 0.6/1e6 {
+		t.Fatalf("historical price = %v, want the original 6e-07", old.Prompt)
+	}
+	now, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt(after): %v", err)
+	}
+	if now.Prompt != 1.2/1e6 {
+		t.Fatalf("current price = %v, want the refreshed 1.2e-06", now.Prompt)
+	}
+}
+
+// TestRefreshPricesSkipsUnlinkedProviders covers a provider with no models.dev
+// link: the refresher leaves its stored metadata alone instead of failing.
+func TestRefreshPricesSkipsUnlinkedProviders(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	setupProviders(t, f, upstream)
+
+	p := seedProvider(t, f, storage.Provider{
+		Name: "Own", Slug: "own", BaseURL: upstream.URL, Kind: "openai",
+	})
+	m := seedExposed(t, f, p.ID, "own/model", "own/model")
+
+	f.admin.RefreshPrices(t.Context())
+
+	assertStoredMetadata(t, f, m.ID, "own/model")
+}
+
+// TestRefreshPricesSurvivesSnapshotFailure covers an unreachable models.dev:
+// the refresher logs and returns, and the stored metadata stands.
+func TestRefreshPricesSurvivesSnapshotFailure(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	setupProviders(t, f, upstream)
+
+	p := seedProvider(t, f, storage.Provider{
+		Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter", DevID: "openrouter",
+	})
+	m := seedExposed(t, f, p.ID, "z-ai/glm-4.6", "or/glm")
+
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closed.Close()
+	f.admin.dev = catalog.NewDevSource(closed.URL + "/api.json")
+
+	f.admin.RefreshPrices(t.Context())
+
+	assertStoredMetadata(t, f, m.ID, "or/glm")
+}
+
+// TestRefreshPricesKeepsDroppedModel covers an alias whose upstream id the
+// snapshot does not list: exact-ID matching skips it, so its stored metadata
+// survives with no blanked columns.
+func TestRefreshPricesKeepsDroppedModel(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	setupProviders(t, f, upstream)
+
+	p := seedProvider(t, f, storage.Provider{
+		Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter", DevID: "openrouter",
+	})
+	m := seedExposed(t, f, p.ID, "z-ai/glm-4.6:free", "or/glm-free")
+
+	f.admin.RefreshPrices(t.Context())
+
+	assertStoredMetadata(t, f, m.ID, "or/glm-free")
+}
+
+// TestRefreshPricesKeepsLimitsWhenSnapshotOmitsThem covers a snapshot entry
+// without a limit block: models.dev then reports no window, which must not
+// erase one goro already knows.
+func TestRefreshPricesKeepsLimitsWhenSnapshotOmitsThem(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	setupProviders(t, f, upstream)
+
+	p := seedProvider(t, f, storage.Provider{
+		Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter", DevID: "openrouter",
+	})
+	m := seedExposed(t, f, p.ID, "z-ai/glm-4.6", "or/glm")
+
+	f.admin.dev = catalog.NewDevSource(priceySnapshot(t, 0.6, false).URL + "/api.json")
+	f.admin.RefreshPrices(t.Context())
+
+	// The price still refreshes, so the entry was found and matched.
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 0.6/1e6 {
+		t.Fatalf("price = %v, want the snapshot's 6e-07", prices.Prompt)
+	}
+	got, err := f.db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if got.ContextLength != 64000 || got.MaxOutputTokens != 4096 {
+		t.Fatalf("limits = %d/%d, want the stored 64000/4096", got.ContextLength, got.MaxOutputTokens)
 	}
 }

@@ -40,6 +40,9 @@ type modelsData struct {
 // describe, without blaming the API key.
 const notLinkedMsg = "This provider is not linked to models.dev, so its model list is unavailable. Expose an upstream model by its ID below."
 
+// notLoadedMsg explains an empty snapshot on the first visit after a start.
+const notLoadedMsg = "The models.dev catalog is not loaded yet. Reload in a few seconds."
+
 // providersPage lists providers and offers the create form.
 func (a *Admin) providersPage(w http.ResponseWriter, r *http.Request) {
 	a.renderProviders(w, http.StatusOK, r, "")
@@ -74,7 +77,7 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 	dev, devErr := a.dev.Providers(), ""
 	if a.dev.Empty() {
 		a.dev.RefreshInBackground()
-		devErr = "The models.dev catalog is not loaded yet. Reload in a few seconds."
+		devErr = notLoadedMsg
 	}
 
 	a.render(w, status, "providers.html", viewData{
@@ -335,7 +338,7 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 		}
 	case a.dev.Empty():
 		if data.Err == "" {
-			data.Err = "The models.dev catalog is not loaded yet. Reload in a few seconds."
+			data.Err = notLoadedMsg
 		}
 	default:
 		if dev, ok := a.dev.Provider(provider.DevID); ok {
@@ -382,7 +385,10 @@ func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.DevMo
 		if err := a.db.SavePrices(m.ID, u.Prices); err != nil {
 			log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
 		}
-		if m.ContextLength != u.ContextLength || m.MaxOutputTokens != u.MaxOutputTokens {
+		// An entry without a limit block reports 0/0, so writing it would clear
+		// a window goro already knows.
+		if (u.ContextLength != 0 || u.MaxOutputTokens != 0) &&
+			(m.ContextLength != u.ContextLength || m.MaxOutputTokens != u.MaxOutputTokens) {
 			if err := a.db.SetModelLimits(m.ID, u.ContextLength, u.MaxOutputTokens); err != nil {
 				log.Printf("goro: refresh limits for %s: %v", m.Alias, err)
 			}
@@ -490,9 +496,8 @@ func (a *Admin) deleteModel(w http.ResponseWriter, r *http.Request) {
 }
 
 // RefreshPrices re-reads the models.dev snapshot and updates every linked
-// provider's exposed models' price snapshots, token limits and reasoning. The
-// models page triggers it on demand; main also runs it periodically, so prices
-// cannot silently go stale because nobody opened that page.
+// provider's exposed models' price snapshots, token limits and reasoning. main
+// runs it at startup and on a ticker, so prices cannot silently go stale.
 func (a *Admin) RefreshPrices(ctx context.Context) {
 	if err := a.dev.Refresh(ctx); err != nil {
 		log.Printf("goro: refresh prices: %v", err)
