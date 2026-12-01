@@ -245,6 +245,29 @@ func TestCreateProviderStoresDevID(t *testing.T) {
 	if again.DevID != "deepseek" {
 		t.Fatalf("UpdateProvider cleared dev_id: DevID = %q", again.DevID)
 	}
+
+	// A provider created without a link stores NULL, not an empty string, so
+	// the column means "the snapshot does not know this provider".
+	manual, err := db.CreateProvider(Provider{Name: "Manual", Slug: "manual", BaseURL: "https://example.com/v1", Kind: "openai", APIKeyEnc: []byte{2}})
+	if err != nil {
+		t.Fatalf("CreateProvider manual: %v", err)
+	}
+	var linkedNULL, manualNULL bool
+	if err := db.sql.QueryRow(`SELECT dev_id IS NULL FROM providers WHERE id = ?`, p.ID).Scan(&linkedNULL); err != nil {
+		t.Fatalf("read linked dev_id: %v", err)
+	}
+	if linkedNULL {
+		t.Fatal("linked provider stored dev_id as NULL")
+	}
+	if err := db.sql.QueryRow(`SELECT dev_id IS NULL FROM providers WHERE id = ?`, manual.ID).Scan(&manualNULL); err != nil {
+		t.Fatalf("read manual dev_id: %v", err)
+	}
+	if !manualNULL {
+		t.Fatal("provider created without a link stored dev_id as an empty string, want NULL")
+	}
+	if got, err := db.ProviderByID(manual.ID); err != nil || got.DevID != "" {
+		t.Fatalf("ProviderByID manual = %+v, %v; want DevID empty", got, err)
+	}
 }
 
 func mustProvider(t *testing.T, db *DB) Provider {

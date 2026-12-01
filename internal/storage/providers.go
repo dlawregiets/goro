@@ -24,10 +24,13 @@ type Provider struct {
 // CreateProvider inserts a provider with its sealed API key and returns it with
 // its new id.
 func (db *DB) CreateProvider(p Provider) (Provider, error) {
+	// No dev id means the models.dev snapshot does not know this provider, which
+	// is a NULL link, not an empty one.
+	devID := sql.NullString{String: p.DevID, Valid: p.DevID != ""}
 	res, err := db.sql.Exec(
 		`INSERT INTO providers (name, slug, base_url, api_key_enc, kind, opencode_session, dev_id)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, p.DevID)
+		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, devID)
 	if err != nil {
 		return Provider{}, fmt.Errorf("create provider %q: %w", p.Slug, asConflict(err))
 	}
