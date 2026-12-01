@@ -5,6 +5,24 @@
 <div class="card">
   <form class="row" method="post" action="/admin/providers">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div><label for="dev_id">From models.dev</label>
+      <input id="dev_id" name="dev_id" type="text" list="devproviders" placeholder="deepseek" required>
+      <datalist id="devproviders">
+        {{range .Data.Dev}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </datalist>
+    </div>
+    <div><label for="dev_api_key">API key</label><input id="dev_api_key" name="api_key" type="password" required></div>
+    <div><label for="dev_opencode_session">Session header</label>
+      <label class="check"><input id="dev_opencode_session" name="opencode_session" type="checkbox" value="1"> OpenCode (x-opencode-session)</label>
+    </div>
+    <button class="primary" type="submit">add from models.dev</button>
+  </form>
+  {{if .Data.DevErr}}<p class="muted">{{.Data.DevErr}}</p>{{end}}
+</div>
+
+<div class="card">
+  <form class="row" method="post" action="/admin/providers">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <div><label for="name">Name</label><input id="name" name="name" type="text" placeholder="OpenRouter" required></div>
     <div><label for="slug">Slug</label><input id="slug" name="slug" type="text" placeholder="openrouter" required></div>
     <div><label for="base_url">Base URL</label><input id="base_url" name="base_url" type="url" size="34" placeholder="https://openrouter.ai/api/v1" required></div>

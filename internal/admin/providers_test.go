@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
@@ -18,13 +19,36 @@ func storagePrices(prompt float64) storage.Prices {
 	return storage.Prices{Prompt: prompt, Known: true}
 }
 
-// catalogServer fakes an OpenRouter-shaped upstream: /models plus per-model
-// endpoints with prices and throughput.
-func catalogServer(t *testing.T) *httptest.Server {
+// devSnapshot is a models.dev api.json fixture: the two providers goro can
+// proxy, plus one on a native SDK that the snapshot filters out.
+const devSnapshot = `{
+  "openrouter": {"id":"openrouter","name":"OpenRouter","api":"https://openrouter.ai/api/v1",
+    "npm":"@openrouter/ai-sdk-provider",
+    "models":{
+      "z-ai/glm-4.6":{"id":"z-ai/glm-4.6","limit":{"context":200000,"output":131072},
+        "cost":{"input":0.6,"output":2.2}}
+    }},
+  "deepseek": {"id":"deepseek","name":"DeepSeek","api":"https://api.deepseek.com",
+    "npm":"@ai-sdk/openai-compatible",
+    "models":{
+      "deepseek-chat":{"id":"deepseek-chat","limit":{"context":128000,"output":8192},
+        "cost":{"input":0.28,"output":0.42}}
+    }},
+  "native": {"id":"native","name":"Native","api":"https://example.test/v1",
+    "npm":"@ai-sdk/anthropic",
+    "models":{"claude":{"id":"claude","limit":{"context":1000,"output":100}}}}
+}`
+
+// devServer fakes both upstreams the admin reads: the models.dev snapshot at
+// /api.json, and an OpenRouter-shaped /models plus per-model endpoints with
+// prices and throughput.
+func devServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.URL.Path == "/api.json":
+			_, _ = io.WriteString(w, devSnapshot)
 		case r.URL.Path == "/models":
 			_, _ = io.WriteString(w, `{"data":[
 				{"id":"deepseek/deepseek-chat","context_length":163840,
@@ -47,19 +71,25 @@ func catalogServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// setupProviders logs in as admin and points the catalog at the fake upstream.
-func setupProviders(t *testing.T, f *fixture) (*http.Cookie, string) {
+// setupProviders logs in as admin and points both catalogs at the fake
+// upstream: the OpenRouter API base and the models.dev snapshot, which is
+// loaded synchronously so the picker never races its background refresh.
+func setupProviders(t *testing.T, f *fixture, upstream *httptest.Server) (*http.Cookie, string) {
 	t.Helper()
 	f.bootstrapAdmin(t, "pw")
+	f.admin.openRouterBase = upstream.URL
+	f.admin.dev = catalog.NewDevSource(upstream.URL + "/api.json")
+	if err := f.admin.dev.Refresh(t.Context()); err != nil {
+		t.Fatalf("load the fake models.dev snapshot: %v", err)
+	}
 	session := f.login(t, "admin", "pw")
 	return session, f.csrfFromGET(t, "/admin/providers", session)
 }
 
 func TestCreateProviderEncryptsKey(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token},
@@ -94,10 +124,107 @@ func TestCreateProviderEncryptsKey(t *testing.T) {
 	}
 }
 
+// TestCreateProviderFromModelsDev covers the picker path: name, slug, base URL
+// and kind all come from the snapshot, and the link is recorded.
+func TestCreateProviderFromModelsDev(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"deepseek"}, "api_key": {"sk-ds"},
+	}, session)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303; body %s", resp.StatusCode, f.body(t, resp))
+	}
+
+	providers, err := f.db.ListProviders()
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("providers = %v, %v", providers, err)
+	}
+	p := providers[0]
+	if p.Name != "DeepSeek" || p.Slug != "deepseek" || p.BaseURL != "https://api.deepseek.com" ||
+		p.Kind != "openai" || p.DevID != "deepseek" {
+		t.Fatalf("provider = %+v, want the DeepSeek entry of the snapshot", p)
+	}
+	if strings.Contains(string(p.APIKeyEnc), "sk-ds") {
+		t.Fatal("provider key stored in plaintext")
+	}
+	plaintext, err := f.admin.cipher.Open(p.APIKeyEnc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if string(plaintext) != "sk-ds" {
+		t.Fatalf("decrypted key = %q", plaintext)
+	}
+}
+
+// TestCreateProviderFromModelsDevRejectsUnknownAndDuplicate covers a picker id
+// that is not in the snapshot, the whitespace the browser may post, and the
+// slug collision a second picker create hits.
+func TestCreateProviderFromModelsDevRejectsUnknownAndDuplicate(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"missing"}, "api_key": {"sk"},
+	}, session)
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "Unknown models.dev provider.") {
+		t.Fatalf("unknown dev_id: status = %d, body %s", resp.StatusCode, body)
+	}
+	if providers, _ := f.db.ListProviders(); len(providers) != 0 {
+		t.Fatalf("providers = %v, want none", providers)
+	}
+
+	resp = f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {" deepseek "}, "api_key": {"sk"},
+	}, session)
+	body = f.body(t, resp)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("padded dev_id: status = %d, want 303; body %s", resp.StatusCode, body)
+	}
+	if providers, _ := f.db.ListProviders(); len(providers) != 1 || providers[0].DevID != "deepseek" {
+		t.Fatalf("providers = %v, want the trimmed deepseek row", providers)
+	}
+
+	resp = f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"deepseek"}, "api_key": {"sk"},
+	}, session)
+	body = f.body(t, resp)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "That slug is already in use.") {
+		t.Fatalf("duplicate dev_id: status = %d, body %s", resp.StatusCode, body)
+	}
+}
+
+// TestProvidersPageOffersModelsDevPicker covers the picker itself: a datalist
+// of the providers goro can proxy, without the ones the snapshot filters out.
+func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, _ := setupProviders(t, f, upstream)
+
+	page := f.body(t, f.get(t, "/admin/providers", session))
+	for _, want := range []string{
+		`name="dev_id"`,
+		`<option value="deepseek">DeepSeek</option>`,
+		`<option value="openrouter">OpenRouter</option>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("providers page lacks %q: %s", want, page)
+		}
+	}
+	if strings.Contains(page, `value="native"`) {
+		t.Fatalf("picker offers a provider on a native SDK: %s", page)
+	}
+}
+
 func TestCreateProviderValidation(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	for name, form := range map[string]url.Values{
 		"missing name": {"slug": {"x"}, "base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"k"}},
@@ -120,9 +247,8 @@ func TestCreateProviderValidation(t *testing.T) {
 
 func TestModelsPageShowsCatalogAndEndpoints(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
@@ -160,9 +286,8 @@ func TestModelsPageShowsCatalogAndEndpoints(t *testing.T) {
 
 func TestCreateModelSavesAliasAndPrices(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
@@ -231,9 +356,8 @@ func TestCreateModelSavesAliasAndPrices(t *testing.T) {
 
 func TestToggleAndDeleteModel(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
@@ -269,10 +393,9 @@ func TestToggleAndDeleteModel(t *testing.T) {
 
 func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
+	upstream := devServer(t)
 	f.bootstrapAdmin(t, "pw")
-	session, token := setupProviders(t, f)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
@@ -328,9 +451,8 @@ func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 // without losing its models or price snapshots.
 func TestEditProviderRotatesKey(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
@@ -390,9 +512,8 @@ func TestEditProviderRotatesKey(t *testing.T) {
 // key untouched.
 func TestEditProviderKeepsKeyWhenBlank(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"Up"}, "slug": {"up"},
@@ -425,9 +546,8 @@ func TestEditProviderKeepsKeyWhenBlank(t *testing.T) {
 // allowlist without deleting the alias.
 func TestSetModelAllowlistFromUI(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
@@ -462,9 +582,8 @@ func TestSetModelAllowlistFromUI(t *testing.T) {
 // models page renders.
 func TestSetModelAllowlistAcceptsCommaSeparated(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
@@ -496,9 +615,8 @@ func TestSetModelAllowlistAcceptsCommaSeparated(t *testing.T) {
 // for earlier requests.
 func TestModelsPagePersistsPriceChanges(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"Up"}, "slug": {"up"},
@@ -554,8 +672,8 @@ func priceyCatalog(t *testing.T, prompt float64) http.Handler {
 // OpenCode session header enabled.
 func TestProviderOpenCodeCheckbox(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenCode"}, "slug": {"opencode"},
@@ -599,9 +717,8 @@ func TestProviderOpenCodeCheckbox(t *testing.T) {
 // an allowlist: it used the "model-deleted" code, so the page claimed a delete.
 func TestSetModelAllowlistRedirectFlash(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
@@ -628,7 +745,7 @@ func TestSetModelAllowlistRedirectFlash(t *testing.T) {
 // stale for weeks.
 func TestRefreshPricesUpdatesSnapshots(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
+	upstream := devServer(t)
 
 	sealed, err := f.admin.cipher.Seal([]byte("sk"))
 	if err != nil {

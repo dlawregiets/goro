@@ -31,9 +31,8 @@ func TestFlashMapping(t *testing.T) {
 
 func TestMutationsRedirectWithFlashCode(t *testing.T) {
 	f := newFixture(t)
-	upstream := catalogServer(t)
-	f.admin.openRouterBase = upstream.URL
-	session, token := setupProviders(t, f)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
 		"csrf_token": {token}, "name": {"Up"}, "slug": {"up"},

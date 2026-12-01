@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/crypto"
 	"github.com/dlawregiets/goro/internal/storage"
 )
@@ -51,6 +52,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 
 	a := New(db, c, false)
+	// Tests must never fetch the real snapshot; the provider tests point this at
+	// their fake upstream.
+	a.dev = catalog.NewDevSource("http://127.0.0.1:1/api.json")
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
 	return &fixture{db: db, admin: a, srv: srv}

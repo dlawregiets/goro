@@ -17,6 +17,8 @@ import (
 // providersData is the providers page payload.
 type providersData struct {
 	Providers []providerRow
+	Dev       []catalog.DevProvider
+	DevErr    string
 }
 
 type providerRow struct {
@@ -63,13 +65,21 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 		rows = append(rows, providerRow{Provider: p, Models: counts[p.ID]})
 	}
 
+	// The picker is a cached snapshot, so the first visit after a start shows it
+	// empty and asks for a reload instead of waiting on the download.
+	dev, devErr := a.dev.Providers(), ""
+	if a.dev.Empty() {
+		a.dev.RefreshInBackground()
+		devErr = "The models.dev catalog is not loaded yet. Reload in a few seconds."
+	}
+
 	a.render(w, status, "providers.html", viewData{
 		User:   user,
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "providers",
 		Flash:  a.flash(r),
 		Error:  errMsg,
-		Data:   providersData{Providers: rows},
+		Data:   providersData{Providers: rows, Dev: dev, DevErr: devErr},
 	})
 }
 
@@ -209,15 +219,24 @@ func parseAllowlist(values []string) []string {
 	return out
 }
 
-// createProvider seals the key and stores the provider.
+// createProvider seals the key and stores the provider. A posted dev_id takes
+// name, slug, base URL and kind from the models.dev snapshot.
 func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
+	devID := formValue(r, "dev_id")
 	name := formValue(r, "name")
 	slug := formValue(r, "slug")
 	baseURL := formValue(r, "base_url")
 	kind := formValue(r, "kind")
 	apiKey := formValue(r, "api_key")
 
-	if msg := validateProvider(name, slug, baseURL, kind); msg != "" {
+	if devID != "" {
+		dev, ok := a.dev.Provider(devID)
+		if !ok {
+			a.renderProviders(w, http.StatusBadRequest, r, "Unknown models.dev provider.")
+			return
+		}
+		name, slug, baseURL, kind = dev.Name, dev.ID, dev.API, dev.Kind()
+	} else if msg := validateProvider(name, slug, baseURL, kind); msg != "" {
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
 		return
 	}
@@ -238,6 +257,7 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		Slug:            slug,
 		BaseURL:         strings.TrimSuffix(baseURL, "/"),
 		Kind:            kind,
+		DevID:           devID,
 		APIKeyEnc:       sealed,
 		OpenCodeSession: wantsOpenCodeSession(r),
 	}); err != nil {

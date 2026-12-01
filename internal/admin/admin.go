@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/crypto"
 	"github.com/dlawregiets/goro/internal/storage"
 )
@@ -49,6 +50,10 @@ type Admin struct {
 	// openRouterBase is the API root used for per-model endpoint lookups.
 	// Tests point it at a fake upstream.
 	openRouterBase string
+
+	// dev is the models.dev snapshot the provider picker reads. Tests point it
+	// at a fake snapshot.
+	dev *catalog.DevSource
 }
 
 // New builds the admin UI.
@@ -61,6 +66,7 @@ func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool) *Admin {
 			ParseFS(templateFS, "templates/*.html")),
 		plainHTTP:      plainHTTP,
 		openRouterBase: defaultOpenRouterBase,
+		dev:            catalog.NewDevSource(catalog.DefaultURL),
 	}
 }
 
