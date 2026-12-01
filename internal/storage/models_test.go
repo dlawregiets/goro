@@ -181,6 +181,72 @@ func TestPriceSnapshotVersioning(t *testing.T) {
 	}
 }
 
+func TestSetModelReasoning(t *testing.T) {
+	db := newTestDB(t)
+	p := mustProvider(t, db)
+	m, err := db.CreateModel(p.ID, "deepseek/deepseek-reasoner", "openrouter/reasoner", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	if err := db.SetModelReasoning(m.ID, true, []string{"low", "high"}); err != nil {
+		t.Fatalf("SetModelReasoning on: %v", err)
+	}
+	got, err := db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if !got.Reasoning || len(got.ReasoningEffort) != 2 || got.ReasoningEffort[0] != "low" || got.ReasoningEffort[1] != "high" {
+		t.Fatalf("reasoning = %v, effort = %v", got.Reasoning, got.ReasoningEffort)
+	}
+
+	if err := db.SetModelReasoning(m.ID, false, nil); err != nil {
+		t.Fatalf("SetModelReasoning off: %v", err)
+	}
+	got, err = db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if got.Reasoning || got.ReasoningEffort != nil {
+		t.Fatalf("after clearing: reasoning = %v, effort = %v, want false and nil", got.Reasoning, got.ReasoningEffort)
+	}
+
+	if err := db.SetModelReasoning(999999, true, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetModelReasoning on a missing model err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestCreateProviderStoresDevID(t *testing.T) {
+	db := newTestDB(t)
+
+	p, err := db.CreateProvider(Provider{Name: "DeepSeek", Slug: "deepseek", BaseURL: "https://api.deepseek.com", Kind: "openai", APIKeyEnc: []byte{1}, DevID: "deepseek"})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	got, err := db.ProviderByID(p.ID)
+	if err != nil {
+		t.Fatalf("ProviderByID: %v", err)
+	}
+	if got.DevID != "deepseek" {
+		t.Fatalf("DevID = %q, want deepseek", got.DevID)
+	}
+
+	// The link is set at creation only, so a save from a form without it must
+	// not clear the stored one.
+	got.DevID = ""
+	got.Name = "DeepSeek (renamed)"
+	if err := db.UpdateProvider(got); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+	again, err := db.ProviderByID(p.ID)
+	if err != nil {
+		t.Fatalf("ProviderByID after update: %v", err)
+	}
+	if again.DevID != "deepseek" {
+		t.Fatalf("UpdateProvider cleared dev_id: DevID = %q", again.DevID)
+	}
+}
+
 func mustProvider(t *testing.T, db *DB) Provider {
 	t.Helper()
 	p, err := db.CreateProvider(Provider{Name: "OpenRouter", Slug: "openrouter", BaseURL: "https://openrouter.ai/api/v1", Kind: "openrouter", APIKeyEnc: []byte{1}})

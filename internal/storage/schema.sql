@@ -14,7 +14,10 @@ CREATE TABLE IF NOT EXISTS providers (
 	base_url    TEXT NOT NULL,
 	api_key_enc       BLOB NOT NULL,
 	kind              TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter')),
-	opencode_session  INTEGER NOT NULL DEFAULT 0
+	opencode_session  INTEGER NOT NULL DEFAULT 0,
+	-- dev_id links the provider to its models.dev snapshot entry; set at
+	-- creation only, NULL for a provider the snapshot does not know.
+	dev_id            TEXT
 );
 
 CREATE TABLE IF NOT EXISTS models (
@@ -25,7 +28,11 @@ CREATE TABLE IF NOT EXISTS models (
 	enabled     INTEGER NOT NULL DEFAULT 1,
 	allowlist   TEXT,
 	context_length INTEGER NOT NULL DEFAULT 0,
-	max_output_tokens INTEGER NOT NULL DEFAULT 0
+	max_output_tokens INTEGER NOT NULL DEFAULT 0,
+	reasoning      INTEGER NOT NULL DEFAULT 0,
+	-- reasoning_effort is a JSON array of level names; NULL when the model
+	-- has no effort levels.
+	reasoning_effort TEXT
 );
 
 CREATE TABLE IF NOT EXISTS price_snapshots (

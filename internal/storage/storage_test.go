@@ -83,6 +83,82 @@ func TestMigrateAddsModelLimits(t *testing.T) {
 		models[0].ContextLength != 0 || models[0].MaxOutputTokens != 0 {
 		t.Fatalf("models = %+v, want the old row with no recorded limits", models)
 	}
+
+	// The new reasoning columns must be writable on the migrated table.
+	if err := db.SetModelReasoning(models[0].ID, true, []string{"low"}); err != nil {
+		t.Fatalf("SetModelReasoning on migrated row: %v", err)
+	}
+	got, err := db.ModelByID(models[0].ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if !got.Reasoning || len(got.ReasoningEffort) != 1 || got.ReasoningEffort[0] != "low" {
+		t.Fatalf("migrated model reasoning = %v, effort = %v", got.Reasoning, got.ReasoningEffort)
+	}
+}
+
+// TestMigrateAddsReasoningAndDevID covers a v6 database, whose models and
+// providers predate the reasoning columns and the models.dev link: the new
+// columns must appear with their defaults rather than break existing reads.
+func TestMigrateAddsReasoningAndDevID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v6.db")
+
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open old db: %v", err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE providers (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			name        TEXT NOT NULL,
+			slug        TEXT NOT NULL UNIQUE,
+			base_url    TEXT NOT NULL,
+			api_key_enc BLOB NOT NULL,
+			kind        TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter')),
+			opencode_session INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE models (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			provider_id INTEGER NOT NULL,
+			upstream_id TEXT NOT NULL,
+			alias       TEXT NOT NULL UNIQUE,
+			enabled     INTEGER NOT NULL DEFAULT 1,
+			allowlist   TEXT,
+			context_length INTEGER NOT NULL DEFAULT 0,
+			max_output_tokens INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT INTO providers (name, slug, base_url, api_key_enc, kind)
+			VALUES ('DeepSeek', 'deepseek', 'https://api.deepseek.com', x'01', 'openai');
+		INSERT INTO models (provider_id, upstream_id, alias)
+			VALUES (1, 'deepseek-chat', 'deepseek/chat');
+		PRAGMA user_version = 6;`); err != nil {
+		t.Fatalf("seed old schema: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	p, err := db.ProviderByID(1)
+	if err != nil {
+		t.Fatalf("ProviderByID: %v", err)
+	}
+	if p.DevID != "" {
+		t.Fatalf("migrated provider dev_id = %q, want empty for NULL", p.DevID)
+	}
+
+	models, err := db.ListModels(false)
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 1 || models[0].Reasoning || models[0].ReasoningEffort != nil {
+		t.Fatalf("models = %+v, want reasoning off with no effort levels", models)
+	}
 }
 
 // TestMigrateKeepsLegacyZeroPricesUnknown covers the upgrade of a database

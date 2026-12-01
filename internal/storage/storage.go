@@ -103,6 +103,17 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
+	hasDevID, err := columnExists(conn, "providers", "dev_id")
+	if err != nil {
+		return err
+	}
+	if !hasDevID {
+		if _, err := conn.Exec(
+			`ALTER TABLE providers ADD COLUMN dev_id TEXT`); err != nil {
+			return err
+		}
+	}
+
 	hasContext, err := columnExists(conn, "models", "context_length")
 	if err != nil {
 		return err
@@ -165,6 +176,29 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
+	// Schema v7: models record whether they reason and their effort levels.
+	hasReasoning, err := columnExists(conn, "models", "reasoning")
+	if err != nil {
+		return err
+	}
+	if !hasReasoning {
+		if _, err := conn.Exec(
+			`ALTER TABLE models ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+
+	hasReasoningEffort, err := columnExists(conn, "models", "reasoning_effort")
+	if err != nil {
+		return err
+	}
+	if !hasReasoningEffort {
+		if _, err := conn.Exec(
+			`ALTER TABLE models ADD COLUMN reasoning_effort TEXT`); err != nil {
+			return err
+		}
+	}
+
 	// Schema v6: sessions began storing only the token's SHA-256 digest. Rows
 	// from before the upgrade hold raw tokens that hash lookup can never
 	// resolve, so they are invalidated once here (users sign in again).
@@ -176,7 +210,9 @@ func migrate(conn *sql.DB) error {
 		if _, err := conn.Exec(`DELETE FROM sessions`); err != nil {
 			return err
 		}
-		if _, err := conn.Exec(`PRAGMA user_version = 6`); err != nil {
+	}
+	if version < 7 {
+		if _, err := conn.Exec(`PRAGMA user_version = 7`); err != nil {
 			return err
 		}
 	}

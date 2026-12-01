@@ -37,11 +37,17 @@ type Model struct {
 	// MaxOutputTokens is the upstream's completion cap in tokens, 0 when it
 	// does not report one.
 	MaxOutputTokens int
+
+	// Reasoning reports whether the model exposes a reasoning mode.
+	Reasoning bool
+	// ReasoningEffort lists the effort level names the model accepts, nil when
+	// it has none.
+	ReasoningEffort []string
 }
 
 // CreateModel exposes an upstream model under a client-facing alias.
 func (db *DB) CreateModel(providerID int64, upstreamID, alias string, allowlist []string) (Model, error) {
-	encoded, err := encodeAllowlist(allowlist)
+	encoded, err := encodeStrings(allowlist)
 	if err != nil {
 		return Model{}, err
 	}
@@ -61,19 +67,19 @@ func (db *DB) CreateModel(providerID int64, upstreamID, alias string, allowlist 
 // ModelByAlias resolves a client-facing alias.
 func (db *DB) ModelByAlias(alias string) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens FROM models WHERE alias = ?`,
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort FROM models WHERE alias = ?`,
 		alias))
 }
 
 // ModelByID looks a model up by id.
 func (db *DB) ModelByID(id int64) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens FROM models WHERE id = ?`, id))
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort FROM models WHERE id = ?`, id))
 }
 
 // ListModels returns all models, or only enabled ones.
 func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
-	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens FROM models`
+	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort FROM models`
 	if enabledOnly {
 		query += ` WHERE enabled = 1`
 	}
@@ -107,6 +113,21 @@ func (db *DB) SetModelLimits(id int64, contextLength, maxOutputTokens int) error
 	return requireAffected(res)
 }
 
+// SetModelReasoning records whether a model reasons and the effort levels the
+// upstream accepts.
+func (db *DB) SetModelReasoning(id int64, reasoning bool, effort []string) error {
+	encoded, err := encodeStrings(effort)
+	if err != nil {
+		return err
+	}
+	res, err := db.sql.Exec(`UPDATE models SET reasoning = ?, reasoning_effort = ? WHERE id = ?`,
+		reasoning, encoded, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
 // SetModelEnabled turns an alias on or off.
 func (db *DB) SetModelEnabled(id int64, enabled bool) error {
 	res, err := db.sql.Exec(`UPDATE models SET enabled = ? WHERE id = ?`, enabled, id)
@@ -128,7 +149,7 @@ func (db *DB) ToggleModelEnabled(id int64) error {
 
 // SetModelAllowlist replaces the upstream provider allowlist.
 func (db *DB) SetModelAllowlist(id int64, allowlist []string) error {
-	encoded, err := encodeAllowlist(allowlist)
+	encoded, err := encodeStrings(allowlist)
 	if err != nil {
 		return err
 	}
@@ -212,28 +233,36 @@ func scanModel(s rowScanner) (Model, error) {
 	var (
 		m         Model
 		allowlist sql.NullString
+		effort    sql.NullString
+		reasoning int
 	)
 	err := s.Scan(&m.ID, &m.ProviderID, &m.UpstreamID, &m.Alias, &m.Enabled, &allowlist,
-		&m.ContextLength, &m.MaxOutputTokens)
+		&m.ContextLength, &m.MaxOutputTokens, &reasoning, &effort)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Model{}, ErrNotFound
 	}
 	if err != nil {
 		return Model{}, err
 	}
+	m.Reasoning = reasoning != 0
 	if allowlist.Valid && allowlist.String != "" {
 		if err := json.Unmarshal([]byte(allowlist.String), &m.Allowlist); err != nil {
 			return Model{}, fmt.Errorf("decode allowlist: %w", err)
 		}
 	}
+	if effort.Valid && effort.String != "" {
+		if err := json.Unmarshal([]byte(effort.String), &m.ReasoningEffort); err != nil {
+			return Model{}, fmt.Errorf("decode reasoning effort: %w", err)
+		}
+	}
 	return m, nil
 }
 
-func encodeAllowlist(allowlist []string) (sql.NullString, error) {
-	if len(allowlist) == 0 {
+func encodeStrings(values []string) (sql.NullString, error) {
+	if len(values) == 0 {
 		return sql.NullString{}, nil
 	}
-	encoded, err := json.Marshal(allowlist)
+	encoded, err := json.Marshal(values)
 	if err != nil {
 		return sql.NullString{}, err
 	}

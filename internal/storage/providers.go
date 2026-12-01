@@ -17,15 +17,17 @@ type Provider struct {
 	// OpenCodeSession makes the proxy send an x-opencode-session header, which
 	// OpenCode requires from its clients.
 	OpenCodeSession bool
+	// DevID is the provider's models.dev id, recorded at creation only.
+	DevID string
 }
 
 // CreateProvider inserts a provider with its sealed API key and returns it with
 // its new id.
 func (db *DB) CreateProvider(p Provider) (Provider, error) {
 	res, err := db.sql.Exec(
-		`INSERT INTO providers (name, slug, base_url, api_key_enc, kind, opencode_session)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession)
+		`INSERT INTO providers (name, slug, base_url, api_key_enc, kind, opencode_session, dev_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, p.DevID)
 	if err != nil {
 		return Provider{}, fmt.Errorf("create provider %q: %w", p.Slug, asConflict(err))
 	}
@@ -40,7 +42,8 @@ func (db *DB) CreateProvider(p Provider) (Provider, error) {
 // UpdateProvider rewrites a provider's mutable fields. A nil APIKeyEnc means
 // "no new key supplied": COALESCE leaves the stored key column untouched, so a
 // save from a stale tab cannot write an old ciphertext back over a newer
-// rotation.
+// rotation. dev_id is deliberately not written: the models.dev link is set at
+// creation only, so a later save cannot orphan it.
 func (db *DB) UpdateProvider(p Provider) error {
 	res, err := db.sql.Exec(
 		`UPDATE providers SET name = ?, slug = ?, base_url = ?,
@@ -64,7 +67,7 @@ func (db *DB) DeleteProvider(id int64) error {
 // ListProviders returns every provider ordered by slug.
 func (db *DB) ListProviders() ([]Provider, error) {
 	rows, err := db.sql.Query(
-		`SELECT id, name, slug, base_url, kind, api_key_enc, opencode_session
+		`SELECT id, name, slug, base_url, kind, api_key_enc, opencode_session, dev_id
 		 FROM providers ORDER BY slug`)
 	if err != nil {
 		return nil, err
@@ -73,11 +76,15 @@ func (db *DB) ListProviders() ([]Provider, error) {
 
 	var providers []Provider
 	for rows.Next() {
-		var p Provider
+		var (
+			p     Provider
+			devID sql.NullString
+		)
 		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.APIKeyEnc,
-			&p.OpenCodeSession); err != nil {
+			&p.OpenCodeSession, &devID); err != nil {
 			return nil, err
 		}
+		p.DevID = devID.String
 		providers = append(providers, p)
 	}
 	return providers, rows.Err()
@@ -85,14 +92,18 @@ func (db *DB) ListProviders() ([]Provider, error) {
 
 // ProviderByID looks a provider up by id.
 func (db *DB) ProviderByID(id int64) (Provider, error) {
-	var p Provider
+	var (
+		p     Provider
+		devID sql.NullString
+	)
 	err := db.sql.QueryRow(
-		`SELECT id, name, slug, base_url, kind, api_key_enc, opencode_session
+		`SELECT id, name, slug, base_url, kind, api_key_enc, opencode_session, dev_id
 		 FROM providers WHERE id = ?`,
-		id).Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.APIKeyEnc, &p.OpenCodeSession)
+		id).Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.APIKeyEnc, &p.OpenCodeSession, &devID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Provider{}, ErrNotFound
 	}
+	p.DevID = devID.String
 	return p, err
 }
 
