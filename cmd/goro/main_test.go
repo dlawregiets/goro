@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/dlawregiets/goro/internal/admin"
+	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/crypto"
 	"github.com/dlawregiets/goro/internal/storage"
 )
@@ -75,6 +76,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 	if cfg.tlsCert != "" || cfg.tlsKey != "" {
 		t.Fatalf("TLS files defaulted to %q/%q", cfg.tlsCert, cfg.tlsKey)
+	}
+	if cfg.modelsDevURL != catalog.DefaultURL {
+		t.Fatalf("modelsDevURL = %q, want %q", cfg.modelsDevURL, catalog.DefaultURL)
 	}
 }
 
@@ -168,11 +172,17 @@ func TestEndToEnd(t *testing.T) {
 		listen:    ":0",
 		certDir:   t.TempDir(),
 		adminPW:   "admin-pw",
+		// Dead port: this test drives the whole app, so the pages it visits
+		// must not download the real 6.6 MB snapshot.
+		modelsDevURL: "http://127.0.0.1:1/api.json",
 	})
 	if err != nil {
 		t.Fatalf("newApp: %v", err)
 	}
 	defer app.db.Close()
+	if app.cfg.modelsDevURL == catalog.DefaultURL {
+		t.Fatal("this test would fetch the real models.dev snapshot")
+	}
 
 	srv := httptest.NewTLSServer(app.handler())
 	defer srv.Close()
@@ -452,7 +462,7 @@ func TestRunResetAdminPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
-	ui := admin.New(db, cipher, false)
+	ui := admin.New(db, cipher, false, "http://127.0.0.1:1/api.json")
 	if err := ui.BootstrapAdmin("ignored-on-restart"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}

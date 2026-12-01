@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/crypto"
 )
 
@@ -20,6 +21,9 @@ type config struct {
 	adminPW      string
 	httpLoopback bool
 	insecureHTTP bool
+	// modelsDevURL is the models.dev snapshot the provider picker reads. Tests
+	// point it at a dead address so they never download the real one.
+	modelsDevURL string
 }
 
 // loadConfig reads configuration via getenv, which is os.Getenv in production
@@ -50,6 +54,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if cfg.listen == "" {
 		cfg.listen = ":8443"
+	}
+	if cfg.modelsDevURL == "" {
+		cfg.modelsDevURL = catalog.DefaultURL
 	}
 	cfg.certDir = filepath.Dir(cfg.dbPath)
 

@@ -209,3 +209,26 @@ func TestDevSourceKeepsOldSnapshotOnError(t *testing.T) {
 		t.Fatalf("providers = %+v, want the old snapshot kept", providers)
 	}
 }
+
+// TestDevSourceZeroProviderSnapshotKeepsRetryFloor covers a successful fetch
+// whose filter matched nothing: without the floor every page view would
+// download the whole snapshot again.
+func TestDevSourceZeroProviderSnapshotKeepsRetryFloor(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"groq":{"id":"groq","name":"Groq","npm":"@ai-sdk/groq","models":{}}}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	src := NewDevSource(srv.URL)
+	for range 2 {
+		if err := src.Refresh(t.Context()); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("hits = %d after two refreshes of an empty snapshot, want 1", got)
+	}
+}

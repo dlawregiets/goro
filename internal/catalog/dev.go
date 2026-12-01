@@ -177,8 +177,13 @@ func (d *DevSource) Refresh(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.providers, d.byID, d.fetchedAt = providers, byID, time.Now()
-	// A success clears the failed-attempt floor; the TTL guards from here.
-	d.attemptedAt = time.Time{}
+	// A success clears the failed-attempt floor; the TTL guards from here. A
+	// snapshot with no usable provider counts as a failure for that purpose:
+	// the TTL needs a non-empty snapshot, so clearing the floor would let every
+	// page view re-download it.
+	if len(providers) > 0 {
+		d.attemptedAt = time.Time{}
+	}
 	return nil
 }
 

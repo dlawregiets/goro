@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/crypto"
 	"github.com/dlawregiets/goro/internal/storage"
 )
@@ -51,10 +50,9 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("NewCipher: %v", err)
 	}
 
-	a := New(db, c, false)
-	// Tests must never fetch the real snapshot; the provider tests point this at
-	// their fake upstream.
-	a.dev = catalog.NewDevSource("http://127.0.0.1:1/api.json")
+	// Dead port by default: tests must never fetch the real snapshot. The
+	// provider tests point this at their fake upstream.
+	a := New(db, c, false, "http://127.0.0.1:1/api.json")
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
 	return &fixture{db: db, admin: a, srv: srv}
@@ -521,7 +519,7 @@ func TestCSRFTokenSurvivesRestart(t *testing.T) {
 
 	// A second Admin over the same database stands in for a restart: fresh
 	// in-memory state, same sessions.
-	restarted := New(f.db, f.admin.cipher, false)
+	restarted := New(f.db, f.admin.cipher, false, "http://127.0.0.1:1/api.json")
 	req := httptest.NewRequest(http.MethodPost, "/keys", strings.NewReader(url.Values{
 		"csrf_token": {token}, "name": {"from-an-old-form"},
 	}.Encode()))

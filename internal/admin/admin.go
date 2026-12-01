@@ -56,8 +56,9 @@ type Admin struct {
 	dev *catalog.DevSource
 }
 
-// New builds the admin UI.
-func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool) *Admin {
+// New builds the admin UI. modelsDevURL is the models.dev snapshot the provider
+// picker reads; tests point it at a fake snapshot.
+func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool, modelsDevURL string) *Admin {
 	return &Admin{
 		db:     db,
 		cipher: c,
@@ -66,7 +67,7 @@ func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool) *Admin {
 			ParseFS(templateFS, "templates/*.html")),
 		plainHTTP:      plainHTTP,
 		openRouterBase: defaultOpenRouterBase,
-		dev:            catalog.NewDevSource(catalog.DefaultURL),
+		dev:            catalog.NewDevSource(modelsDevURL),
 	}
 }
 

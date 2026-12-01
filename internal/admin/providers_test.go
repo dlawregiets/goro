@@ -425,12 +425,12 @@ func TestModelsPageExplainsUnlinkedProvider(t *testing.T) {
 
 	for _, p := range []storage.Provider{manual, gone} {
 		page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
-		for _, want := range []string{"not linked to models.dev", "expose an upstream model by its ID"} {
+		for _, want := range []string{"not linked to models.dev", "expose an upstream model by its ID", `class="muted">` + notLinkedMsg} {
 			if !strings.Contains(page, want) {
 				t.Fatalf("models page for %q lacks %q: %s", p.Slug, want, page)
 			}
 		}
-		for _, unwanted := range []string{"Cannot reach the provider's model list", "Cannot decrypt the provider API key"} {
+		for _, unwanted := range []string{"Cannot reach the provider's model list", "Cannot decrypt the provider API key", `class="error">` + notLinkedMsg} {
 			if strings.Contains(page, unwanted) {
 				t.Fatalf("models page for %q shows %q: %s", p.Slug, unwanted, page)
 			}
@@ -457,14 +457,15 @@ func TestModelsPageExplainsColdSnapshot(t *testing.T) {
 
 	page := f.body(t, f.get(t, "/admin/providers/"+itoa(providers[0].ID)+"/models", session))
 	for _, want := range []string{
-		"The models.dev catalog is not loaded yet. Reload in a few seconds.",
+		notLoadedMsg,
+		`class="muted">` + notLoadedMsg,
 		`name="upstream_id"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("models page lacks %q: %s", want, page)
 		}
 	}
-	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key"} {
+	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key", `class="error">` + notLoadedMsg} {
 		if strings.Contains(page, unwanted) {
 			t.Fatalf("models page shows %q: %s", unwanted, page)
 		}
@@ -1096,4 +1097,114 @@ func TestRefreshPricesKeepsLimitsWhenSnapshotOmitsThem(t *testing.T) {
 	if got.ContextLength != 64000 || got.MaxOutputTokens != 4096 {
 		t.Fatalf("limits = %d/%d, want the stored 64000/4096", got.ContextLength, got.MaxOutputTokens)
 	}
+}
+
+// TestRefreshPricesKeepsTheOtherLimit covers a snapshot entry reporting only one
+// of the two figures: the stored figure for the other must survive, because
+// /v1/models omits a zero cap and clients then fall back to their own default.
+func TestRefreshPricesKeepsTheOtherLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		contextLength, maxOutput int
+		wantContext, wantOutput  int
+	}{
+		"context only": {contextLength: 200000, wantContext: 200000, wantOutput: 4096},
+		"output only":  {maxOutput: 131072, wantContext: 64000, wantOutput: 131072},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			upstream := devServer(t)
+			setupProviders(t, f, upstream)
+
+			p := seedProvider(t, f, storage.Provider{
+				Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter", DevID: "openrouter",
+			})
+			m := seedExposed(t, f, p.ID, "z-ai/glm-4.6", "or/glm")
+
+			f.admin.dev = catalog.NewDevSource(oneSidedLimitSnapshot(t, tc.contextLength, tc.maxOutput).URL + "/api.json")
+			f.admin.RefreshPrices(t.Context())
+
+			got, err := f.db.ModelByID(m.ID)
+			if err != nil {
+				t.Fatalf("ModelByID: %v", err)
+			}
+			if got.ContextLength != tc.wantContext || got.MaxOutputTokens != tc.wantOutput {
+				t.Fatalf("limits = %d/%d, want %d/%d", got.ContextLength, got.MaxOutputTokens, tc.wantContext, tc.wantOutput)
+			}
+		})
+	}
+}
+
+// oneSidedLimitSnapshot serves a snapshot entry whose limit block carries only
+// one of the two figures, as models.dev does for some models.
+func oneSidedLimitSnapshot(t *testing.T, contextLength, maxOutput int) *httptest.Server {
+	t.Helper()
+	limit := `"limit":{"context":` + strconv.Itoa(contextLength) + `}`
+	if maxOutput != 0 {
+		limit = `"limit":{"output":` + strconv.Itoa(maxOutput) + `}`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api.json" {
+			t.Errorf("unexpected catalog path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"openrouter":{"id":"openrouter","name":"OpenRouter",
+			"api":"https://openrouter.ai/api/v1","npm":"@openrouter/ai-sdk-provider",
+			"models":{"z-ai/glm-4.6":{"id":"z-ai/glm-4.6",`+limit+`,
+				"cost":{"input":0.6,"output":2.2}}}}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestCreateProviderRequiresHTTPSFromTheSnapshot covers the picker path being
+// fed by a third party: a cleartext base URL from the snapshot would receive the
+// sealed key over plain HTTP, so it is rejected. The manual form keeps accepting
+// http:// for a local gateway.
+func TestCreateProviderRequiresHTTPSFromTheSnapshot(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	f.admin.dev = catalog.NewDevSource(cleartextSnapshot(t).URL + "/api.json")
+	if err := f.admin.dev.Refresh(t.Context()); err != nil {
+		t.Fatalf("load the cleartext snapshot: %v", err)
+	}
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"cleartext"}, "api_key": {"sk"},
+	}, session)
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusBadRequest ||
+		!strings.Contains(body, "That models.dev entry cannot be used. The base URL must use https.") {
+		t.Fatalf("cleartext snapshot entry: status = %d, body %s", resp.StatusCode, body)
+	}
+
+	resp = f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Local"}, "slug": {"local"},
+		"base_url": {"http://127.0.0.1:8080/v1"}, "kind": {"openai"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("manual cleartext base URL: status = %d, want 303", resp.StatusCode)
+	}
+}
+
+// cleartextSnapshot serves one snapshot provider whose api base URL is plain
+// HTTP.
+func cleartextSnapshot(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api.json" {
+			t.Errorf("unexpected catalog path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"cleartext":{"id":"cleartext","name":"Cleartext",
+			"api":"http://plain.test/v1","npm":"@ai-sdk/openai-compatible","models":{}}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
 }

@@ -33,15 +33,20 @@ type modelsData struct {
 	Upstream    []catalog.DevModel
 	Endpoints   []catalog.Endpoint
 	EndpointFor string
-	Err         string
+	// Notice explains a normal empty catalog (unlinked provider, cold
+	// snapshot). It is not an error and renders without the error style.
+	Notice string
+	Err    string
 }
 
 // notLinkedMsg explains an empty model list for a provider the snapshot cannot
 // describe, without blaming the API key.
 const notLinkedMsg = "This provider is not linked to models.dev, so its model list is unavailable. Expose an upstream model by its ID below."
 
-// notLoadedMsg explains an empty snapshot on the first visit after a start.
-const notLoadedMsg = "The models.dev catalog is not loaded yet. Reload in a few seconds."
+// notLoadedMsg explains an empty snapshot on the first visit after a start. A
+// failed fetch is retried at most once per devRetry, so the wait is not always
+// a few seconds.
+const notLoadedMsg = "The models.dev catalog is not loaded yet. Reload in a few seconds; if the fetch failed, goro waits five minutes before retrying."
 
 // providersPage lists providers and offers the create form.
 func (a *Admin) providersPage(w http.ResponseWriter, r *http.Request) {
@@ -72,11 +77,11 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 		rows = append(rows, providerRow{Provider: p, Models: counts[p.ID]})
 	}
 
-	// The picker is a cached snapshot, so the first visit after a start shows it
-	// empty and asks for a reload instead of waiting on the download.
+	// The source rate-limits itself — the TTL while the snapshot is fresh, the
+	// retry floor after a failed fetch — so asking on every view is a mutex.
+	a.dev.RefreshInBackground()
 	dev, devErr := a.dev.Providers(), ""
 	if a.dev.Empty() {
-		a.dev.RefreshInBackground()
 		devErr = notLoadedMsg
 	}
 
@@ -91,8 +96,10 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 }
 
 // validateProvider checks the fields both provider forms share. The API key is
-// not one of them: it is required on create and optional on edit.
-func validateProvider(name, slug, baseURL, kind string) string {
+// not one of them: it is required on create and optional on edit. httpsOnly
+// rejects cleartext base URLs, which the manual form may need for a local
+// gateway but a third-party snapshot entry must not supply.
+func validateProvider(name, slug, baseURL, kind string, httpsOnly bool) string {
 	switch {
 	case name == "":
 		return "A name is required."
@@ -106,6 +113,9 @@ func validateProvider(name, slug, baseURL, kind string) string {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "The base URL must be absolute, for example https://api.example.com/v1."
+	}
+	if httpsOnly && u.Scheme != "https" {
+		return "The base URL must use https."
 	}
 	if kind != "openai" && kind != "openrouter" {
 		return "Kind must be openai or openrouter."
@@ -154,7 +164,7 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	kind := formValue(r, "kind")
 	apiKey := formValue(r, "api_key")
 
-	if msg := validateProvider(name, slug, baseURL, kind); msg != "" {
+	if msg := validateProvider(name, slug, baseURL, kind, false); msg != "" {
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
 		return
 	}
@@ -244,7 +254,7 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		}
 		name, slug, baseURL, kind = dev.Name, dev.ID, dev.API, dev.Kind()
 	}
-	if msg := validateProvider(name, slug, baseURL, kind); msg != "" {
+	if msg := validateProvider(name, slug, baseURL, kind, devID != ""); msg != "" {
 		// The snapshot filter only checks api and npm, so the fields it supplies
 		// are validated like typed ones.
 		if devID != "" {
@@ -326,26 +336,21 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 		}
 	}
 
-	// The catalog is a cached snapshot, so the first visit after a start shows
-	// it empty and asks for a reload instead of waiting on the download.
-	if a.dev.Empty() {
-		a.dev.RefreshInBackground()
-	}
+	// The catalog is a cached snapshot; refresh it in the background on every
+	// view. The source rate-limits itself, so this only refetches an expired or
+	// failed snapshot instead of waiting for the next 12h tick.
+	a.dev.RefreshInBackground()
 	switch {
 	case provider.DevID == "":
-		if data.Err == "" {
-			data.Err = notLinkedMsg
-		}
+		data.Notice = notLinkedMsg
 	case a.dev.Empty():
-		if data.Err == "" {
-			data.Err = notLoadedMsg
-		}
+		data.Notice = notLoadedMsg
 	default:
 		if dev, ok := a.dev.Provider(provider.DevID); ok {
 			data.Upstream = dev.Models
 			a.refreshCatalog(data.Models, dev.Models)
-		} else if data.Err == "" {
-			data.Err = notLinkedMsg
+		} else {
+			data.Notice = notLinkedMsg
 		}
 	}
 
@@ -385,11 +390,18 @@ func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.DevMo
 		if err := a.db.SavePrices(m.ID, u.Prices); err != nil {
 			log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
 		}
-		// An entry without a limit block reports 0/0, so writing it would clear
-		// a window goro already knows.
-		if (u.ContextLength != 0 || u.MaxOutputTokens != 0) &&
-			(m.ContextLength != u.ContextLength || m.MaxOutputTokens != u.MaxOutputTokens) {
-			if err := a.db.SetModelLimits(m.ID, u.ContextLength, u.MaxOutputTokens); err != nil {
+		// An entry without a limit block reports 0/0, and one with a single
+		// figure reports 0 for the other, so only a non-zero snapshot figure
+		// may replace a stored one.
+		contextLength, maxOutputTokens := m.ContextLength, m.MaxOutputTokens
+		if u.ContextLength != 0 {
+			contextLength = u.ContextLength
+		}
+		if u.MaxOutputTokens != 0 {
+			maxOutputTokens = u.MaxOutputTokens
+		}
+		if contextLength != m.ContextLength || maxOutputTokens != m.MaxOutputTokens {
+			if err := a.db.SetModelLimits(m.ID, contextLength, maxOutputTokens); err != nil {
 				log.Printf("goro: refresh limits for %s: %v", m.Alias, err)
 			}
 		}

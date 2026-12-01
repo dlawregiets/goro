@@ -186,7 +186,7 @@ func newApp(cfg config) (*app, error) {
 	// Loopback mode sits behind a TLS-terminating proxy by design, so its
 	// cookies stay Secure; only the explicit GORO_INSECURE_HTTP development
 	// opt-in serves plain-HTTP cookies.
-	ui := admin.New(db, cipher, cfg.insecureHTTP)
+	ui := admin.New(db, cipher, cfg.insecureHTTP, cfg.modelsDevURL)
 	if err := ui.BootstrapAdmin(cfg.adminPW); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("bootstrap admin: %w", err)

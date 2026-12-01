@@ -15,7 +15,8 @@ import (
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
-// timeout bounds a catalog fetch; these are not hot path.
+// timeout bounds a catalog fetch; the snapshot and endpoint lookups it covers
+// are not hot path.
 const timeout = 15 * time.Second
 
 // catalogClient does not follow redirects: an upstream must not be able to aim

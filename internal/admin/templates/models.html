@@ -3,6 +3,7 @@
 <h1>{{.Data.Provider.Name}}</h1>
 <p class="lede">Choose which upstream models clients may use, and under which alias.</p>
 {{if .Error}}<div class="card"><p class="error">{{.Error}}</p></div>{{end}}
+{{if .Data.Notice}}<p class="muted">{{.Data.Notice}}</p>{{end}}
 
 <h2>Exposed to clients</h2>
 <div class="table-wrap">
