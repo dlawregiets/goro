@@ -158,12 +158,7 @@ func TestLoadOrCreateCertRejectsCorruptFiles(t *testing.T) {
 func TestEndToEnd(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/models"):
-			_, _ = io.WriteString(w, `{"data":[{"id":"m","pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
-		default:
-			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
-		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
 	}))
 	defer upstream.Close()
 
@@ -277,6 +272,17 @@ func TestEndToEnd(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("create model status = %d", resp.StatusCode)
+	}
+
+	// Exposing no longer reads the provider's /models: prices now arrive from
+	// the periodic models.dev refresh. Seed the snapshot so the audit below
+	// still proves a known price is billed.
+	model, err := app.db.ModelByAlias("up/m")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if err := app.db.SavePrices(model.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6, Known: true}); err != nil {
+		t.Fatalf("SavePrices: %v", err)
 	}
 
 	// Issue a client key.

@@ -27,8 +27,14 @@ const devSnapshot = `{
   "openrouter": {"id":"openrouter","name":"OpenRouter","api":"https://openrouter.ai/api/v1",
     "npm":"@openrouter/ai-sdk-provider",
     "models":{
-      "z-ai/glm-4.6":{"id":"z-ai/glm-4.6","limit":{"context":200000,"output":131072},
-        "cost":{"input":0.6,"output":2.2}}
+      "z-ai/glm-4.6":{"id":"z-ai/glm-4.6","reasoning":true,
+        "reasoning_options":[{"type":"effort","values":["low","medium","high"]}],
+        "limit":{"context":200000,"output":131072},
+        "cost":{"input":0.6,"output":2.2}},
+      "z-ai/glm-4.5":{"id":"z-ai/glm-4.5","reasoning":true,
+        "reasoning_options":[{"type":"toggle"}],
+        "limit":{"context":100000,"output":65536},
+        "cost":{"input":0.3,"output":1.1}}
     }},
   "deepseek": {"id":"deepseek","name":"DeepSeek","api":"https://api.deepseek.com/",
     "npm":"@ai-sdk/openai-compatible",
@@ -46,8 +52,8 @@ const devSnapshot = `{
 }`
 
 // devServer fakes both upstreams the admin reads: the models.dev snapshot at
-// /api.json, and an OpenRouter-shaped /models plus per-model endpoints with
-// prices and throughput.
+// /api.json and OpenRouter-shaped per-model endpoints with prices and
+// throughput.
 func devServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,12 +61,6 @@ func devServer(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/api.json":
 			_, _ = io.WriteString(w, devSnapshot)
-		case r.URL.Path == "/models":
-			_, _ = io.WriteString(w, `{"data":[
-				{"id":"deepseek/deepseek-chat","context_length":163840,
-				 "top_provider":{"context_length":163840,"max_completion_tokens":8192},
-				 "pricing":{"prompt":"0.000000256","completion":"0.000000712","input_cache_read":"0.0000000256"}}
-			]}`)
 		case strings.HasPrefix(r.URL.Path, "/models/") && strings.HasSuffix(r.URL.Path, "/endpoints"):
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[
 				{"provider_name":"DeepInfra","tag":"deepinfra/fp4","context_length":163840,
@@ -283,8 +283,7 @@ func TestModelsPageShowsCatalogAndEndpoints(t *testing.T) {
 	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
-		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
-		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
 	}, session)
 	resp.Body.Close()
 
@@ -292,23 +291,24 @@ func TestModelsPageShowsCatalogAndEndpoints(t *testing.T) {
 	id := itoa(providers[0].ID)
 
 	page := f.body(t, f.get(t, "/admin/providers/"+id+"/models", session))
-	if !strings.Contains(page, "deepseek/deepseek-chat") {
-		t.Fatalf("models page lacks the upstream model: %s", page)
+	for _, want := range []string{
+		"z-ai/glm-4.6",
+		"0.6", "2.2", // pricing per million tokens
+		"200000", "131072", // context and output cap
+		"reasoning (low, medium, high)",
+		"reasoning</td>", // a toggle-only model still says it reasons
+		`value="openrouter/glm-4.6"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page lacks %q: %s", want, page)
+		}
 	}
-	// Pricing is shown per million tokens.
-	if !strings.Contains(page, "0.256") || !strings.Contains(page, "0.712") {
-		t.Fatalf("models page lacks pricing: %s", page)
-	}
-	if !strings.Contains(page, "163840") {
-		t.Fatalf("models page lacks context length: %s", page)
-	}
-	// The alias input is pre-filled with the provider slug.
-	if !strings.Contains(page, `value="openrouter/deepseek-chat"`) {
-		t.Fatalf("alias not pre-filled from slug + model tail: %s", page)
+	if strings.Contains(page, "Cannot reach the provider's model list") {
+		t.Fatalf("models page still blames the provider's API: %s", page)
 	}
 
 	// The OpenRouter provider picker lists upstream providers, prices and TPS.
-	picker := f.body(t, f.get(t, "/admin/providers/"+id+"/models?ep=deepseek/deepseek-chat", session))
+	picker := f.body(t, f.get(t, "/admin/providers/"+id+"/models?ep=z-ai/glm-4.6", session))
 	for _, want := range []string{"deepinfra", "DeepInfra", "streamlake", "42.5"} {
 		if !strings.Contains(picker, want) {
 			t.Fatalf("endpoint picker lacks %q: %s", want, picker)
@@ -322,8 +322,7 @@ func TestCreateModelSavesAliasAndPrices(t *testing.T) {
 	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
-		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
-		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
 	}, session)
 	resp.Body.Close()
 	providers, _ := f.db.ListProviders()
@@ -331,8 +330,8 @@ func TestCreateModelSavesAliasAndPrices(t *testing.T) {
 
 	resp2 := f.post(t, "/admin/providers/"+id+"/models", url.Values{
 		"csrf_token":  {token},
-		"upstream_id": {"deepseek/deepseek-chat"},
-		"alias":       {"openrouter/deepseek"},
+		"upstream_id": {"z-ai/glm-4.6"},
+		"alias":       {"openrouter/glm-4.6"},
 		"allowlist":   {"deepinfra", "streamlake"},
 	}, session)
 	defer resp2.Body.Close()
@@ -340,11 +339,11 @@ func TestCreateModelSavesAliasAndPrices(t *testing.T) {
 		t.Fatalf("status = %d, want 303; body %s", resp2.StatusCode, f.body(t, resp2))
 	}
 
-	m, err := f.db.ModelByAlias("openrouter/deepseek")
+	m, err := f.db.ModelByAlias("openrouter/glm-4.6")
 	if err != nil {
 		t.Fatalf("ModelByAlias: %v", err)
 	}
-	if m.UpstreamID != "deepseek/deepseek-chat" || !m.Enabled {
+	if m.UpstreamID != "z-ai/glm-4.6" || !m.Enabled {
 		t.Fatalf("model = %+v", m)
 	}
 	if len(m.Allowlist) != 2 || m.Allowlist[0] != "deepinfra" {
@@ -355,34 +354,131 @@ func TestCreateModelSavesAliasAndPrices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PricesAt: %v", err)
 	}
-	if prices.Prompt != 0.000000256 || prices.Completion != 0.000000712 {
-		t.Fatalf("prices = %+v, want the catalog snapshot", prices)
+	if prices.Prompt != 0.6/1e6 || prices.Completion != 2.2/1e6 {
+		t.Fatalf("prices = %+v, want the snapshot's per-token prices", prices)
 	}
-	if m.ContextLength != 163840 || m.MaxOutputTokens != 8192 {
-		t.Fatalf("limits = %d/%d, want 163840/8192 from the catalog", m.ContextLength, m.MaxOutputTokens)
+	if m.ContextLength != 200000 || m.MaxOutputTokens != 131072 {
+		t.Fatalf("limits = %d/%d, want 200000/131072 from the snapshot", m.ContextLength, m.MaxOutputTokens)
+	}
+	if !m.Reasoning || len(m.ReasoningEffort) != 3 ||
+		m.ReasoningEffort[0] != "low" || m.ReasoningEffort[1] != "medium" || m.ReasoningEffort[2] != "high" {
+		t.Fatalf("reasoning = %v, effort = %v", m.Reasoning, m.ReasoningEffort)
 	}
 
-	// Re-rendering the page refreshes the context window from the catalog.
+	// Re-rendering the page refreshes limits and reasoning from the snapshot.
 	if err := f.db.SetModelLimits(m.ID, 0, 0); err != nil {
 		t.Fatalf("SetModelLimits: %v", err)
 	}
+	if err := f.db.SetModelReasoning(m.ID, false, nil); err != nil {
+		t.Fatalf("SetModelReasoning: %v", err)
+	}
 	f.body(t, f.get(t, "/admin/providers/"+id+"/models", session))
-	if m, err = f.db.ModelByAlias("openrouter/deepseek"); err != nil {
+	if m, err = f.db.ModelByAlias("openrouter/glm-4.6"); err != nil {
 		t.Fatalf("ModelByAlias: %v", err)
 	}
-	if m.ContextLength != 163840 || m.MaxOutputTokens != 8192 {
-		t.Fatalf("limits after refresh = %d/%d, want 163840/8192", m.ContextLength, m.MaxOutputTokens)
+	if m.ContextLength != 200000 || m.MaxOutputTokens != 131072 {
+		t.Fatalf("limits after refresh = %d/%d, want 200000/131072", m.ContextLength, m.MaxOutputTokens)
+	}
+	if !m.Reasoning || len(m.ReasoningEffort) != 3 {
+		t.Fatalf("reasoning after refresh = %v, effort = %v", m.Reasoning, m.ReasoningEffort)
 	}
 
 	// A duplicate alias is rejected.
 	resp3 := f.post(t, "/admin/providers/"+id+"/models", url.Values{
 		"csrf_token":  {token},
-		"upstream_id": {"deepseek/deepseek-chat"},
-		"alias":       {"openrouter/deepseek"},
+		"upstream_id": {"z-ai/glm-4.6"},
+		"alias":       {"openrouter/glm-4.6"},
 	}, session)
 	defer resp3.Body.Close()
 	if resp3.StatusCode != http.StatusBadRequest {
 		t.Fatalf("duplicate alias status = %d, want 400", resp3.StatusCode)
+	}
+}
+
+// TestModelsPageExplainsUnlinkedProvider covers providers the snapshot cannot
+// describe: one created by the manual form, and one whose dev_id the snapshot
+// has since dropped. Both explain the empty list and keep the typed-ID form.
+func TestModelsPageExplainsUnlinkedProvider(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Own"}, "slug": {"own"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	manual := providers[0]
+
+	sealed, err := f.admin.cipher.Seal([]byte("sk"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	gone, err := f.db.CreateProvider(storage.Provider{
+		Name: "Gone", Slug: "gone", BaseURL: upstream.URL, Kind: "openai",
+		DevID: "gone", APIKeyEnc: sealed,
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+
+	for _, p := range []storage.Provider{manual, gone} {
+		page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
+		for _, want := range []string{"not linked to models.dev", "expose an upstream model by its ID"} {
+			if !strings.Contains(page, want) {
+				t.Fatalf("models page for %q lacks %q: %s", p.Slug, want, page)
+			}
+		}
+		for _, unwanted := range []string{"Cannot reach the provider's model list", "Cannot decrypt the provider API key"} {
+			if strings.Contains(page, unwanted) {
+				t.Fatalf("models page for %q shows %q: %s", p.Slug, unwanted, page)
+			}
+		}
+	}
+}
+
+// TestExposeTypedUpstreamID covers the escape hatch: an ID the snapshot lacks
+// is accepted unchanged and saves no prices.
+func TestExposeTypedUpstreamID(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Own"}, "slug": {"own"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	id := itoa(providers[0].ID)
+
+	resp2 := f.post(t, "/admin/providers/"+id+"/models", url.Values{
+		"csrf_token":  {token},
+		"upstream_id": {"z-ai/glm-4.6:free"},
+		"alias":       {"x/custom"},
+	}, session)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303; body %s", resp2.StatusCode, f.body(t, resp2))
+	}
+
+	m, err := f.db.ModelByAlias("x/custom")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if m.UpstreamID != "z-ai/glm-4.6:free" {
+		t.Fatalf("upstream id = %q, want it unchanged", m.UpstreamID)
+	}
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices != (storage.Prices{}) {
+		t.Fatalf("prices = %+v, want unknown for a typed ID", prices)
+	}
+	if m.Reasoning || m.ReasoningEffort != nil || m.ContextLength != 0 || m.MaxOutputTokens != 0 {
+		t.Fatalf("typed ID saved snapshot metadata: %+v", m)
 	}
 }
 
@@ -642,62 +738,70 @@ func TestSetModelAllowlistAcceptsCommaSeparated(t *testing.T) {
 	}
 }
 
-// TestModelsPagePersistsPriceChanges proves a price change reported by the
-// upstream is snapshotted on the next visit, with the old price still in effect
-// for earlier requests.
-func TestModelsPagePersistsPriceChanges(t *testing.T) {
+// TestRefreshPricesKeepsPriceHistory proves a price change in the snapshot is
+// recorded on refresh, with the old price still in effect for earlier requests.
+func TestRefreshPricesKeepsPriceHistory(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
 	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
-		"csrf_token": {token}, "name": {"Up"}, "slug": {"up"},
-		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk"},
+		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
 	}, session)
 	resp.Body.Close()
 	providers, _ := f.db.ListProviders()
 	p := providers[0]
 
 	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID)+"/models", url.Values{
-		"csrf_token": {token}, "upstream_id": {"deepseek/deepseek-chat"}, "alias": {"up/deepseek"},
+		"csrf_token": {token}, "upstream_id": {"z-ai/glm-4.6"}, "alias": {"openrouter/glm-4.6"},
 	}, session)
 	resp2.Body.Close()
-	m, err := f.db.ModelByAlias("up/deepseek")
+	m, err := f.db.ModelByAlias("openrouter/glm-4.6")
 	if err != nil {
 		t.Fatalf("ModelByAlias: %v", err)
 	}
 	before := time.Now().UTC()
 
-	// The upstream doubles its prices, then the admin opens the models page.
-	upstream.Config.Handler = priceyCatalog(t, 0.000000512)
+	// The snapshot raises its price, then the periodic refresher runs.
+	f.admin.dev = catalog.NewDevSource(priceySnapshot(t, 1.2).URL + "/api.json")
 	time.Sleep(2 * time.Millisecond)
-	f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session).Body.Close()
+	f.admin.RefreshPrices(t.Context())
 
 	after := time.Now().UTC()
 	old, err := f.db.PricesAt(m.ID, before)
 	if err != nil {
 		t.Fatalf("PricesAt(before): %v", err)
 	}
-	if old.Prompt != 0.000000256 {
-		t.Fatalf("historical price = %v, want the original 2.56e-07", old.Prompt)
+	if old.Prompt != 0.6/1e6 {
+		t.Fatalf("historical price = %v, want the original 6e-07", old.Prompt)
 	}
 	now, err := f.db.PricesAt(m.ID, after)
 	if err != nil {
 		t.Fatalf("PricesAt(after): %v", err)
 	}
-	if now.Prompt != 0.000000512 {
-		t.Fatalf("current price = %v, want the refreshed 5.12e-07", now.Prompt)
+	if now.Prompt != 1.2/1e6 {
+		t.Fatalf("current price = %v, want the refreshed 1.2e-06", now.Prompt)
 	}
 }
 
-// priceyCatalog returns a handler serving a catalog with an overridden price.
-func priceyCatalog(t *testing.T, prompt float64) http.Handler {
+// priceySnapshot serves a models.dev snapshot with an overridden prompt price.
+func priceySnapshot(t *testing.T, prompt float64) *httptest.Server {
 	t.Helper()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api.json" {
+			t.Errorf("unexpected catalog path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"data":[{"id":"deepseek/deepseek-chat","context_length":163840,
-			"pricing":{"prompt":"`+strconv.FormatFloat(prompt, 'g', -1, 64)+`","completion":"0.000000712"}}]}`)
-	})
+		_, _ = io.WriteString(w, `{"openrouter":{"id":"openrouter","name":"OpenRouter",
+			"api":"https://openrouter.ai/api/v1","npm":"@openrouter/ai-sdk-provider",
+			"models":{"z-ai/glm-4.6":{"id":"z-ai/glm-4.6",
+				"limit":{"context":200000,"output":131072},
+				"cost":{"input":`+strconv.FormatFloat(prompt, 'g', -1, 64)+`,"output":2.2}}}}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 // TestProviderOpenCodeCheckbox covers creating and editing a provider with the
@@ -772,24 +876,26 @@ func TestSetModelAllowlistRedirectFlash(t *testing.T) {
 	}
 }
 
-// TestRefreshPricesUpdatesSnapshots covers the background refresher: prices
-// refresh without an admin opening the models page, so cost reports cannot go
-// stale for weeks.
+// TestRefreshPricesUpdatesSnapshots covers the background refresher: prices,
+// limits and reasoning refresh without an admin opening the models page, so
+// cost reports cannot go stale for weeks.
 func TestRefreshPricesUpdatesSnapshots(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
+	setupProviders(t, f, upstream)
 
 	sealed, err := f.admin.cipher.Seal([]byte("sk"))
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
 	p, err := f.db.CreateProvider(storage.Provider{
-		Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter", APIKeyEnc: sealed,
+		Name: "OpenRouter", Slug: "or", BaseURL: upstream.URL, Kind: "openrouter",
+		DevID: "openrouter", APIKeyEnc: sealed,
 	})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
-	m, err := f.db.CreateModel(p.ID, "deepseek/deepseek-chat", "or/deepseek", nil)
+	m, err := f.db.CreateModel(p.ID, "z-ai/glm-4.6", "or/glm", nil)
 	if err != nil {
 		t.Fatalf("CreateModel: %v", err)
 	}
@@ -806,7 +912,17 @@ func TestRefreshPricesUpdatesSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PricesAt: %v", err)
 	}
-	if at.Prompt != 0.000000256 || !at.Known || !at.CacheReadKnown {
-		t.Fatalf("prices after refresh = %+v, want the catalog's", at)
+	if at.Prompt != 0.6/1e6 || at.Completion != 2.2/1e6 || !at.Known || at.CacheReadKnown {
+		t.Fatalf("prices after refresh = %+v, want the snapshot's", at)
+	}
+	got, err := f.db.ModelByAlias("or/glm")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if got.ContextLength != 200000 || got.MaxOutputTokens != 131072 {
+		t.Fatalf("limits after refresh = %d/%d, want 200000/131072", got.ContextLength, got.MaxOutputTokens)
+	}
+	if !got.Reasoning || len(got.ReasoningEffort) != 3 {
+		t.Fatalf("reasoning after refresh = %v, effort = %v", got.Reasoning, got.ReasoningEffort)
 	}
 }

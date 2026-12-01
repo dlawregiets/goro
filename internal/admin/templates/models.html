@@ -46,13 +46,15 @@
 <h2>Available upstream</h2>
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Upstream model</th><th class="hide-sm">Context</th><th>In / Out per token</th><th>Expose as</th></tr></thead>
+  <thead><tr><th>Upstream model</th><th class="hide-sm">Context</th><th class="hide-sm">Output</th><th>In / Out per token</th><th>Reasoning</th><th>Expose as</th></tr></thead>
   <tbody>
   {{range .Data.Upstream}}
     <tr>
       <td><code>{{.ID}}</code></td>
       <td class="muted hide-sm">{{.ContextLength}}</td>
+      <td class="muted hide-sm">{{.MaxOutputTokens}}</td>
       <td class="muted">{{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}}{{if .Prices.CacheRead}} · cache {{mtok .Prices.CacheRead}}{{end}} <span class="muted">per Mtok</span></td>
+      <td class="muted">{{if .Reasoning}}reasoning{{with .Effort}} ({{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}){{end}}{{else}}—{{end}}</td>
       <td>
         <form method="post" action="/admin/providers/{{$.Data.Provider.ID}}/models">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -78,9 +80,20 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="4" class="empty">The provider reported no models. Check the base URL and API key in <a href="/admin/providers/{{$.Data.Provider.ID}}/edit">provider settings</a>.</td></tr>
+    <tr><td colspan="6" class="empty">No models listed for this provider.</td></tr>
   {{end}}
   </tbody>
 </table>
+</div>
+
+<div class="card">
+  <form class="row" method="post" action="/admin/providers/{{.Data.Provider.ID}}/models">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div><label for="typed_upstream_id">expose an upstream model by its ID</label>
+      <input id="typed_upstream_id" name="upstream_id" type="text" placeholder="z-ai/glm-4.6" required></div>
+    <div><label for="typed_alias">Alias</label>
+      <input id="typed_alias" name="alias" type="text" placeholder="{{.Data.Provider.Slug}}/model-name" required></div>
+    <button class="secondary" type="submit">Expose</button>
+  </form>
 </div>
 {{template "footer" .}}{{end}}

@@ -30,11 +30,15 @@ type providerRow struct {
 type modelsData struct {
 	Provider    storage.Provider
 	Models      []storage.Model
-	Upstream    []catalog.UpstreamModel
+	Upstream    []catalog.DevModel
 	Endpoints   []catalog.Endpoint
 	EndpointFor string
 	Err         string
 }
+
+// notLinkedMsg explains an empty model list for a provider the snapshot cannot
+// describe, without blaming the API key.
+const notLinkedMsg = "This provider is not linked to models.dev, so its model list is unavailable. Expose an upstream model by its ID below."
 
 // providersPage lists providers and offers the create form.
 func (a *Admin) providersPage(w http.ResponseWriter, r *http.Request) {
@@ -319,20 +323,27 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 		}
 	}
 
-	apiKey, err := a.cipher.Open(provider.APIKeyEnc)
-	if err != nil {
-		data.Err = "Cannot decrypt the provider API key."
-		a.render(w, http.StatusInternalServerError, "models.html", viewData{
-			User: user, CSRF: a.csrfToken(sessionToken(r)), Active: "providers", Data: data,
-		})
-		return
+	// The catalog is a cached snapshot, so the first visit after a start shows
+	// it empty and asks for a reload instead of waiting on the download.
+	if a.dev.Empty() {
+		a.dev.RefreshInBackground()
 	}
-
-	if models, err := catalog.ListModels(r.Context(), provider.BaseURL, string(apiKey)); err == nil {
-		data.Upstream = models
-		a.refreshCatalog(data.Models, models)
-	} else if data.Err == "" {
-		data.Err = "Cannot reach the provider's model list: " + err.Error()
+	switch {
+	case provider.DevID == "":
+		if data.Err == "" {
+			data.Err = notLinkedMsg
+		}
+	case a.dev.Empty():
+		if data.Err == "" {
+			data.Err = "The models.dev catalog is not loaded yet. Reload in a few seconds."
+		}
+	default:
+		if dev, ok := a.dev.Provider(provider.DevID); ok {
+			data.Upstream = dev.Models
+			a.refreshCatalog(data.Models, dev.Models)
+		} else if data.Err == "" {
+			data.Err = notLinkedMsg
+		}
 	}
 
 	if endpointFor != "" && provider.Kind == "openrouter" {
@@ -353,29 +364,33 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 	})
 }
 
-// refreshCatalog records the upstream pricing and token limits of every exposed
-// model. SavePrices is a no-op when nothing changed, so this keeps the audit
-// trail current without writing duplicates. The limits ride along here because
-// this is the only place goro sees the upstream's model list.
+// refreshCatalog records the upstream pricing, token limits and reasoning of
+// every exposed model. SavePrices is a no-op when nothing changed, so this
+// keeps the audit trail current without writing duplicates. The metadata rides
+// along here because this is the only place goro sees the snapshot's models.
 //
 // shortcut: these are the model-level figures, which can exceed what a pinned
 // allowlist endpoint accepts (endpoints differ); go per-endpoint if a harness
 // ever needs an exact number.
-func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.UpstreamModel) {
+func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.DevModel) {
 	for _, m := range exposed {
-		for _, u := range upstream {
-			if u.ID != m.UpstreamID {
-				continue
+		i := slices.IndexFunc(upstream, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID })
+		if i < 0 {
+			continue
+		}
+		u := upstream[i]
+		if err := a.db.SavePrices(m.ID, u.Prices); err != nil {
+			log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
+		}
+		if m.ContextLength != u.ContextLength || m.MaxOutputTokens != u.MaxOutputTokens {
+			if err := a.db.SetModelLimits(m.ID, u.ContextLength, u.MaxOutputTokens); err != nil {
+				log.Printf("goro: refresh limits for %s: %v", m.Alias, err)
 			}
-			if err := a.db.SavePrices(m.ID, u.Prices); err != nil {
-				log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
+		}
+		if m.Reasoning != u.Reasoning || !slices.Equal(m.ReasoningEffort, u.Effort) {
+			if err := a.db.SetModelReasoning(m.ID, u.Reasoning, u.Effort); err != nil {
+				log.Printf("goro: refresh reasoning for %s: %v", m.Alias, err)
 			}
-			if m.ContextLength != u.ContextLength || m.MaxOutputTokens != u.MaxOutputTokens {
-				if err := a.db.SetModelLimits(m.ID, u.ContextLength, u.MaxOutputTokens); err != nil {
-					log.Printf("goro: refresh limits for %s: %v", m.Alias, err)
-				}
-			}
-			break
 		}
 	}
 }
@@ -412,16 +427,22 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Snapshot the pricing the catalog reports, so historical cost stays
-	// correct after the upstream changes prices.
-	if apiKey, err := a.cipher.Open(provider.APIKeyEnc); err == nil {
-		if models, err := catalog.ListModels(r.Context(), provider.BaseURL, string(apiKey)); err == nil {
-			if i := slices.IndexFunc(models, func(m catalog.UpstreamModel) bool { return m.ID == upstreamID }); i >= 0 {
-				if err := a.db.SavePrices(model.ID, models[i].Prices); err != nil {
+	// Snapshot the pricing, limits and reasoning the catalog reports, so
+	// historical cost stays correct after the upstream changes prices. A typed
+	// ID the snapshot lacks saves nothing; a later refresh fills it in if it
+	// appears there.
+	if provider.DevID != "" {
+		if dev, ok := a.dev.Provider(provider.DevID); ok {
+			if i := slices.IndexFunc(dev.Models, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+				u := dev.Models[i]
+				if err := a.db.SavePrices(model.ID, u.Prices); err != nil {
 					log.Printf("goro: save prices for %s: %v", alias, err)
 				}
-				if err := a.db.SetModelLimits(model.ID, models[i].ContextLength, models[i].MaxOutputTokens); err != nil {
+				if err := a.db.SetModelLimits(model.ID, u.ContextLength, u.MaxOutputTokens); err != nil {
 					log.Printf("goro: save limits for %s: %v", alias, err)
+				}
+				if err := a.db.SetModelReasoning(model.ID, u.Reasoning, u.Effort); err != nil {
+					log.Printf("goro: save reasoning for %s: %v", alias, err)
 				}
 			}
 		}
@@ -468,11 +489,14 @@ func (a *Admin) deleteModel(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "model-deleted"), http.StatusSeeOther)
 }
 
-// RefreshPrices re-reads every provider's catalog and updates the exposed
-// models' price snapshots and token limits. The models page triggers it on
-// demand; main also runs it periodically, so prices cannot silently go stale
-// because nobody opened that page.
+// RefreshPrices re-reads the models.dev snapshot and updates every linked
+// provider's exposed models' price snapshots, token limits and reasoning. The
+// models page triggers it on demand; main also runs it periodically, so prices
+// cannot silently go stale because nobody opened that page.
 func (a *Admin) RefreshPrices(ctx context.Context) {
+	if err := a.dev.Refresh(ctx); err != nil {
+		log.Printf("goro: refresh prices: %v", err)
+	}
 	providers, err := a.db.ListProviders()
 	if err != nil {
 		log.Printf("goro: refresh prices: %v", err)
@@ -484,6 +508,13 @@ func (a *Admin) RefreshPrices(ctx context.Context) {
 		return
 	}
 	for _, p := range providers {
+		if p.DevID == "" {
+			continue
+		}
+		dev, ok := a.dev.Provider(p.DevID)
+		if !ok {
+			continue
+		}
 		var exposed []storage.Model
 		for _, m := range models {
 			if m.ProviderID == p.ID {
@@ -493,16 +524,6 @@ func (a *Admin) RefreshPrices(ctx context.Context) {
 		if len(exposed) == 0 {
 			continue
 		}
-		apiKey, err := a.cipher.Open(p.APIKeyEnc)
-		if err != nil {
-			log.Printf("goro: refresh prices for %s: %v", p.Slug, err)
-			continue
-		}
-		upstream, err := catalog.ListModels(ctx, p.BaseURL, string(apiKey))
-		if err != nil {
-			log.Printf("goro: refresh prices for %s: %v", p.Slug, err)
-			continue
-		}
-		a.refreshCatalog(exposed, upstream)
+		a.refreshCatalog(exposed, dev.Models)
 	}
 }
