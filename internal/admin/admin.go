@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -63,7 +64,7 @@ func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool, modelsDevURL string) 
 		db:     db,
 		cipher: c,
 		templates: template.Must(template.New("goro").
-			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt, "comma": comma}).
+			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt, "comma": comma, "abbr": abbr}).
 			ParseFS(templateFS, "templates/*.html")),
 		plainHTTP:      plainHTTP,
 		openRouterBase: defaultOpenRouterBase,
@@ -155,6 +156,36 @@ func comma(v any) string {
 		digits = digits[:i] + "," + digits[i:]
 	}
 	return sign + digits
+}
+
+// abbrUnits are the magnitude suffixes abbr walks up.
+var abbrUnits = [...]string{"", "K", "M", "B", "T"}
+
+// abbr shortens a large count to one decimal and a magnitude suffix, so 6.3B
+// replaces 6300000000. Counts under a thousand and small costs keep their full
+// value. It takes any so it serves the int and int64 counters in templates.
+func abbr(v any) string {
+	var f float64
+	switch n := v.(type) {
+	case int:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	case float64:
+		f = n
+	default:
+		return fmt.Sprint(v)
+	}
+	unit := 0
+	for math.Abs(f) >= 1000 && unit < len(abbrUnits)-1 {
+		f /= 1000
+		unit++
+	}
+	if unit == 0 {
+		return formatValue(f)
+	}
+	s := strconv.FormatFloat(f, 'f', 1, 64)
+	return strings.TrimSuffix(s, ".0") + abbrUnits[unit]
 }
 
 // tpsfmt formats an optional throughput figure, empty when unknown.

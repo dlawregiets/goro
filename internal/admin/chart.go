@@ -47,7 +47,7 @@ func svgBarChart(days []storage.DayUsage, label string, value func(storage.DayUs
 
 	// The series total sits above the bars; the selected day's share appears
 	// right after it, at a fixed offset so the two never overlap.
-	totalText := formatValue(total)
+	totalText := abbr(total)
 	shareX := int(float64(len(totalText))*charW) + 18
 	fmt.Fprintf(&b, `<text class="totalcap" x="0" y="10">total</text>`)
 	fmt.Fprintf(&b, `<text class="total" x="0" y="28">%s</text>`, totalText)
@@ -63,13 +63,13 @@ func svgBarChart(days []storage.DayUsage, label string, value func(storage.DayUs
 		// Each column is a focusable group: clicking or tapping it (which focuses
 		// it) selects that day and reveals its share in the header, so touch works
 		// without JavaScript. The value is not drawn on the bar itself.
-		fmt.Fprintf(&b, `<g class="col" tabindex="0"><title>%s: %s</title>`, d.Day, formatValue(v))
+		fmt.Fprintf(&b, `<g class="col" tabindex="0"><title>%s: %s</title>`, d.Day, abbr(v))
 		fmt.Fprintf(&b, `<rect class="bar" x="%d" y="%.0f" width="%d" height="%.0f" rx="2"/>`,
 			x, y, barWidth, barH)
 		// The share is inside the column, so the focused bar is the one that shows
 		// it; CSS hides it for every other column.
 		fmt.Fprintf(&b, `<text class="share" x="%d" y="28">%s &middot; %s</text>`,
-			shareX, formatValue(v), shareOf(v, total))
+			shareX, abbr(v), shareOf(v, total))
 		fmt.Fprintf(&b, `</g>`)
 		fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d">%s</text>`,
 			x, totalBand+chartHeight+12, shortDay(d.Day))
@@ -100,7 +100,7 @@ func shareOf(value, total float64) string {
 	return fmt.Sprintf("%.1f%%", pct)
 }
 
-// formatValue renders a chart value without trailing zeros.
+// formatValue renders a value under a thousand without trailing zeros.
 func formatValue(v float64) string {
 	if v == math.Trunc(v) {
 		return fmt.Sprintf("%.0f", v)

@@ -118,8 +118,8 @@ func TestDashboardRendersCharts(t *testing.T) {
 	}
 }
 
-// TestDashboardGroupsThousands keeps long token totals readable.
-func TestDashboardGroupsThousands(t *testing.T) {
+// TestDashboardAbbreviatesThousands keeps long token totals readable.
+func TestDashboardAbbreviatesThousands(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
 	admin, _ := f.db.UserByUsername("admin")
@@ -135,8 +135,8 @@ func TestDashboardGroupsThousands(t *testing.T) {
 	f.seedRequests(t, admin, m, 67, nil)
 
 	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
-	if !strings.Contains(page, "<strong>1,005</strong>") {
-		t.Fatalf("dashboard token total is not grouped: %s", page)
+	if !strings.Contains(page, "<strong>1K</strong>") {
+		t.Fatalf("dashboard token total is not abbreviated: %s", page)
 	}
 }
 
@@ -167,6 +167,16 @@ func TestAuditGroupsThousands(t *testing.T) {
 	}
 	if !strings.Contains(page, "12,345") {
 		t.Fatalf("audit latency is not grouped: %s", page)
+	}
+}
+
+func TestAbbr(t *testing.T) {
+	for n, want := range map[any]string{0: "0", 7: "7", 999: "999", 1000: "1K",
+		1005: "1K", 1234: "1.2K", 6300000000: "6.3B", 6300000000.0: "6.3B",
+		int64(9876543210): "9.9B", -1234: "-1.2K", 0.0042: "0.0042"} {
+		if got := abbr(n); got != want {
+			t.Errorf("abbr(%v) = %q, want %q", n, got, want)
+		}
 	}
 }
 
