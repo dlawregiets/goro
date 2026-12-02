@@ -1,4 +1,4 @@
-# <img src="internal/admin/static/favicon.svg" alt="" width="30"> Goro
+# <img src="internal/admin/static/logo.svg" alt="" width="30"> Goro
 
 [![CI](https://github.com/dlawregiets/goro/actions/workflows/ci.yml/badge.svg)](https://github.com/dlawregiets/goro/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/dlawregiets/goro)](https://github.com/dlawregiets/goro/releases)

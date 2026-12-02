@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Goro</title>
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <script src="/static/htmx.min.js" defer></script>
 <script>
 // Copy the freshly created key. The async clipboard API only exists in a secure
@@ -176,7 +176,7 @@ label.check { padding:2px 0; cursor:pointer; }
 </head>
 <body>
 <header class="bar">
-  <span class="brand"><img src="/static/favicon.svg" alt="" width="20" height="20">GORO</span>
+  <span class="brand"><img src="/static/logo.svg" alt="" width="20" height="20">GORO</span>
   <nav>
     <a href="/" {{if eq .Active "dashboard"}}class="active"{{end}}>dashboard</a>
     <a href="/keys" {{if eq .Active "keys"}}class="active"{{end}}>api keys</a>
