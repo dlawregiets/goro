@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS providers (
 	api_key_enc       BLOB NOT NULL,
 	kind              TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter')),
 	opencode_session  INTEGER NOT NULL DEFAULT 0,
+	-- extra_headers is a JSON object of static headers sent on every upstream
+	-- request; NULL when the provider sets none.
+	extra_headers     TEXT,
 	-- dev_id links the provider to its models.dev snapshot entry; set at
 	-- creation only, NULL for a provider the snapshot does not know.
 	dev_id            TEXT

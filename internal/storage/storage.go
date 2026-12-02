@@ -114,6 +114,17 @@ func migrate(conn *sql.DB) error {
 		}
 	}
 
+	hasHeaders, err := columnExists(conn, "providers", "extra_headers")
+	if err != nil {
+		return err
+	}
+	if !hasHeaders {
+		if _, err := conn.Exec(
+			`ALTER TABLE providers ADD COLUMN extra_headers TEXT`); err != nil {
+			return err
+		}
+	}
+
 	hasContext, err := columnExists(conn, "models", "context_length")
 	if err != nil {
 		return err

@@ -1208,3 +1208,110 @@ func cleartextSnapshot(t *testing.T) *httptest.Server {
 	t.Cleanup(srv.Close)
 	return srv
 }
+
+// TestProviderExtraHeaders covers the edit form's name/value rows: static
+// headers are saved on the provider save, shown again, refused when they would
+// override Goro's own, and cleared when every row is removed.
+func TestProviderExtraHeaders(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Gateway"}, "slug": {"gateway"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-gw"},
+	}, session)
+	resp.Body.Close()
+	providers, err := f.db.ListProviders()
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("providers = %v, %v", providers, err)
+	}
+	p := providers[0]
+	edit := "/admin/providers/" + itoa(p.ID)
+
+	form := url.Values{
+		"csrf_token": {token}, "name": {"Gateway"}, "slug": {"gateway"},
+		"base_url": {upstream.URL}, "kind": {"openai"},
+		"header_name":  {"x-cmd-zdr", "x-tenant", ""},
+		"header_value": {"1", "acme", ""},
+	}
+	resp = f.post(t, edit, form, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("edit status = %d, want 303", resp.StatusCode)
+	}
+	got, err := f.db.ProviderByID(p.ID)
+	if err != nil {
+		t.Fatalf("ProviderByID: %v", err)
+	}
+	if len(got.ExtraHeaders) != 2 || got.ExtraHeaders["x-cmd-zdr"] != "1" || got.ExtraHeaders["x-tenant"] != "acme" {
+		t.Fatalf("headers = %v, want both saved", got.ExtraHeaders)
+	}
+
+	page := f.body(t, f.get(t, edit+"/edit", session))
+	// Each saved header comes back as a filled row, not just placeholder text.
+	for _, want := range []string{`name="header_name" value="x-cmd-zdr"`, `name="header_value" value="acme"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("edit page does not show %s: %s", want, page)
+		}
+	}
+
+	// Goro sets these itself, so a static value must not replace them.
+	resp = f.post(t, edit, url.Values{
+		"csrf_token": {token}, "name": {"Gateway"}, "slug": {"gateway"},
+		"base_url": {upstream.URL}, "kind": {"openai"},
+		"header_name":  {"authorization"},
+		"header_value": {"Bearer sk-other"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("reserved header status = %d, want 400", resp.StatusCode)
+	}
+	if got, _ := f.db.ProviderByID(p.ID); len(got.ExtraHeaders) != 2 {
+		t.Fatalf("rejected save changed headers: %v", got.ExtraHeaders)
+	}
+
+	// A name with a space is refused too.
+	resp = f.post(t, edit, url.Values{
+		"csrf_token": {token}, "name": {"Gateway"}, "slug": {"gateway"},
+		"base_url": {upstream.URL}, "kind": {"openai"},
+		"header_name":  {"not a header"},
+		"header_value": {"value"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed header status = %d, want 400", resp.StatusCode)
+	}
+
+	// Removing every row clears them.
+	resp = f.post(t, edit, url.Values{
+		"csrf_token": {token}, "name": {"Gateway"}, "slug": {"gateway"},
+		"base_url": {upstream.URL}, "kind": {"openai"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("clear status = %d, want 303", resp.StatusCode)
+	}
+	if got, _ := f.db.ProviderByID(p.ID); len(got.ExtraHeaders) != 0 {
+		t.Fatalf("headers after clearing = %v, want none", got.ExtraHeaders)
+	}
+}
+
+// TestParseExtraHeaders covers the row parser edges: a leftover blank row, a
+// duplicate name in another case, and arrays that do not line up.
+func TestParseExtraHeaders(t *testing.T) {
+	headers, msg := parseExtraHeaders([]string{"x-cmd-zdr", ""}, []string{"1", ""})
+	if msg != "" || headers["x-cmd-zdr"] != "1" {
+		t.Fatalf("headers = %v, msg = %q; want the pair form to fill in", headers, msg)
+	}
+	headers, msg = parseExtraHeaders([]string{"x-a", ""}, []string{"1", ""})
+	if msg != "" || len(headers) != 1 {
+		t.Fatalf("headers = %v, msg = %q; want the blank row dropped", headers, msg)
+	}
+	if _, msg = parseExtraHeaders([]string{"x-a", "X-A"}, []string{"1", "2"}); msg == "" {
+		t.Fatal("duplicate header names in different case accepted")
+	}
+	if _, msg = parseExtraHeaders([]string{"x-a"}, []string{}); msg == "" {
+		t.Fatal("mismatched row arrays accepted")
+	}
+}

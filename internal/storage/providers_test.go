@@ -36,3 +36,48 @@ func TestUpdateProviderDoesNotResurrectStaleKeys(t *testing.T) {
 		t.Fatalf("name = %q, want the edited value", after.Name)
 	}
 }
+
+// TestProviderExtraHeaders covers the static header round-trip: create stores
+// them, update replaces or clears them, and an empty set stays NULL.
+func TestProviderExtraHeaders(t *testing.T) {
+	db := newTestDB(t)
+	p, err := db.CreateProvider(Provider{
+		Name: "Up", Slug: "up", BaseURL: "https://api.example.com", Kind: "openai",
+		APIKeyEnc: []byte{1}, ExtraHeaders: map[string]string{"x-cmd-zdr": "1", "x-tenant": "acme"},
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+
+	got, err := db.ProviderByID(p.ID)
+	if err != nil {
+		t.Fatalf("ProviderByID: %v", err)
+	}
+	if len(got.ExtraHeaders) != 2 || got.ExtraHeaders["x-cmd-zdr"] != "1" {
+		t.Fatalf("headers = %v, want both stored", got.ExtraHeaders)
+	}
+
+	listed, err := db.ListProviders()
+	if err != nil {
+		t.Fatalf("ListProviders: %v", err)
+	}
+	if len(listed) != 1 || listed[0].ExtraHeaders["x-tenant"] != "acme" {
+		t.Fatalf("listed headers = %v, want both stored", listed)
+	}
+
+	p.ExtraHeaders = map[string]string{"x-cmd-zdr": "2"}
+	if err := db.UpdateProvider(p); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+	if got, _ := db.ProviderByID(p.ID); len(got.ExtraHeaders) != 1 || got.ExtraHeaders["x-cmd-zdr"] != "2" {
+		t.Fatalf("headers after update = %v, want only x-cmd-zdr: 2", got.ExtraHeaders)
+	}
+
+	p.ExtraHeaders = nil
+	if err := db.UpdateProvider(p); err != nil {
+		t.Fatalf("UpdateProvider clear: %v", err)
+	}
+	if got, _ := db.ProviderByID(p.ID); len(got.ExtraHeaders) != 0 {
+		t.Fatalf("headers after clear = %v, want none", got.ExtraHeaders)
+	}
+}

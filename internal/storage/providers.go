@@ -2,6 +2,7 @@ package storage
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -17,8 +18,34 @@ type Provider struct {
 	// OpenCodeSession makes the proxy send an x-opencode-session header, which
 	// OpenCode requires from its clients.
 	OpenCodeSession bool
+	// ExtraHeaders are static headers sent on every upstream request.
+	ExtraHeaders map[string]string
 	// DevID is the provider's models.dev id, recorded at creation only.
 	DevID string
+}
+
+// extraHeaders encodes the headers for storage; an empty set is NULL.
+func extraHeaders(h map[string]string) (sql.NullString, error) {
+	if len(h) == 0 {
+		return sql.NullString{}, nil
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return sql.NullString{}, fmt.Errorf("encode extra headers: %w", err)
+	}
+	return sql.NullString{String: string(b), Valid: true}, nil
+}
+
+// decodeExtraHeaders reads the stored headers back.
+func decodeExtraHeaders(s sql.NullString) (map[string]string, error) {
+	if !s.Valid || s.String == "" {
+		return nil, nil
+	}
+	var h map[string]string
+	if err := json.Unmarshal([]byte(s.String), &h); err != nil {
+		return nil, fmt.Errorf("decode extra headers: %w", err)
+	}
+	return h, nil
 }
 
 // CreateProvider inserts a provider with its sealed API key and returns it with
@@ -27,10 +54,14 @@ func (db *DB) CreateProvider(p Provider) (Provider, error) {
 	// No dev id means the models.dev snapshot does not know this provider, which
 	// is a NULL link, not an empty one.
 	devID := sql.NullString{String: p.DevID, Valid: p.DevID != ""}
+	headers, err := extraHeaders(p.ExtraHeaders)
+	if err != nil {
+		return Provider{}, err
+	}
 	res, err := db.sql.Exec(
-		`INSERT INTO providers (name, slug, base_url, api_key_enc, kind, opencode_session, dev_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, devID)
+		`INSERT INTO providers (name, slug, base_url, api_key_enc, kind, opencode_session, dev_id, extra_headers)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, devID, headers)
 	if err != nil {
 		return Provider{}, fmt.Errorf("create provider %q: %w", p.Slug, asConflict(err))
 	}
@@ -48,10 +79,14 @@ func (db *DB) CreateProvider(p Provider) (Provider, error) {
 // rotation. dev_id is deliberately not written: the models.dev link is set at
 // creation only, so a later save cannot orphan it.
 func (db *DB) UpdateProvider(p Provider) error {
+	headers, err := extraHeaders(p.ExtraHeaders)
+	if err != nil {
+		return err
+	}
 	res, err := db.sql.Exec(
 		`UPDATE providers SET name = ?, slug = ?, base_url = ?,
-			api_key_enc = COALESCE(?, api_key_enc), kind = ?, opencode_session = ? WHERE id = ?`,
-		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, p.ID)
+			api_key_enc = COALESCE(?, api_key_enc), kind = ?, opencode_session = ?, extra_headers = ? WHERE id = ?`,
+		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, headers, p.ID)
 	if err != nil {
 		return asConflict(err)
 	}
@@ -70,7 +105,7 @@ func (db *DB) DeleteProvider(id int64) error {
 // ListProviders returns every provider ordered by slug.
 func (db *DB) ListProviders() ([]Provider, error) {
 	rows, err := db.sql.Query(
-		`SELECT id, name, slug, base_url, kind, api_key_enc, opencode_session, dev_id
+		`SELECT id, name, slug, base_url, kind, api_key_enc, opencode_session, dev_id, extra_headers
 		 FROM providers ORDER BY slug`)
 	if err != nil {
 		return nil, err
@@ -80,14 +115,18 @@ func (db *DB) ListProviders() ([]Provider, error) {
 	var providers []Provider
 	for rows.Next() {
 		var (
-			p     Provider
-			devID sql.NullString
+			p       Provider
+			devID   sql.NullString
+			headers sql.NullString
 		)
 		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.APIKeyEnc,
-			&p.OpenCodeSession, &devID); err != nil {
+			&p.OpenCodeSession, &devID, &headers); err != nil {
 			return nil, err
 		}
 		p.DevID = devID.String
+		if p.ExtraHeaders, err = decodeExtraHeaders(headers); err != nil {
+			return nil, err
+		}
 		providers = append(providers, p)
 	}
 	return providers, rows.Err()
@@ -96,18 +135,25 @@ func (db *DB) ListProviders() ([]Provider, error) {
 // ProviderByID looks a provider up by id.
 func (db *DB) ProviderByID(id int64) (Provider, error) {
 	var (
-		p     Provider
-		devID sql.NullString
+		p       Provider
+		devID   sql.NullString
+		headers sql.NullString
 	)
 	err := db.sql.QueryRow(
-		`SELECT id, name, slug, base_url, kind, api_key_enc, opencode_session, dev_id
+		`SELECT id, name, slug, base_url, kind, api_key_enc, opencode_session, dev_id, extra_headers
 		 FROM providers WHERE id = ?`,
-		id).Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.APIKeyEnc, &p.OpenCodeSession, &devID)
+		id).Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.APIKeyEnc, &p.OpenCodeSession, &devID, &headers)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Provider{}, ErrNotFound
 	}
+	if err != nil {
+		return Provider{}, err
+	}
 	p.DevID = devID.String
-	return p, err
+	if p.ExtraHeaders, err = decodeExtraHeaders(headers); err != nil {
+		return Provider{}, err
+	}
+	return p, nil
 }
 
 // requireAffected maps a zero-row result to ErrNotFound.

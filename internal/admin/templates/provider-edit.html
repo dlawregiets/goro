@@ -18,8 +18,30 @@
     <div><label for="opencode_session">Session header</label>
       <label class="check"><input id="opencode_session" name="opencode_session" type="checkbox" value="1" {{if .Data.OpenCodeSession}}checked{{end}}> OpenCode (x-opencode-session)</label>
     </div>
+    <div class="wide">
+      <label>Extra headers</label>
+      <div id="header-rows">
+        {{if .Data.ExtraHeaders}}{{range $name, $value := .Data.ExtraHeaders}}
+        <div class="hrow"><input type="text" name="header_name" value="{{$name}}" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" value="{{$value}}" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
+        {{end}}{{else}}
+        <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
+        {{end}}
+      </div>
+      <button type="button" onclick="addHeaderRow()">add header</button>
+      <p class="muted hint">Sent as written on every request to this provider; nothing is generated. Blank rows and Goro's own headers are skipped.</p>
+    </div>
     <button class="primary" type="submit">save</button>
   </form>
   <p class="muted">Leaving the key blank keeps the stored key. Changing the slug does not rename existing aliases.</p>
 </div>
+
+<template id="header-row">
+  <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
+</template>
+<script>
+// Add a blank header row; rows submit with the provider save.
+function addHeaderRow() {
+  document.getElementById('header-rows').append(document.getElementById('header-row').content.cloneNode(true));
+}
+</script>
 {{template "footer" .}}{{end}}

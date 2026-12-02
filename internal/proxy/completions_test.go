@@ -669,3 +669,51 @@ func TestUpstreamRedirectNotFollowed(t *testing.T) {
 		t.Fatal("the upstream redirect was followed to a second server")
 	}
 }
+
+// TestProviderExtraHeaders covers static headers configured on a provider: they
+// must reach the upstream unchanged on every request, and reach no other
+// provider.
+func TestProviderExtraHeaders(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	sealed, err := f.p.cipher.Seal([]byte("sk-hdr"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	withHeaders, err := f.db.CreateProvider(storage.Provider{Name: "Hdr", Slug: "hdr", BaseURL: u.URL,
+		Kind: "openai", APIKeyEnc: sealed, ExtraHeaders: map[string]string{"x-cmd-zdr": "1"}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if _, err := f.db.CreateModel(withHeaders.ID, "m", "hdr/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	plain, err := f.db.CreateProvider(storage.Provider{Name: "Plain", Slug: "plain", BaseURL: u.URL, Kind: "openai", APIKeyEnc: sealed})
+	if err != nil {
+		t.Fatalf("CreateProvider plain: %v", err)
+	}
+	if _, err := f.db.CreateModel(plain.ID, "m", "plain/m", nil); err != nil {
+		t.Fatalf("CreateModel plain: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", `{"model":"hdr/m","messages":[]}`)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+	if got := u.gotHeader("X-Cmd-Zdr"); got != "1" {
+		t.Fatalf("x-cmd-zdr = %q, want 1", got)
+	}
+	if got := u.gotAuth; got != "Bearer sk-hdr" {
+		t.Fatalf("authorization = %q, want the provider key", got)
+	}
+
+	resp2, err := f.post(t, "/v1/chat/completions", `{"model":"plain/m","messages":[]}`)
+	if err != nil {
+		t.Fatalf("second post: %v", err)
+	}
+	resp2.Body.Close()
+	if got := u.gotHeader("X-Cmd-Zdr"); got != "" {
+		t.Fatalf("plain provider received x-cmd-zdr = %q", got)
+	}
+}

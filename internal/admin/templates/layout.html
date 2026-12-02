@@ -108,6 +108,11 @@ input[type=text], input[type=password], input[type=url], input[type=number], sel
   padding:6px 8px; border:1px solid var(--line); border-radius:3px;
   background:#0b0e12; color:var(--fg); min-width:0; }
 input:focus-visible, select:focus-visible { outline:1px solid var(--acc2); border-color:var(--acc2); }
+.row .wide { flex:1 1 100%; }
+.row .hint { margin:4px 0 0; font-size:11px; }
+.hrow { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
+.hrow input[type=text] { flex:1 1 140px; }
+.hrow button { flex:0 0 auto; }
 button, a.btn { padding:6px 11px; border-radius:3px; border:1px solid var(--line);
   background:var(--panel2); color:var(--fg); cursor:pointer; text-decoration:none; }
 button:hover, a.btn:hover { border-color:#33404f; background:#1b212b; }

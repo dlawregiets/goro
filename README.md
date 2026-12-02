@@ -109,6 +109,12 @@ When adding an **OpenCode** provider, tick *OpenCode (x-opencode-session)*: Goro
 then sends an `x-opencode-session` header on every request to it, which OpenCode
 requires. The value is a fresh UUID per request.
 
+A provider's **Extra headers** rows on its edit page take a static name and
+value each, for example `x-cmd-zdr` / `1`. Goro sends them on every request to
+that provider. Values are literal: nothing generates them per request. Goro's
+own `Authorization`, `Content-Type` and `x-opencode-session` headers cannot be
+overridden there.
+
 Sign in as `admin` with that starter password. Goro locks everything except the
 account page until you choose your own password, then lets you through.
 

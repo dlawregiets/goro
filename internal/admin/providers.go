@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -174,6 +175,16 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	provider.BaseURL = strings.TrimSuffix(baseURL, "/")
 	provider.Kind = kind
 	provider.OpenCodeSession = wantsOpenCodeSession(r)
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"])
+	if msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+	provider.ExtraHeaders = headers
 	// A blank key field means "keep the stored key". The loaded ciphertext is
 	// dropped, not written back: a save from a stale tab must not resurrect an
 	// old key over a newer rotation done elsewhere.
@@ -220,6 +231,67 @@ func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
 // wantsOpenCodeSession reports whether the form asked for the OpenCode header.
 func wantsOpenCodeSession(r *http.Request) bool {
 	return r.PostFormValue("opencode_session") != ""
+}
+
+// parseExtraHeaders reads the edit form's name/value row pairs. A row with both
+// fields blank is an untouched row, not a header, so it is dropped. Only
+// literal values are accepted: a value generated per request needs code.
+func parseExtraHeaders(names, values []string) (map[string]string, string) {
+	if len(names) != len(values) {
+		return nil, "Malformed header rows."
+	}
+	var headers map[string]string
+	seen := make(map[string]bool, len(names))
+	for i, name := range names {
+		name, value := strings.TrimSpace(name), strings.TrimSpace(values[i])
+		if name == "" && value == "" {
+			continue
+		}
+		if !validHeaderName(name) {
+			return nil, fmt.Sprintf("Header row %d needs a valid name.", i+1)
+		}
+		canonical := http.CanonicalHeaderKey(name)
+		if seen[canonical] {
+			return nil, name + " appears more than once."
+		}
+		seen[canonical] = true
+		switch canonical {
+		case "Authorization", "Content-Type", "X-Opencode-Session":
+			return nil, name + " is set by Goro and cannot be overridden."
+		}
+		if !validHeaderValue(value) {
+			return nil, "The value of " + name + " contains a control character."
+		}
+		if headers == nil {
+			headers = make(map[string]string)
+		}
+		headers[name] = value
+	}
+	return headers, ""
+}
+
+// validHeaderName reports whether name is an RFC 7230 token.
+func validHeaderName(name string) bool {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
+			strings.ContainsRune("!#$%&'*+-.^_`|~", rune(c)) {
+			continue
+		}
+		return false
+	}
+	return name != ""
+}
+
+// validHeaderValue rejects the bytes that would split a header on the wire.
+func validHeaderValue(value string) bool {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if (c < 0x20 && c != '\t') || c == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // parseAllowlist accepts both repeated form values (checkboxes) and one

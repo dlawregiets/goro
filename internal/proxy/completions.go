@@ -208,6 +208,11 @@ func (p *Proxy) openUpstream(ctx context.Context, provider storage.Provider, bod
 	if err != nil {
 		return nil, err
 	}
+	// Extra headers go first so a stored name cannot override the content type
+	// or the key.
+	for name, value := range provider.ExtraHeaders {
+		req.Header.Set(name, value)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+string(apiKey))
 	if provider.OpenCodeSession {

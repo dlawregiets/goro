@@ -151,6 +151,9 @@ func TestMigrateAddsReasoningAndDevID(t *testing.T) {
 	if p.DevID != "" {
 		t.Fatalf("migrated provider dev_id = %q, want empty for NULL", p.DevID)
 	}
+	if len(p.ExtraHeaders) != 0 {
+		t.Fatalf("migrated provider headers = %v, want none", p.ExtraHeaders)
+	}
 
 	models, err := db.ListModels(false)
 	if err != nil {
