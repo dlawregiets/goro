@@ -54,7 +54,9 @@ a { color:var(--acc2); }
 header.bar { display:flex; align-items:center; gap:14px; padding:9px 16px;
   border-bottom:1px solid var(--line); background:var(--panel3);
   position:sticky; top:0; z-index:20; }
-header.bar .brand { color:var(--acc); font-weight:700; letter-spacing:.16em; font-size:13px; }
+header.bar .brand { display:flex; align-items:center; gap:7px; color:var(--acc); font-weight:700;
+  letter-spacing:.16em; font-size:13px; }
+header.bar .brand img { display:block; width:20px; height:20px; }
 nav { display:flex; gap:2px; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
 nav::-webkit-scrollbar { display:none; }
 nav a { color:var(--dim); text-decoration:none; padding:6px 10px; border-radius:3px;
@@ -174,7 +176,7 @@ label.check { padding:2px 0; cursor:pointer; }
 </head>
 <body>
 <header class="bar">
-  <span class="brand">GORO</span>
+  <span class="brand"><img src="/static/favicon.svg" alt="" width="20" height="20">GORO</span>
   <nav>
     <a href="/" {{if eq .Active "dashboard"}}class="active"{{end}}>dashboard</a>
     <a href="/keys" {{if eq .Active "keys"}}class="active"{{end}}>api keys</a>

@@ -16,8 +16,9 @@ body { margin:0; background:var(--bg); color:var(--fg); font:13.5px/1.55 var(--m
   -webkit-font-smoothing:antialiased; }
 main { max-width:360px; margin:14vh auto; background:var(--panel); border:1px solid var(--line);
   border-radius:4px; padding:20px; }
-h1 { font-size:13px; letter-spacing:.18em; text-transform:uppercase; color:var(--acc);
-  margin:0 0 18px; }
+h1 { display:flex; align-items:center; gap:8px; font-size:13px; letter-spacing:.18em;
+  text-transform:uppercase; color:var(--acc); margin:0 0 18px; }
+h1 img { display:block; width:20px; height:20px; }
 label { display:block; font-size:10.5px; letter-spacing:.09em; text-transform:uppercase;
   color:var(--dim); margin:12px 0 3px; }
 input { width:100%; padding:8px 9px; border:1px solid var(--line); border-radius:3px;
@@ -35,7 +36,7 @@ button:hover { background:#17304f; }
 </head>
 <body>
 <main>
-  <h1>Goro</h1>
+  <h1><img src="/static/favicon.svg" alt="" width="20" height="20">Goro</h1>
   <form method="post" action="/login">
     <label for="username">Username</label>
     <input id="username" name="username" autocomplete="username" autofocus required>
