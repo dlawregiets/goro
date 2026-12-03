@@ -107,6 +107,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("GET /admin/providers", a.requireAdmin(http.HandlerFunc(a.providersPage)))
 	mux.Handle("POST /admin/providers", a.requireAdmin(http.HandlerFunc(a.createProvider)))
 	mux.Handle("GET /admin/providers/{id}/edit", a.requireAdmin(http.HandlerFunc(a.editProviderPage)))
+	mux.Handle("GET /admin/providers/{id}", a.requireAdmin(http.HandlerFunc(a.providerPage)))
 	mux.Handle("POST /admin/providers/{id}", a.requireAdmin(http.HandlerFunc(a.updateProvider)))
 	mux.Handle("POST /admin/providers/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteProvider)))
 	mux.Handle("GET /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.providerModelsPage)))

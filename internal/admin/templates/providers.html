@@ -43,29 +43,18 @@
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Name</th><th>Slug</th><th class="hide-sm">Base URL</th><th>Kind</th><th>Models</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Slug</th><th class="hide-sm">Base URL</th><th>Kind</th><th>Models</th></tr></thead>
   <tbody>
   {{range .Data.Providers}}
     <tr>
-      <td>{{.Name}}</td>
+      <td><a href="/admin/providers/{{.ID}}">{{.Name}}</a></td>
       <td><code>{{.Slug}}</code></td>
       <td class="muted hide-sm">{{.BaseURL}}</td>
       <td>{{.Kind}}</td>
       <td>{{.Models}}</td>
-      <td>
-        <div class="actions">
-          <a href="/admin/providers/{{.ID}}/models">Models</a>
-          <a href="/admin/providers/{{.ID}}/edit">Edit</a>
-          <form class="inline" method="post" action="/admin/providers/{{.ID}}/delete"
-                onsubmit="return confirm('Delete {{.Name}}? Its exposed models and their price history go too.')">
-            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-            <button class="danger" type="submit">Delete</button>
-          </form>
-        </div>
-      </td>
     </tr>
   {{else}}
-    <tr><td colspan="6" class="empty">No providers yet — add your first one above, for example <code>openrouter</code> with base URL <code>https://openrouter.ai/api/v1</code>.</td></tr>
+    <tr><td colspan="5" class="empty">No providers yet — add your first one above, for example <code>openrouter</code> with base URL <code>https://openrouter.ai/api/v1</code>.</td></tr>
   {{end}}
   </tbody>
 </table>

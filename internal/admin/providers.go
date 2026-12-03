@@ -27,6 +27,13 @@ type providerRow struct {
 	Models int
 }
 
+// providerData is the read-only provider page payload.
+type providerData struct {
+	storage.Provider
+	Models []storage.Model
+	KeySet bool
+}
+
 // modelsData is the per-provider model page payload.
 type modelsData struct {
 	Provider    storage.Provider
@@ -122,6 +129,42 @@ func validateProvider(name, slug, baseURL, kind string, httpsOnly bool) string {
 		return "Kind must be openai or openrouter."
 	}
 	return ""
+}
+
+// providerPage shows one provider and what it exposes, read-only. Editing and
+// model changes stay on their own pages; this one answers "what is configured
+// for this provider?" without opening a form.
+func (a *Admin) providerPage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown provider.")
+		return
+	}
+	provider, err := a.db.ProviderByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown provider.")
+		return
+	}
+	models, err := a.db.ListModels(false)
+	if err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot list models.")
+		return
+	}
+	data := providerData{Provider: provider, KeySet: len(provider.APIKeyEnc) > 0}
+	for _, m := range models {
+		if m.ProviderID == provider.ID {
+			data.Models = append(data.Models, m)
+		}
+	}
+
+	user, _ := userFrom(r)
+	a.render(w, http.StatusOK, "provider.html", viewData{
+		User:   user,
+		CSRF:   a.csrfToken(sessionToken(r)),
+		Active: "providers",
+		Flash:  a.flash(r),
+		Data:   data,
+	})
 }
 
 // editProviderPage renders the edit form for one provider.

@@ -1,0 +1,51 @@
+{{define "provider.html"}}{{template "header" .}}
+<p class="muted"><a href="/admin/providers">&larr; Providers</a></p>
+<h1>{{.Data.Name}}</h1>
+<p class="lede"><code>{{.Data.Slug}}</code> · {{.Data.Kind}}</p>
+
+<div class="stat">
+  <div><span>Base URL</span>{{.Data.BaseURL}}</div>
+  <div><span>Kind</span>{{.Data.Kind}}</div>
+  <div><span>API key</span>{{if .Data.KeySet}}set{{else}}missing{{end}}</div>
+  <div><span>Session header</span>{{if .Data.OpenCodeSession}}OpenCode{{else}}—{{end}}</div>
+  <div><span>models.dev</span>{{if .Data.DevID}}{{.Data.DevID}}{{else}}not linked{{end}}</div>
+  <div><span>Exposed models</span>{{len .Data.Models}}</div>
+</div>
+
+<div class="row">
+  <a class="btn" href="/admin/providers/{{.Data.ID}}/models">manage models</a>
+  <a class="btn" href="/admin/providers/{{.Data.ID}}/edit">edit</a>
+  <form class="inline" method="post" action="/admin/providers/{{.Data.ID}}/delete"
+        onsubmit="return confirm('Delete {{.Data.Name}}? Its exposed models and their price history go too.')">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="danger" type="submit">delete</button>
+  </form>
+</div>
+
+<h2>Exposed models</h2>
+<div class="mlist">
+{{range .Data.Models}}
+  <details>
+    <summary><code>{{.Alias}}</code> <span class="muted">{{.UpstreamID}}</span> {{if .Enabled}}<span class="ok">enabled</span>{{else}}<span class="muted">disabled</span>{{end}}</summary>
+    <div class="mbody">
+      <div class="stat">
+        <div><span>Context</span>{{.ContextLength}}</div>
+        <div><span>Output cap</span>{{.MaxOutputTokens}}</div>
+        <div><span>Reasoning</span>{{if .Reasoning}}reasoning{{with .ReasoningEffort}} ({{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}){{end}}{{else}}—{{end}}</div>
+      </div>
+      <div>
+        <label>Upstream providers</label>
+        {{if .Allowlist}}{{range .Allowlist}}<code>{{.}}</code> {{end}}{{else}}<span class="muted">any</span>{{end}}
+      </div>
+      <div>
+        <label>Extra headers</label>
+        {{if .ExtraHeaders}}{{range $name, $value := .ExtraHeaders}}<code>{{$name}}: {{$value}}</code> {{end}}{{else}}<span class="muted">none</span>{{end}}
+      </div>
+      <p class="muted hint">Change any of this under <a href="/admin/providers/{{$.Data.ID}}/models">manage models</a>.</p>
+    </div>
+  </details>
+{{else}}
+  <p class="empty">Nothing exposed yet — <a href="/admin/providers/{{.Data.ID}}/models">pick models</a> from this provider.</p>
+{{end}}
+</div>
+{{template "footer" .}}{{end}}

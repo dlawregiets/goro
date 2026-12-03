@@ -591,6 +591,7 @@ func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 
 	gets := []string{
 		"/admin/providers",
+		"/admin/providers/" + itoa(p.ID),
 		"/admin/providers/" + itoa(p.ID) + "/models",
 	}
 	for _, path := range gets {
@@ -1479,5 +1480,63 @@ func TestExposeModelWithHeaders(t *testing.T) {
 	}
 	if n := strings.Count(page, `name="header_name"`); n < 3 {
 		t.Fatalf("header rows = %d, want one on each expose form", n)
+	}
+}
+
+// TestProviderPageShowsConfiguration covers the read-only provider page: what
+// is configured, what it exposes, and where to change either.
+func TestProviderPageShowsConfiguration(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"Gateway"}, "slug": {"gateway"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-gw"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+	m, err := f.db.CreateModel(p.ID, "gw-model", "gateway/model", []string{"deepinfra"})
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SetModelReasoning(m.ID, true, []string{"low", "high"}); err != nil {
+		t.Fatalf("SetModelReasoning: %v", err)
+	}
+	if err := f.db.SetModelExtraHeaders(m.ID, map[string]string{"x-cmd-zdr": "1"}); err != nil {
+		t.Fatalf("SetModelExtraHeaders: %v", err)
+	}
+
+	view := "/admin/providers/" + itoa(p.ID)
+	page := f.body(t, f.get(t, view, session))
+	for _, want := range []string{
+		"Gateway", "gateway", upstream.URL, "API key</span>set",
+		"gateway/model", "reasoning (low, high)", "x-cmd-zdr: 1", "deepinfra",
+		"/admin/providers/" + itoa(p.ID) + "/models", "/admin/providers/" + itoa(p.ID) + "/edit",
+		`action="` + view + `/delete"`, // deleting lives here, behind this page
+		"</html>",                      // the page must render to the end, not stop mid-row
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("provider page lacks %q: %s", want, page)
+		}
+	}
+	// The list entry leads here, so the page is reachable without the URL.
+	list := f.body(t, f.get(t, "/admin/providers", session))
+	if !strings.Contains(list, `href="`+view+`"`) {
+		t.Fatalf("providers list does not link to the provider page: %s", list)
+	}
+	// The list is a way in, not a control panel: edit, models and delete all
+	// live on the provider's own page.
+	for _, unwanted := range []string{"/edit", "/models", "/delete"} {
+		if strings.Contains(list, view+unwanted) {
+			t.Fatalf("providers list still offers %q: %s", unwanted, list)
+		}
+	}
+
+	resp = f.get(t, "/admin/providers/9999", session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown provider status = %d, want 404", resp.StatusCode)
 	}
 }
