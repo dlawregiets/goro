@@ -35,7 +35,10 @@ CREATE TABLE IF NOT EXISTS models (
 	reasoning      INTEGER NOT NULL DEFAULT 0,
 	-- reasoning_effort is a JSON array of level names; NULL when the model
 	-- has no effort levels.
-	reasoning_effort TEXT
+	reasoning_effort TEXT,
+	-- extra_headers is a JSON object of static headers sent on every upstream
+	-- request for this model; NULL when it sets none.
+	extra_headers      TEXT
 );
 
 CREATE TABLE IF NOT EXISTS price_snapshots (

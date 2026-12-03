@@ -390,3 +390,58 @@ func TestSavePricesKnownVsUnknown(t *testing.T) {
 		t.Fatalf("snapshot rows = %d, want 1", rows)
 	}
 }
+
+// TestModelExtraHeaders covers the per-model static header round-trip: a set
+// replaces the previous headers, every read path returns them, and an empty set
+// clears them.
+func TestModelExtraHeaders(t *testing.T) {
+	db := newTestDB(t)
+	p, err := db.CreateProvider(Provider{Name: "Up", Slug: "up", BaseURL: "https://api.example.com",
+		Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := db.CreateModel(p.ID, "up-model", "up/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if m.ExtraHeaders != nil {
+		t.Fatalf("new model headers = %v, want none", m.ExtraHeaders)
+	}
+
+	headers := map[string]string{"x-cmd-zdr": "1", "x-tenant": "acme"}
+	if err := db.SetModelExtraHeaders(m.ID, headers); err != nil {
+		t.Fatalf("SetModelExtraHeaders: %v", err)
+	}
+	byAlias, err := db.ModelByAlias("up/model")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if len(byAlias.ExtraHeaders) != 2 || byAlias.ExtraHeaders["x-tenant"] != "acme" {
+		t.Fatalf("headers = %v, want both stored", byAlias.ExtraHeaders)
+	}
+	byID, err := db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if byID.ExtraHeaders["x-cmd-zdr"] != "1" {
+		t.Fatalf("headers by id = %v, want both stored", byID.ExtraHeaders)
+	}
+	listed, err := db.ListModels(false)
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(listed) != 1 || listed[0].ExtraHeaders["x-cmd-zdr"] != "1" {
+		t.Fatalf("listed headers = %v, want both stored", listed)
+	}
+
+	if err := db.SetModelExtraHeaders(m.ID, nil); err != nil {
+		t.Fatalf("SetModelExtraHeaders clear: %v", err)
+	}
+	if got, _ := db.ModelByID(m.ID); len(got.ExtraHeaders) != 0 {
+		t.Fatalf("headers after clear = %v, want none", got.ExtraHeaders)
+	}
+	if err := db.SetModelExtraHeaders(9999, headers); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetModelExtraHeaders missing: err = %v, want ErrNotFound", err)
+	}
+}

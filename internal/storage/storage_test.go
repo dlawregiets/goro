@@ -162,6 +162,9 @@ func TestMigrateAddsReasoningAndDevID(t *testing.T) {
 	if len(models) != 1 || models[0].Reasoning || models[0].ReasoningEffort != nil {
 		t.Fatalf("models = %+v, want reasoning off with no effort levels", models)
 	}
+	if models[0].ExtraHeaders != nil {
+		t.Fatalf("migrated model headers = %v, want none", models[0].ExtraHeaders)
+	}
 }
 
 // TestMigrateKeepsLegacyZeroPricesUnknown covers the upgrade of a database

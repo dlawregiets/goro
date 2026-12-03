@@ -203,6 +203,15 @@ label.check { padding:2px 0; cursor:pointer; }
 
 {{define "footer"}}
 </main>
+<template id="header-row">
+  <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
+</template>
+<script>
+// Add a blank header row to the form the button sits in; rows submit with it.
+function addHeaderRow(button) {
+  button.closest('form').querySelector('.header-rows').append(document.getElementById('header-row').content.cloneNode(true));
+}
+</script>
 </body>
 </html>
 {{end}}

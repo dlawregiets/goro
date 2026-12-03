@@ -111,6 +111,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("GET /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.providerModelsPage)))
 	mux.Handle("POST /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.createModel)))
 	mux.Handle("POST /admin/models/{id}/allowlist", a.requireAdmin(http.HandlerFunc(a.setModelAllowlist)))
+	mux.Handle("POST /admin/models/{id}/headers", a.requireAdmin(http.HandlerFunc(a.setModelExtraHeaders)))
 	mux.Handle("POST /admin/models/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleModel)))
 	mux.Handle("POST /admin/models/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteModel)))
 	return mux
@@ -339,6 +340,7 @@ var flashes = map[string]string{
 	"model-toggled":    "Model updated.",
 	"model-deleted":    "Model removed.",
 	"allowlist-saved":  "Provider allowlist saved.",
+	"headers-saved":    "Model headers saved.",
 	"user-added":       "User added.",
 	"user-deleted":     "User deleted.",
 	"models-saved":     "Model access saved.",

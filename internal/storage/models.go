@@ -43,6 +43,10 @@ type Model struct {
 	// ReasoningEffort lists the effort level names the model accepts, nil when
 	// it has none.
 	ReasoningEffort []string
+
+	// ExtraHeaders are static headers sent on every upstream request for this
+	// model, on top of its provider's. The model's value wins on a shared name.
+	ExtraHeaders map[string]string
 }
 
 // CreateModel exposes an upstream model under a client-facing alias.
@@ -67,19 +71,19 @@ func (db *DB) CreateModel(providerID int64, upstreamID, alias string, allowlist 
 // ModelByAlias resolves a client-facing alias.
 func (db *DB) ModelByAlias(alias string) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort FROM models WHERE alias = ?`,
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers FROM models WHERE alias = ?`,
 		alias))
 }
 
 // ModelByID looks a model up by id.
 func (db *DB) ModelByID(id int64) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort FROM models WHERE id = ?`, id))
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers FROM models WHERE id = ?`, id))
 }
 
 // ListModels returns all models, or only enabled ones.
 func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
-	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort FROM models`
+	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers FROM models`
 	if enabledOnly {
 		query += ` WHERE enabled = 1`
 	}
@@ -160,6 +164,19 @@ func (db *DB) SetModelAllowlist(id int64, allowlist []string) error {
 	return requireAffected(res)
 }
 
+// SetModelExtraHeaders replaces the static headers sent for this model.
+func (db *DB) SetModelExtraHeaders(id int64, headers map[string]string) error {
+	encoded, err := extraHeaders(headers)
+	if err != nil {
+		return err
+	}
+	res, err := db.sql.Exec(`UPDATE models SET extra_headers = ? WHERE id = ?`, encoded, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
 // DeleteModel removes an alias.
 func (db *DB) DeleteModel(id int64) error {
 	res, err := db.sql.Exec(`DELETE FROM models WHERE id = ?`, id)
@@ -234,10 +251,11 @@ func scanModel(s rowScanner) (Model, error) {
 		m         Model
 		allowlist sql.NullString
 		effort    sql.NullString
+		headers   sql.NullString
 		reasoning int
 	)
 	err := s.Scan(&m.ID, &m.ProviderID, &m.UpstreamID, &m.Alias, &m.Enabled, &allowlist,
-		&m.ContextLength, &m.MaxOutputTokens, &reasoning, &effort)
+		&m.ContextLength, &m.MaxOutputTokens, &reasoning, &effort, &headers)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Model{}, ErrNotFound
 	}
@@ -254,6 +272,9 @@ func scanModel(s rowScanner) (Model, error) {
 		if err := json.Unmarshal([]byte(effort.String), &m.ReasoningEffort); err != nil {
 			return Model{}, fmt.Errorf("decode reasoning effort: %w", err)
 		}
+	}
+	if m.ExtraHeaders, err = decodeExtraHeaders(headers); err != nil {
+		return Model{}, err
 	}
 	return m, nil
 }

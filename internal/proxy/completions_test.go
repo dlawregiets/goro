@@ -717,3 +717,44 @@ func TestProviderExtraHeaders(t *testing.T) {
 		t.Fatalf("plain provider received x-cmd-zdr = %q", got)
 	}
 }
+
+// TestModelExtraHeaders covers static headers configured on a model: they reach
+// the upstream, the provider's headers still go, and a shared name takes the
+// model's value.
+func TestModelExtraHeaders(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	sealed, err := f.p.cipher.Seal([]byte("sk-hdr"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Hdr", Slug: "hdr", BaseURL: u.URL,
+		Kind: "openai", APIKeyEnc: sealed,
+		ExtraHeaders: map[string]string{"x-cmd-zdr": "1", "x-tenant": "provider"}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "m", "hdr/m", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SetModelExtraHeaders(m.ID, map[string]string{"x-model": "yes", "x-tenant": "model"}); err != nil {
+		t.Fatalf("SetModelExtraHeaders: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", `{"model":"hdr/m","messages":[]}`)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+	for name, want := range map[string]string{
+		"X-Model": "yes", "X-Cmd-Zdr": "1", "X-Tenant": "model",
+	} {
+		if got := u.gotHeader(name); got != want {
+			t.Fatalf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if got := u.gotAuth; got != "Bearer sk-hdr" {
+		t.Fatalf("authorization = %q, want the provider key", got)
+	}
+}

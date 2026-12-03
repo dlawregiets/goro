@@ -183,7 +183,7 @@ func (p *Proxy) forward(ctx context.Context, model storage.Model, provider stora
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
 
-	resp, err := p.openUpstream(ctx, provider, body)
+	resp, err := p.openUpstream(ctx, model, provider, body)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -198,7 +198,7 @@ func (p *Proxy) forward(ctx context.Context, model storage.Model, provider stora
 
 // openUpstream sends the request and returns the open response for the caller
 // to read or stream.
-func (p *Proxy) openUpstream(ctx context.Context, provider storage.Provider, body []byte) (*http.Response, error) {
+func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider storage.Provider, body []byte) (*http.Response, error) {
 	apiKey, err := p.cipher.Open(provider.APIKeyEnc)
 	if err != nil {
 		return nil, err
@@ -209,8 +209,12 @@ func (p *Proxy) openUpstream(ctx context.Context, provider storage.Provider, bod
 		return nil, err
 	}
 	// Extra headers go first so a stored name cannot override the content type
-	// or the key.
+	// or the key. The model's headers go after the provider's, so a model can
+	// narrow a provider-wide header.
 	for name, value := range provider.ExtraHeaders {
+		req.Header.Set(name, value)
+	}
+	for name, value := range model.ExtraHeaders {
 		req.Header.Set(name, value)
 	}
 	req.Header.Set("Content-Type", "application/json")

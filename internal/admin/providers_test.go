@@ -1315,3 +1315,76 @@ func TestParseExtraHeaders(t *testing.T) {
 		t.Fatal("mismatched row arrays accepted")
 	}
 }
+
+// TestModelExtraHeaders covers a model's own static headers: the row's form
+// saves them, the page shows them back, Goro's own headers are refused, and
+// removing every row clears them.
+func TestModelExtraHeaders(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Gateway", Slug: "gateway",
+		BaseURL: upstream.URL, Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "gw-model", "gateway/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
+	if !strings.Contains(page, "/admin/models/"+itoa(m.ID)+"/headers") {
+		t.Fatalf("models page does not offer the headers form: %s", page)
+	}
+
+	resp := f.post(t, "/admin/models/"+itoa(m.ID)+"/headers", url.Values{
+		"csrf_token":   {token},
+		"header_name":  {"x-cmd-zdr", "x-tenant", ""},
+		"header_value": {"1", "acme", ""},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("headers status = %d, want 303", resp.StatusCode)
+	}
+	got, err := f.db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if len(got.ExtraHeaders) != 2 || got.ExtraHeaders["x-cmd-zdr"] != "1" || got.ExtraHeaders["x-tenant"] != "acme" {
+		t.Fatalf("headers = %v, want both saved", got.ExtraHeaders)
+	}
+
+	page = f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
+	for _, want := range []string{`name="header_name" value="x-cmd-zdr"`, `name="header_value" value="acme"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page does not show %s: %s", want, page)
+		}
+	}
+
+	// Goro sets these itself, so a model must not replace them.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/headers", url.Values{
+		"csrf_token":   {token},
+		"header_name":  {"authorization"},
+		"header_value": {"Bearer sk-other"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("reserved header status = %d, want 400", resp.StatusCode)
+	}
+	if got, _ := f.db.ModelByID(m.ID); len(got.ExtraHeaders) != 2 {
+		t.Fatalf("rejected save changed headers: %v", got.ExtraHeaders)
+	}
+
+	// Removing every row clears them.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/headers", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("clear status = %d, want 303", resp.StatusCode)
+	}
+	if got, _ := f.db.ModelByID(m.ID); len(got.ExtraHeaders) != 0 {
+		t.Fatalf("headers after clearing = %v, want none", got.ExtraHeaders)
+	}
+}

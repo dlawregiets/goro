@@ -228,6 +228,35 @@ func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "allowlist-saved"), http.StatusSeeOther)
 }
 
+// setModelExtraHeaders replaces an exposed model's static upstream headers.
+// They are sent on top of the provider's, so a model can narrow one.
+func (a *Admin) setModelExtraHeaders(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	model, err := a.db.ModelByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"])
+	if msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+	if err := a.db.SetModelExtraHeaders(id, headers); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the headers.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "headers-saved"), http.StatusSeeOther)
+}
+
 // wantsOpenCodeSession reports whether the form asked for the OpenCode header.
 func wantsOpenCodeSession(r *http.Request) bool {
 	return r.PostFormValue("opencode_session") != ""
