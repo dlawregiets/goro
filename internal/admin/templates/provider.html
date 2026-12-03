@@ -22,6 +22,42 @@
   </form>
 </div>
 
+<h2>Usage, last {{.Data.Usage.Days}} days</h2>
+{{if .Data.Usage.Totals.Requests}}
+<div class="stat">
+  <div><span>Requests</span><strong>{{abbr .Data.Usage.Totals.Requests}}</strong></div>
+  <div><span>Tokens</span><strong>{{abbr .Data.Usage.Totals.Tokens}}</strong></div>
+  <div><span>Cost</span><strong>{{if .Data.Usage.Totals.Cost}}${{printf "%.4f" .Data.Usage.Totals.Cost}}{{else}}—{{end}}</strong></div>
+</div>
+
+<h2>Requests per day</h2>
+<div class="card chart">{{.Data.Usage.Requests}}</div>
+
+<h2>Tokens per day</h2>
+<div class="card chart">{{.Data.Usage.Tokens}}</div>
+
+<h2>Cost per day</h2>
+<div class="card chart">{{.Data.Usage.Cost}}</div>
+
+<h2>Tokens by model</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Model</th><th>Requests</th><th>tokens in (incl. cache) / out / cache</th></tr></thead>
+  <tbody>
+  {{range .Data.Usage.ByModel}}
+    <tr>
+      <td><code>{{.Alias}}</code></td>
+      <td class="num">{{abbr .Requests}}</td>
+      <td class="num">{{abbr .TokensIn}} / {{abbr .TokensOut}} / {{abbr .TokensCacheRead}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="muted">No traffic to this provider in the last {{.Data.Usage.Days}} days.</p>
+{{end}}
+
 <h2>Exposed models</h2>
 <div class="mlist">
 {{range .Data.Models}}

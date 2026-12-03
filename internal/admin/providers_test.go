@@ -1508,18 +1508,40 @@ func TestProviderPageShowsConfiguration(t *testing.T) {
 		t.Fatalf("SetModelExtraHeaders: %v", err)
 	}
 
+	// Traffic for this provider shows on its page; another provider's does not.
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	cost := 0.25
+	f.seedRequests(t, admin, m, 4, &cost)
+	other, err := f.db.CreateProvider(storage.Provider{Name: "Elsewhere", Slug: "elsewhere",
+		BaseURL: upstream.URL, Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	elsewhere, err := f.db.CreateModel(other.ID, "elsewhere-model", "elsewhere/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	f.seedRequests(t, admin, elsewhere, 7, nil)
+
 	view := "/admin/providers/" + itoa(p.ID)
 	page := f.body(t, f.get(t, view, session))
 	for _, want := range []string{
 		"Gateway", "gateway", upstream.URL, "API key</span>set",
 		"gateway/model", "reasoning (low, high)", "x-cmd-zdr: 1", "deepinfra",
 		"/admin/providers/" + itoa(p.ID) + "/models", "/admin/providers/" + itoa(p.ID) + "/edit",
-		`action="` + view + `/delete"`, // deleting lives here, behind this page
-		"</html>",                      // the page must render to the end, not stop mid-row
+		`action="` + view + `/delete"`,                      // deleting lives here, behind this page
+		"<svg", "Tokens by model", "40 / 20 / 8", "$1.0000", // this provider's traffic only
+		"</html>", // the page must render to the end, not stop mid-row
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("provider page lacks %q: %s", want, page)
 		}
+	}
+	if strings.Contains(page, "elsewhere/model") {
+		t.Fatalf("provider page shows another provider's traffic: %s", page)
 	}
 	// The list entry leads here, so the page is reachable without the URL.
 	list := f.body(t, f.get(t, "/admin/providers", session))

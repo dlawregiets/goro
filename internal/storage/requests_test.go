@@ -221,3 +221,65 @@ func TestModelUsage(t *testing.T) {
 		t.Fatalf("alice's rows = %+v, want only %s", mine, cheap.Alias)
 	}
 }
+
+// TestUsageForProvider covers the provider dashboards: one provider's models
+// are counted, another provider's rows stay out.
+func TestUsageForProvider(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	first, err := db.CreateProvider(Provider{Name: "First", Slug: "first", BaseURL: "http://x",
+		Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	second, err := db.CreateProvider(Provider{Name: "Second", Slug: "second", BaseURL: "http://y",
+		Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	mine, err := db.CreateModel(first.ID, "mine", "first/mine", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	theirs, err := db.CreateModel(second.ID, "theirs", "second/theirs", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	now := time.Now().UTC()
+	cost := 0.5
+	rows := []Request{
+		{TS: now, UserID: u.ID, ModelID: mine.ID, Alias: mine.Alias, TokensIn: 10, TokensOut: 1, Cost: &cost, Status: 200},
+		{TS: now, UserID: u.ID, ModelID: theirs.ID, Alias: theirs.Alias, TokensIn: 100, TokensOut: 50, Status: 200},
+	}
+	for _, r := range rows {
+		if err := db.InsertRequest(r); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	days, err := db.DailyUsageForProvider(first.ID, 3)
+	if err != nil {
+		t.Fatalf("DailyUsageForProvider: %v", err)
+	}
+	today := days[len(days)-1]
+	if today.Requests != 1 || today.TokensIn != 10 || today.TokensOut != 1 || today.Cost != 0.5 {
+		t.Fatalf("today = %+v, want only the first provider's request", today)
+	}
+
+	byModel, err := db.ModelUsageForProvider(first.ID, 14)
+	if err != nil {
+		t.Fatalf("ModelUsageForProvider: %v", err)
+	}
+	if len(byModel) != 1 || byModel[0].Alias != mine.Alias || byModel[0].TokensIn != 10 {
+		t.Fatalf("byModel = %+v, want only %s", byModel, mine.Alias)
+	}
+
+	none, err := db.ModelUsageForProvider(9999, 14)
+	if err != nil {
+		t.Fatalf("ModelUsageForProvider empty: %v", err)
+	}
+	if len(none) != 0 {
+		t.Fatalf("unknown provider rows = %+v, want none", none)
+	}
+}

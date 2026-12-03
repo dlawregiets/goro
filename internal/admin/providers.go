@@ -32,6 +32,8 @@ type providerData struct {
 	storage.Provider
 	Models []storage.Model
 	KeySet bool
+	// Usage is this provider's traffic over the dashboard window.
+	Usage dashboardData
 }
 
 // modelsData is the per-provider model page payload.
@@ -156,6 +158,18 @@ func (a *Admin) providerPage(w http.ResponseWriter, r *http.Request) {
 			data.Models = append(data.Models, m)
 		}
 	}
+
+	days, err := a.db.DailyUsageForProvider(provider.ID, usageDays)
+	if err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot load usage.")
+		return
+	}
+	byModel, err := a.db.ModelUsageForProvider(provider.ID, usageDays)
+	if err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot load usage.")
+		return
+	}
+	data.Usage = dashboardFor(days, byModel, false)
 
 	user, _ := userFrom(r)
 	a.render(w, http.StatusOK, "provider.html", viewData{

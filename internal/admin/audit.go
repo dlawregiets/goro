@@ -80,18 +80,17 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r)
 
-	const days = 14
 	scope := user.ID
 	if user.Role == "admin" {
 		scope = 0
 	}
 
-	usage, err := a.db.DailyUsage(scope, days)
+	usage, err := a.db.DailyUsage(scope, usageDays)
 	if err != nil {
 		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load usage."})
 		return
 	}
-	byModel, err := a.db.ModelUsage(scope, days)
+	byModel, err := a.db.ModelUsage(scope, usageDays)
 	if err != nil {
 		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load usage."})
 		return
@@ -101,22 +100,31 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 		User:   user,
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "dashboard",
-		Data: dashboardData{
-			Requests: svgBarChart(usage, "Requests per day", func(d storage.DayUsage) float64 {
-				return float64(d.Requests)
-			}),
-			Tokens: svgBarChart(usage, "Tokens per day", func(d storage.DayUsage) float64 {
-				return float64(d.TokensIn + d.TokensOut)
-			}),
-			Cost: svgBarChart(usage, "Cost per day", func(d storage.DayUsage) float64 {
-				return d.Cost
-			}),
-			Days:    len(usage),
-			Totals:  totals(usage),
-			ByModel: byModel,
-			IsAdmin: user.Role == "admin",
-		},
+		Data:   dashboardFor(usage, byModel, user.Role == "admin"),
 	})
+}
+
+// usageDays is the window every dashboard covers.
+const usageDays = 14
+
+// dashboardFor turns a usage window into the charts and figures both the
+// dashboard and a provider's page show.
+func dashboardFor(days []storage.DayUsage, byModel []storage.ModelUsage, isAdmin bool) dashboardData {
+	return dashboardData{
+		Requests: svgBarChart(days, "Requests per day", func(d storage.DayUsage) float64 {
+			return float64(d.Requests)
+		}),
+		Tokens: svgBarChart(days, "Tokens per day", func(d storage.DayUsage) float64 {
+			return float64(d.TokensIn + d.TokensOut)
+		}),
+		Cost: svgBarChart(days, "Cost per day", func(d storage.DayUsage) float64 {
+			return d.Cost
+		}),
+		Days:    len(days),
+		Totals:  totals(days),
+		ByModel: byModel,
+		IsAdmin: isAdmin,
+	}
 }
 
 // dashboardData is the dashboard payload.

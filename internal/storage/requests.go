@@ -93,17 +93,34 @@ type ModelUsage struct {
 // ModelUsage returns per-alias totals for the last days days, biggest first.
 // userID 0 means every user.
 func (db *DB) ModelUsage(userID int64, days int) ([]ModelUsage, error) {
+	return db.modelUsage(userID, 0, days)
+}
+
+// ModelUsageForProvider returns per-alias totals for one provider's models.
+func (db *DB) ModelUsageForProvider(providerID int64, days int) ([]ModelUsage, error) {
+	return db.modelUsage(0, providerID, days)
+}
+
+func (db *DB) modelUsage(userID, providerID int64, days int) ([]ModelUsage, error) {
 	start := time.Now().UTC().AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
 
-	query := `SELECT alias, COUNT(*), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0),
+	query := `SELECT requests.alias, COUNT(*), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0),
 		COALESCE(SUM(tokens_cache_read), 0)
-		FROM requests WHERE ts >= ?`
+		FROM requests`
+	if providerID != 0 {
+		query += ` JOIN models ON models.id = requests.model_id`
+	}
+	query += ` WHERE ts >= ?`
 	args := []any{formatTime(start)}
 	if userID != 0 {
 		query += ` AND user_id = ?`
 		args = append(args, userID)
 	}
-	query += ` GROUP BY alias ORDER BY SUM(tokens_in + tokens_out) DESC, alias`
+	if providerID != 0 {
+		query += ` AND models.provider_id = ?`
+		args = append(args, providerID)
+	}
+	query += ` GROUP BY requests.alias ORDER BY SUM(tokens_in + tokens_out) DESC, requests.alias`
 
 	rows, err := db.sql.Query(query, args...)
 	if err != nil {
@@ -125,16 +142,33 @@ func (db *DB) ModelUsage(userID int64, days int) ([]ModelUsage, error) {
 // DailyUsage returns per-day totals for the last days days, oldest first, with
 // days that saw no traffic included as zero rows.
 func (db *DB) DailyUsage(userID int64, days int) ([]DayUsage, error) {
+	return db.dailyUsage(userID, 0, days)
+}
+
+// DailyUsageForProvider returns per-day totals for one provider's models.
+func (db *DB) DailyUsageForProvider(providerID int64, days int) ([]DayUsage, error) {
+	return db.dailyUsage(0, providerID, days)
+}
+
+func (db *DB) dailyUsage(userID, providerID int64, days int) ([]DayUsage, error) {
 	now := time.Now().UTC()
 	start := now.AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
 
-	query := `SELECT DATE(ts) AS day, COUNT(*), COALESCE(SUM(tokens_in), 0),
+	query := `SELECT DATE(requests.ts) AS day, COUNT(*), COALESCE(SUM(tokens_in), 0),
 		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(cost), 0)
-		FROM requests WHERE ts >= ?`
+		FROM requests`
+	if providerID != 0 {
+		query += ` JOIN models ON models.id = requests.model_id`
+	}
+	query += ` WHERE ts >= ?`
 	args := []any{formatTime(start)}
 	if userID != 0 {
 		query += ` AND user_id = ?`
 		args = append(args, userID)
+	}
+	if providerID != 0 {
+		query += ` AND models.provider_id = ?`
+		args = append(args, providerID)
 	}
 	query += ` GROUP BY day`
 
