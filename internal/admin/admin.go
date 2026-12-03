@@ -2,6 +2,7 @@
 package admin
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
@@ -217,14 +218,19 @@ type viewData struct {
 	Data     any
 }
 
-// render executes a page template with the shared layout data.
+// render executes a page template with the shared layout data. The page is
+// built in memory first: a template error part way through would otherwise send
+// a truncated page with a 200 and nothing on screen to say it failed.
 func (a *Admin) render(w http.ResponseWriter, status int, name string, data viewData) {
+	var page bytes.Buffer
+	if err := a.templates.ExecuteTemplate(&page, name, data); err != nil {
+		log.Printf("goro: render %s: %v", name, err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := a.templates.ExecuteTemplate(w, name, data); err != nil {
-		// Headers are already written; the log is the only trace left.
-		log.Printf("goro: render %s: %v", name, err)
-	}
+	_, _ = page.WriteTo(w)
 }
 
 // sessionToken extracts the session token from the request cookie.

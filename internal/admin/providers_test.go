@@ -296,7 +296,7 @@ func TestModelsPageShowsCatalogAndEndpoints(t *testing.T) {
 		"0.6", "2.2", // pricing per million tokens
 		"200000", "131072", // context and output cap
 		"reasoning (low, medium, high)",
-		"reasoning</td>", // a toggle-only model still says it reasons
+		"<span>Reasoning</span>reasoning</div>", // a toggle-only model still says it reasons
 		`value="openrouter/glm-4.6"`,
 	} {
 		if !strings.Contains(page, want) {
@@ -1386,5 +1386,39 @@ func TestModelExtraHeaders(t *testing.T) {
 	}
 	if got, _ := f.db.ModelByID(m.ID); len(got.ExtraHeaders) != 0 {
 		t.Fatalf("headers after clearing = %v, want none", got.ExtraHeaders)
+	}
+}
+
+// TestModelsPageRendersWholePageWithReasoning guards the page as a whole: a
+// template error inside one row stops rendering there, which once hid every
+// later model and the entire upstream list from a real page.
+func TestModelsPageRendersWholePageWithReasoning(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, _ := setupProviders(t, f, upstream)
+
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Own", Slug: "own",
+		BaseURL: upstream.URL, Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	first, err := f.db.CreateModel(p.ID, "one", "own/one", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SetModelReasoning(first.ID, true, []string{"low", "high"}); err != nil {
+		t.Fatalf("SetModelReasoning: %v", err)
+	}
+	if _, err := f.db.CreateModel(p.ID, "two", "own/two", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
+	for _, want := range []string{
+		"own/one", "own/two", "reasoning (low, high)", "<h2>Available upstream</h2>", "</html>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page lacks %q: %s", want, page)
+		}
 	}
 }

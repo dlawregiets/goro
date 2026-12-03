@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"html/template"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -137,5 +138,27 @@ func TestBootstrapGeneratedPasswordLog(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "first-start admin password:") {
 		t.Fatalf("generated password not logged: %q", buf.String())
+	}
+}
+
+// TestRenderFailureIsLoud covers a template that errors part way through: the
+// page must not go out truncated with a 200, which hides the fault from both the
+// reader and the response status.
+func TestRenderFailureIsLoud(t *testing.T) {
+	f := newFixture(t)
+	f.admin.templates = template.Must(template.New("broken").Parse(`{{.Data.Missing.Field}}`))
+	logged := captureLog(t)
+
+	rec := httptest.NewRecorder()
+	f.admin.render(rec, http.StatusOK, "broken", viewData{})
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "{{") || rec.Body.Len() == 0 {
+		t.Fatalf("body = %q, want the short error, not a partial page", rec.Body.String())
+	}
+	if !strings.Contains(logged.String(), "render broken") {
+		t.Fatalf("log = %q, want the template error", logged.String())
 	}
 }

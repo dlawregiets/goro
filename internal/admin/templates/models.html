@@ -6,42 +6,43 @@
 {{if .Data.Notice}}<p class="muted">{{.Data.Notice}}</p>{{end}}
 
 <h2>Exposed to clients</h2>
-<div class="table-wrap">
-<table>
-  <thead><tr><th>Alias</th><th>Upstream model</th><th>Providers</th><th>Headers</th><th>Status</th><th></th></tr></thead>
-  <tbody>
-  {{range .Data.Models}}
-    <tr>
-      <td><code>{{.Alias}}</code></td>
-      <td class="muted">{{.UpstreamID}}</td>
-      <td class="muted">
+<div class="mlist">
+{{range .Data.Models}}
+  <details>
+    <summary><code>{{.Alias}}</code> <span class="muted">{{.UpstreamID}}</span> {{if .Enabled}}<span class="ok">enabled</span>{{else}}<span class="muted">disabled</span>{{end}}</summary>
+    <div class="mbody">
+      <div class="stat">
+        <div><span>Context</span>{{.ContextLength}}</div>
+        <div><span>Output cap</span>{{.MaxOutputTokens}}</div>
+        <div><span>Reasoning</span>{{if .Reasoning}}reasoning{{with .ReasoningEffort}} ({{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}){{end}}{{else}}—{{end}}</div>
+      </div>
+      <div>
+        <label>Upstream providers</label>
         {{if eq $.Data.Provider.Kind "openrouter"}}
-        <form method="post" action="/admin/models/{{.ID}}/allowlist">
+        <form class="row" method="post" action="/admin/models/{{.ID}}/allowlist">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <input name="allowlist" type="text" size="22" placeholder="any provider" value="{{range .Allowlist}}{{.}},{{end}}">
           <button class="secondary" type="submit">Set</button>
         </form>
-        <span class="muted">comma-separated provider slugs</span>
-        {{else}}{{if .Allowlist}}{{range .Allowlist}}<code>{{.}}</code> {{end}}{{else}}any{{end}}{{end}}
-      </td>
-      <td class="muted">
-        <details><summary>{{if .ExtraHeaders}}{{len .ExtraHeaders}} set{{else}}none{{end}}</summary>
-          <form method="post" action="/admin/models/{{.ID}}/headers">
-            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-            <div class="header-rows">
-              {{range $name, $value := .ExtraHeaders}}
-              <div class="hrow"><input type="text" name="header_name" value="{{$name}}" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" value="{{$value}}" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
-              {{end}}
-              <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
-            </div>
-            <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
-            <button class="secondary" type="submit">Set</button>
-            <p class="muted hint">Sent on every request for this model, on top of the provider's headers.</p>
-          </form>
-        </details>
-      </td>
-      <td>{{if .Enabled}}<span class="ok">enabled</span>{{else}}<span class="muted">disabled</span>{{end}}</td>
-      <td>
+        <p class="muted hint">Comma-separated provider slugs; blank allows any.</p>
+        {{else}}{{if .Allowlist}}{{range .Allowlist}}<code>{{.}}</code> {{end}}{{else}}<span class="muted">any</span>{{end}}{{end}}
+      </div>
+      <div>
+        <label>Extra headers</label>
+        <form method="post" action="/admin/models/{{.ID}}/headers">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <div class="header-rows">
+            {{range $name, $value := .ExtraHeaders}}
+            <div class="hrow"><input type="text" name="header_name" value="{{$name}}" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" value="{{$value}}" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
+            {{end}}
+            <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
+          </div>
+          <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
+          <button class="secondary" type="submit">Set</button>
+          <p class="muted hint">Sent on every request for this model, on top of the provider's headers.</p>
+        </form>
+      </div>
+      <div class="actions">
         <form class="inline" method="post" action="/admin/models/{{.ID}}/toggle">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="secondary" type="submit">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
@@ -51,56 +52,53 @@
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="danger" type="submit">Remove</button>
         </form>
-      </td>
-    </tr>
-  {{else}}
-    <tr><td colspan="6" class="empty">Nothing exposed yet — pick a model from the list below.</td></tr>
-  {{end}}
-  </tbody>
-</table>
+      </div>
+    </div>
+  </details>
+{{else}}
+  <p class="empty">Nothing exposed yet — pick a model from the list below.</p>
+{{end}}
 </div>
 
 <h2>Available upstream</h2>
-<div class="table-wrap">
-<table>
-  <thead><tr><th>Upstream model</th><th class="hide-sm">Context</th><th class="hide-sm">Output</th><th>In / Out per token</th><th>Reasoning</th><th>Expose as</th></tr></thead>
-  <tbody>
-  {{range .Data.Upstream}}
-    <tr>
-      <td><code>{{.ID}}</code></td>
-      <td class="muted hide-sm">{{.ContextLength}}</td>
-      <td class="muted hide-sm">{{.MaxOutputTokens}}</td>
-      <td class="muted">{{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}}{{if .Prices.CacheRead}} · cache {{mtok .Prices.CacheRead}}{{end}} <span class="muted">per Mtok</span></td>
-      <td class="muted">{{if .Reasoning}}reasoning{{with .Effort}} ({{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}){{end}}{{else}}—{{end}}</td>
-      <td>
-        <form method="post" action="/admin/providers/{{$.Data.Provider.ID}}/models">
-          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <input type="hidden" name="upstream_id" value="{{.ID}}">
-          <div class="row">
-            <input name="alias" type="text" size="28" value="{{$.Data.Provider.Slug}}/{{tail .ID}}">
-            <button type="submit">Expose</button>
-          </div>
-          {{if eq $.Data.Provider.Kind "openrouter"}}
-            {{if eq $.Data.EndpointFor .ID}}
+<div class="mlist">
+{{range .Data.Upstream}}
+  <details>
+    <summary><code>{{.ID}}</code> <span class="muted">{{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}} per Mtok</span></summary>
+    <div class="mbody">
+      <div class="stat">
+        <div><span>Context</span>{{.ContextLength}}</div>
+        <div><span>Output cap</span>{{.MaxOutputTokens}}</div>
+        <div><span>In / Out per Mtok</span>{{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}}</div>
+        <div><span>Cache read</span>{{if .Prices.CacheRead}}{{mtok .Prices.CacheRead}}{{else}}—{{end}}</div>
+        <div><span>Reasoning</span>{{if .Reasoning}}reasoning{{with .Effort}} ({{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}){{end}}{{else}}—{{end}}</div>
+      </div>
+      <form class="row" method="post" action="/admin/providers/{{$.Data.Provider.ID}}/models">
+        <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+        <input type="hidden" name="upstream_id" value="{{.ID}}">
+        <div><label for="alias-{{.ID}}">Expose as</label>
+          <input id="alias-{{.ID}}" name="alias" type="text" size="28" value="{{$.Data.Provider.Slug}}/{{tail .ID}}" required></div>
+        <button type="submit">Expose</button>
+        {{if eq $.Data.Provider.Kind "openrouter"}}
+          {{if eq $.Data.EndpointFor .ID}}
+            <div class="wide">
               {{range $.Data.Endpoints}}
-                <label>
-                  <input type="checkbox" name="allowlist" value="{{.ProviderSlug}}">
+                <label><input type="checkbox" name="allowlist" value="{{.ProviderSlug}}">
                   {{.ProviderName}} <span class="muted">· {{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}} per Mtok{{with tps .Throughput}} · {{.}} tok/s{{end}}</span>
                 </label>
               {{end}}
-              <p class="muted">Checked providers only; unchecked means all providers are allowed.</p>
-            {{else}}
-              <a href="/admin/providers/{{$.Data.Provider.ID}}/models?ep={{.ID}}">Choose providers…</a>
-            {{end}}
+              <p class="muted hint">Checked providers only; unchecked means all providers are allowed.</p>
+            </div>
+          {{else}}
+            <div class="wide"><a href="/admin/providers/{{$.Data.Provider.ID}}/models?ep={{.ID}}">Choose providers…</a></div>
           {{end}}
-        </form>
-      </td>
-    </tr>
-  {{else}}
-    <tr><td colspan="6" class="empty">No models listed for this provider.</td></tr>
-  {{end}}
-  </tbody>
-</table>
+        {{end}}
+      </form>
+    </div>
+  </details>
+{{else}}
+  <p class="empty">No models listed for this provider.</p>
+{{end}}
 </div>
 
 <div class="card">
