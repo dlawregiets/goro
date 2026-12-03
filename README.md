@@ -115,9 +115,10 @@ that provider. Values are literal: nothing generates them per request. Goro's
 own `Authorization`, `Content-Type` and `x-opencode-session` headers cannot be
 overridden there.
 
-An exposed model's **Headers** cell on its provider's page works the same way,
-for a header only that model needs. Model headers go on top of the provider's,
-so a shared name takes the model's value.
+An exposed model's **Extra headers** rows work the same way, for a header only
+that model needs. Set them when you expose the model or later from its row on the
+provider's page. Model headers go on top of the provider's, so a shared name
+takes the model's value.
 
 Sign in as `admin` with that starter password. Goro locks everything except the
 account page until you choose your own password, then lets you through.

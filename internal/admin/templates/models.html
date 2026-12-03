@@ -31,12 +31,7 @@
         <label>Extra headers</label>
         <form method="post" action="/admin/models/{{.ID}}/headers">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <div class="header-rows">
-            {{range $name, $value := .ExtraHeaders}}
-            <div class="hrow"><input type="text" name="header_name" value="{{$name}}" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" value="{{$value}}" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
-            {{end}}
-            <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
-          </div>
+          {{template "header-rows" .ExtraHeaders}}
           <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
           <button class="secondary" type="submit">Set</button>
           <p class="muted hint">Sent on every request for this model, on top of the provider's headers.</p>
@@ -78,6 +73,11 @@
         <input type="hidden" name="upstream_id" value="{{.ID}}">
         <div><label for="alias-{{.ID}}">Expose as</label>
           <input id="alias-{{.ID}}" name="alias" type="text" size="28" value="{{$.Data.Provider.Slug}}/{{tail .ID}}" required></div>
+        <div class="wide">
+          <label>Extra headers</label>
+          {{template "header-rows"}}
+          <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
+        </div>
         <button type="submit">Expose</button>
         {{if eq $.Data.Provider.Kind "openrouter"}}
           {{if eq $.Data.EndpointFor .ID}}
@@ -108,6 +108,11 @@
       <input id="typed_upstream_id" name="upstream_id" type="text" placeholder="z-ai/glm-4.6" required></div>
     <div><label for="typed_alias">Alias</label>
       <input id="typed_alias" name="alias" type="text" placeholder="{{.Data.Provider.Slug}}/model-name" required></div>
+    <div class="wide">
+      <label>Extra headers</label>
+      {{template "header-rows"}}
+      <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
+    </div>
     <button class="secondary" type="submit">Expose</button>
   </form>
 </div>

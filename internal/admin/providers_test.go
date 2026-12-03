@@ -1422,3 +1422,62 @@ func TestModelsPageRendersWholePageWithReasoning(t *testing.T) {
 		}
 	}
 }
+
+// TestExposeModelWithHeaders covers setting a model's headers on the expose
+// form: the rows save with the alias, a reserved name refuses the exposure
+// without creating it, and both expose forms offer the rows.
+func TestExposeModelWithHeaders(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	// The snapshot provider gives the page both expose forms: one per catalog
+	// entry, plus the typed-ID card.
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+	expose := "/admin/providers/" + itoa(p.ID) + "/models"
+
+	resp = f.post(t, expose, url.Values{
+		"csrf_token": {token}, "upstream_id": {"gw-model"}, "alias": {"gateway/model"},
+		"header_name":  {"x-cmd-zdr", "x-tenant", ""},
+		"header_value": {"1", "acme", ""},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expose status = %d, want 303", resp.StatusCode)
+	}
+	got, err := f.db.ModelByAlias("gateway/model")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if len(got.ExtraHeaders) != 2 || got.ExtraHeaders["x-cmd-zdr"] != "1" || got.ExtraHeaders["x-tenant"] != "acme" {
+		t.Fatalf("headers = %v, want both saved with the alias", got.ExtraHeaders)
+	}
+
+	// Goro sets the key itself, so the exposure is refused, not half-saved.
+	resp = f.post(t, expose, url.Values{
+		"csrf_token": {token}, "upstream_id": {"gw-model"}, "alias": {"gateway/other"},
+		"header_name": {"authorization"}, "header_value": {"Bearer sk-other"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("reserved header status = %d, want 400", resp.StatusCode)
+	}
+	if _, err := f.db.ModelByAlias("gateway/other"); err == nil {
+		t.Fatal("refused exposure still created the alias")
+	}
+
+	// Each expose form carries its own rows, so headers need no second step:
+	// two catalog entries and the typed-ID card on this page.
+	page := f.body(t, f.get(t, expose, session))
+	if n := strings.Count(page, `action="`+expose+`"`); n != 3 {
+		t.Fatalf("expose forms = %d, want 3", n)
+	}
+	if n := strings.Count(page, `name="header_name"`); n < 3 {
+		t.Fatalf("header rows = %d, want one on each expose form", n)
+	}
+}

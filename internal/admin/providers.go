@@ -539,10 +539,19 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	allowlist := parseAllowlist(r.PostForm["allowlist"])
+	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"])
+	if msg != "" {
+		a.renderModels(w, http.StatusBadRequest, r, provider, msg, "")
+		return
+	}
 
 	model, err := a.db.CreateModel(provider.ID, upstreamID, alias, allowlist)
 	if err != nil {
 		a.renderModels(w, http.StatusBadRequest, r, provider, saveError(err, "That alias is already in use."), "")
+		return
+	}
+	if err := a.db.SetModelExtraHeaders(model.ID, headers); err != nil {
+		a.renderModels(w, http.StatusInternalServerError, r, provider, "Cannot save the headers.", "")
 		return
 	}
 

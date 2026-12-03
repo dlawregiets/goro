@@ -217,6 +217,15 @@ label.check { padding:2px 0; cursor:pointer; }
 {{if .Flash}}<p class="flash">{{.Flash}}</p>{{end}}
 {{end}}
 
+{{define "header-rows"}}
+<div class="header-rows">
+  {{if .}}{{range $name, $value := .}}
+  <div class="hrow"><input type="text" name="header_name" value="{{$name}}" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" value="{{$value}}" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
+  {{end}}{{end}}
+  <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
+</div>
+{{end}}
+
 {{define "footer"}}
 </main>
 <template id="header-row">

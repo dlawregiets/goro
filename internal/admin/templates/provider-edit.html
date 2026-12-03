@@ -20,13 +20,7 @@
     </div>
     <div class="wide">
       <label>Extra headers</label>
-      <div class="header-rows">
-        {{if .Data.ExtraHeaders}}{{range $name, $value := .Data.ExtraHeaders}}
-        <div class="hrow"><input type="text" name="header_name" value="{{$name}}" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" value="{{$value}}" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
-        {{end}}{{else}}
-        <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
-        {{end}}
-      </div>
+      {{template "header-rows" .Data.ExtraHeaders}}
       <button type="button" onclick="addHeaderRow(this)">add header</button>
       <p class="muted hint">Sent as written on every request to this provider; nothing is generated. Blank rows and Goro's own headers are skipped.</p>
     </div>
