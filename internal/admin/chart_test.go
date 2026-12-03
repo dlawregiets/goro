@@ -159,8 +159,8 @@ func TestShareOf(t *testing.T) {
 }
 
 // TestChartCSSSelectsAndDims pins the stylesheet contract the markup relies on:
-// the share is hidden until its column has focus, and focus fades the other
-// columns.
+// the share is hidden until its column is hovered or focused, and that fades
+// the other columns.
 func TestChartCSSSelectsAndDims(t *testing.T) {
 	page, err := templateFS.ReadFile("templates/layout.html")
 	if err != nil {
@@ -169,12 +169,30 @@ func TestChartCSSSelectsAndDims(t *testing.T) {
 	css := string(page)
 	for _, want := range []string{
 		".chart .share {",
-		".chart .col:focus .share { opacity:1; }",
-		".chart svg:has(.col:focus) .col:not(:focus) { opacity:.3; }",
+		".chart .col:hover .share, .chart .col:focus .share { opacity:1; }",
+		".chart svg:has(.col:is(:hover, :focus)) .col:not(:hover, :focus) { opacity:.3; }",
 		".chart .total {",
 	} {
 		if !strings.Contains(css, want) {
 			t.Fatalf("stylesheet lacks %q", want)
 		}
+	}
+}
+
+// TestSVGBarChartSizesToContent covers the chart's width contract: the natural
+// size comes from the bars, and the card around it shrinks to fit. A 100% width
+// made the chart stretch inside a wide card and look half empty.
+func TestSVGBarChartSizesToContent(t *testing.T) {
+	days := []storage.DayUsage{{Day: "2026-11-25"}, {Day: "2026-11-26"}}
+	svg := string(svgBarChart(days, "Tokens per day", func(storage.DayUsage) float64 { return 0 }))
+
+	if !strings.Contains(svg, `width="72"`) { // 2 bars at 24 + 12 gap
+		t.Fatalf("chart lacks its natural width: %s", svg)
+	}
+	if !strings.Contains(svg, `style="max-width:100%;height:auto"`) {
+		t.Fatalf("chart cannot shrink on a narrow screen: %s", svg)
+	}
+	if strings.Contains(svg, `width="100%"`) {
+		t.Fatalf("chart still stretches to its container: %s", svg)
 	}
 }

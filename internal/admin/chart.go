@@ -41,8 +41,10 @@ func svgBarChart(days []storage.DayUsage, label string, value func(storage.DayUs
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="100%%" height="%d" role="img" aria-label="%s" style="max-width:%dpx">`,
-		width, height, height, template.HTMLEscapeString(label), width)
+	// The width is the chart's natural size, not 100%: the card around it shrinks
+	// to fit, so the bars fill their box instead of half of a wide one.
+	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s" style="max-width:100%%;height:auto">`,
+		width, height, width, height, template.HTMLEscapeString(label))
 	fmt.Fprintf(&b, `<title>%s</title>`, template.HTMLEscapeString(label))
 
 	// The series total sits above the bars; the selected day's share appears
@@ -60,9 +62,9 @@ func svgBarChart(days []storage.DayUsage, label string, value func(storage.DayUs
 		}
 		x := i * (barWidth + gap)
 		y := totalBand + chartHeight - barH
-		// Each column is a focusable group: clicking or tapping it (which focuses
-		// it) selects that day and reveals its share in the header, so touch works
-		// without JavaScript. The value is not drawn on the bar itself.
+		// Each column is a focusable group: hovering, clicking or tapping it
+		// reveals that day's value and share in the header, so touch works without
+		// JavaScript. The value is not drawn on the bar itself.
 		fmt.Fprintf(&b, `<g class="col" tabindex="0"><title>%s: %s</title>`, d.Day, abbr(v))
 		fmt.Fprintf(&b, `<rect class="bar" x="%d" y="%.0f" width="%d" height="%.0f" rx="2"/>`,
 			x, y, barWidth, barH)

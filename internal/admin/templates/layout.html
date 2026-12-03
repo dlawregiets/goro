@@ -143,8 +143,8 @@ button:focus-visible { outline:1px solid var(--acc2); outline-offset:1px; }
 .stat span { display:block; color:var(--dim); font-size:10.5px; letter-spacing:.1em;
   text-transform:uppercase; }
 .stat strong { font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; }
-.chart { padding:8px 10px; }
-.chart svg { display:block; width:100%; height:auto; }
+.chart { padding:8px 10px; width:fit-content; max-width:100%; }
+.chart svg { display:block; max-width:100%; height:auto; }
 .chart .bar { fill:var(--acc); opacity:.85; }
 .chart .bar:hover { opacity:1; }
 .chart .axis { fill:var(--dim); font-size:9px; font-family:var(--mono); }
@@ -158,11 +158,13 @@ button:focus-visible { outline:1px solid var(--acc2); outline-offset:1px; }
   font-variant-numeric:tabular-nums; }
 .chart .share { fill:var(--acc2); font-family:var(--mono); font-size:11px; opacity:0;
   transition:opacity .08s; pointer-events:none; }
-.chart .col:focus .share { opacity:1; }
-/* Clicking a bar selects it, so the rest of that chart fades and the selected
-   day stands out. :has() is the only way CSS can style a parent's other
-   children; without it the readout still works, only the dimming is missing. */
-.chart svg:has(.col:focus) .col:not(:focus) { opacity:.3; }
+/* Hovering or clicking a bar shows that day's value and share; the pointer and
+   the keyboard reach the same readout. */
+.chart .col:hover .share, .chart .col:focus .share { opacity:1; }
+/* The pointed-at or selected bar stands out and the rest of that chart fades.
+   :has() is the only way CSS can style a parent's other children; without it
+   the readout still works, only the dimming is missing. */
+.chart svg:has(.col:is(:hover, :focus)) .col:not(:hover, :focus) { opacity:.3; }
 
 /* Phones: the nav becomes a scrollable strip, forms stack, tables keep their
    actions reachable, and the low-value columns drop out. */
