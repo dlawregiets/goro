@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -202,6 +203,10 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	// browser and land the victim in the attacker's account. Browsers always
 	// send Origin on cross-site posts; refuse the mismatch.
 	if crossSiteLogin(r) {
+		// Logs the pair so a proxy that sends neither Host nor X-Forwarded-Host
+		// as the browser sees them can be spotted in the container log.
+		log.Printf("goro: refused cross-site login: Origin %q, Host %q, X-Forwarded-Host %q",
+			r.Header.Get("Origin"), r.Host, r.Header.Get("X-Forwarded-Host"))
 		a.render(w, http.StatusForbidden, "login.html", viewData{Error: "Cross-site form submissions are not accepted."})
 		return
 	}
@@ -284,7 +289,19 @@ func crossSiteLogin(r *http.Request) bool {
 	if err != nil {
 		return true
 	}
-	return u.Host != r.Host
+	if u.Host == r.Host {
+		return false
+	}
+	// Behind a reverse proxy Host may hold the upstream address instead of the
+	// public one (nginx rewrites it by default). The proxy reports the public
+	// host in X-Forwarded-Host, which a browser cannot set on a cross-site form
+	// post, so trusting it costs nothing against login CSRF.
+	for _, host := range strings.Split(r.Header.Get("X-Forwarded-Host"), ",") {
+		if strings.EqualFold(strings.TrimSpace(host), u.Host) {
+			return false
+		}
+	}
+	return true
 }
 
 // logout ends the session.

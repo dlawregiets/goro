@@ -676,6 +676,50 @@ func TestLoginRejectsCrossSitePOST(t *testing.T) {
 	}
 }
 
+// TestLoginAcceptsProxiedPOST covers Goro behind a TLS-terminating reverse
+// proxy: the browser's Origin carries the public host, while Host may hold the
+// upstream address the proxy connects to (nginx rewrites Host by default). The
+// proxy reports the public host in X-Forwarded-Host, which a cross-site browser
+// form cannot set, so such a login is same-origin, not forged.
+func TestLoginAcceptsProxiedPOST(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+
+	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+	proxied := func(origin, forwardedHost string) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", origin)
+		if forwardedHost != "" {
+			req.Header.Set("X-Forwarded-Host", forwardedHost)
+		}
+		req.Host = "127.0.0.1:8443" // what the proxy puts on the wire
+		resp, err := f.client().Do(req)
+		if err != nil {
+			t.Fatalf("proxied post: %v", err)
+		}
+		return resp
+	}
+
+	resp := proxied("https://goro.example", "goro.example")
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("proxied login: status = %d, want 303; body %s", resp.StatusCode, body)
+	}
+
+	// The forwarded host must not become a bypass: another site's Origin still
+	// has to be refused.
+	f.admin.guard = loginGuard{}
+	forged := proxied("https://evil.example", "goro.example")
+	defer forged.Body.Close()
+	if forged.StatusCode != http.StatusForbidden {
+		t.Fatalf("forged proxied login: status = %d, want 403", forged.StatusCode)
+	}
+}
+
 // TestStaleAuthSessionIsRevoked covers the race finding 3 closes: a password
 // change whose transaction commits between the login's auth lookup and its
 // session insert deletes every session that existed — not the one the login is
