@@ -210,7 +210,7 @@ func TestChatCompletionsForwardsAndAudits(t *testing.T) {
 		t.Fatalf("upstream Authorization = %q, want decrypted key", u.gotAuth)
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestChatCompletionsUnknownAlias(t *testing.T) {
 	if u.callCount != 0 {
 		t.Fatalf("upstream called %d times, want 0", u.callCount)
 	}
-	if requests, _ := f.db.ListRequests(0, 10); len(requests) != 0 {
+	if requests, _ := f.db.ListRequests(0, "", time.Time{}, 0, 10); len(requests) != 0 {
 		t.Fatalf("audit rows = %d, want 0 for an unrouted request", len(requests))
 	}
 }
@@ -337,7 +337,7 @@ func TestChatCompletionsUpstreamError(t *testing.T) {
 	if !bytes.Contains(body, []byte("upstream boom")) {
 		t.Fatalf("body = %s, want upstream error passed through", body)
 	}
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -460,7 +460,7 @@ func TestChatCompletionsWithoutPrices(t *testing.T) {
 		t.Fatalf("status = %d, body = %s; want the upstream answer untouched", resp.StatusCode, body)
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -531,7 +531,7 @@ func TestAuditCostOnlyWhenUsageReported(t *testing.T) {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -574,7 +574,7 @@ func TestStreamWithoutUsageLeavesCostBlank(t *testing.T) {
 	if _, status := f.streamGet(t, streamBody); status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -646,7 +646,7 @@ func TestStreamLatencyIncludesUpstreamWait(t *testing.T) {
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}

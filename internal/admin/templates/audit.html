@@ -1,9 +1,9 @@
 {{define "audit.html"}}{{template "header" .}}
 <h1>Usage</h1>
-<p class="lede">Recent requests{{if eq .User.Role "admin"}} across all users{{end}}, newest first — the last 200 are shown.</p>
+<p class="lede">Recent requests{{if eq .User.Role "admin"}} across all users{{end}}, newest first — {{.Data.PageSize}} per page.</p>
 
-{{if eq .User.Role "admin"}}
 <form class="row" method="get" action="/audit">
+  {{if eq .User.Role "admin"}}
   <div><label for="user">User</label>
     <select id="user" name="user">
       <option value="">All users</option>
@@ -12,9 +12,17 @@
       {{end}}
     </select>
   </div>
+  {{end}}
+  <div><label for="model">Model</label>
+    <select id="model" name="model">
+      <option value="">All models</option>
+      {{range .Data.Models}}
+      <option value="{{.}}" {{if eq $.Data.Model .}}selected{{end}}>{{.}}</option>
+      {{end}}
+    </select>
+  </div>
   <button class="secondary" type="submit">Filter</button>
 </form>
-{{end}}
 
 <div class="table-wrap">
 <table>
@@ -22,7 +30,7 @@
   <tbody>
   {{range .Data.Rows}}
     <tr>
-      <td class="muted">{{.TS.Format "2006-01-02 15:04"}}</td>
+      <td class="muted">{{.TS.Format "2006-01-02 15:04:05"}}</td>
       <td>{{.Username}}</td>
       <td><code>{{.Alias}}</code></td>
       <td class="num">{{comma (uncached .TokensIn .TokensCacheRead)}} / {{comma .TokensCacheRead}} / {{comma .TokensOut}}</td>
@@ -36,4 +44,11 @@
   </tbody>
 </table>
 </div>
+
+{{if or .Data.NewerURL .Data.OlderURL}}
+<p class="row">
+  {{with .Data.NewerURL}}<a class="btn" href="{{.}}">Newer</a>{{end}}
+  {{with .Data.OlderURL}}<a class="btn" href="{{.}}">Older</a>{{end}}
+</p>
+{{end}}
 {{template "footer" .}}{{end}}

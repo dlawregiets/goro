@@ -40,7 +40,7 @@ func TestInsertAndList(t *testing.T) {
 		t.Fatalf("InsertRequest other: %v", err)
 	}
 
-	got, err := db.ListRequests(u.ID, 10)
+	got, err := db.ListRequests(u.ID, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestInsertAndList(t *testing.T) {
 		t.Fatalf("Cost = %v, want %v", r.Cost, withCost)
 	}
 
-	all, err := db.ListRequests(0, 10)
+	all, err := db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(all) != 2 {
 		t.Fatalf("ListRequests(0) = %v, %v; want 2", all, err)
 	}
@@ -146,12 +146,152 @@ func TestConcurrentInserts(t *testing.T) {
 		}
 	}
 
-	got, err := db.ListRequests(0, workers*perWorker+10)
+	got, err := db.ListRequests(0, "", time.Time{}, 0, workers*perWorker+10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
 	if len(got) != workers*perWorker {
 		t.Fatalf("rows = %d, want %d", len(got), workers*perWorker)
+	}
+}
+
+func TestListRequestsFiltersByAlias(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	p := mustProvider(t, db)
+	a, err := db.CreateModel(p.ID, "up/a", "alias-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel a: %v", err)
+	}
+	b, err := db.CreateModel(p.ID, "up/b", "alias-b", nil)
+	if err != nil {
+		t.Fatalf("CreateModel b: %v", err)
+	}
+	now := time.Now().UTC()
+	for _, m := range []Model{a, b} {
+		if err := db.InsertRequest(Request{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, Status: 200}); err != nil {
+			t.Fatalf("InsertRequest %s: %v", m.Alias, err)
+		}
+	}
+
+	got, err := db.ListRequests(0, "alias-a", time.Time{}, 0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(got) != 1 || got[0].Alias != "alias-a" {
+		t.Fatalf("ListRequests(alias-a) = %+v, want only the alias-a row", got)
+	}
+}
+
+func TestListRequestsKeysetPaging(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	m := mustModel(t, db)
+	base := time.Now().UTC().Truncate(time.Second)
+	for i := range 5 {
+		if err := db.InsertRequest(Request{
+			TS: base.Add(time.Duration(i) * time.Second), UserID: u.ID,
+			ModelID: m.ID, Alias: m.Alias, Status: 200,
+		}); err != nil {
+			t.Fatalf("InsertRequest %d: %v", i, err)
+		}
+	}
+
+	page1, err := db.ListRequests(0, "", time.Time{}, 0, 2)
+	if err != nil {
+		t.Fatalf("ListRequests page 1: %v", err)
+	}
+	if len(page1) != 3 {
+		t.Fatalf("page 1 len = %d, want 3 (2 rows plus 1 extra)", len(page1))
+	}
+	if !page1[0].TS.After(page1[1].TS) || !page1[1].TS.After(page1[2].TS) {
+		t.Fatalf("page 1 is not newest first: %+v", page1)
+	}
+
+	page2, err := db.ListRequests(0, "", page1[1].TS, page1[1].ID, 2)
+	if err != nil {
+		t.Fatalf("ListRequests page 2: %v", err)
+	}
+	if len(page2) != 3 {
+		t.Fatalf("page 2 len = %d, want 3 (rows 3-4 plus row 5 as the extra)", len(page2))
+	}
+	if page2[0].ID != page1[2].ID {
+		t.Fatalf("page 2 starts at ID %d, want the extra row %d from page 1", page2[0].ID, page1[2].ID)
+	}
+}
+
+func TestListRequestsCursorSkipsNewArrivals(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	m := mustModel(t, db)
+	base := time.Now().UTC().Truncate(time.Second)
+	for i := range 5 {
+		if err := db.InsertRequest(Request{
+			TS: base.Add(time.Duration(i) * time.Second), UserID: u.ID,
+			ModelID: m.ID, Alias: m.Alias, Status: 200,
+		}); err != nil {
+			t.Fatalf("InsertRequest %d: %v", i, err)
+		}
+	}
+
+	page1, err := db.ListRequests(0, "", time.Time{}, 0, 2)
+	if err != nil {
+		t.Fatalf("ListRequests page 1: %v", err)
+	}
+	before, err := db.ListRequests(0, "", page1[1].TS, page1[1].ID, 2)
+	if err != nil {
+		t.Fatalf("ListRequests page 2: %v", err)
+	}
+
+	if err := db.InsertRequest(Request{
+		TS: base.Add(time.Hour), UserID: u.ID,
+		ModelID: m.ID, Alias: m.Alias, Status: 200,
+	}); err != nil {
+		t.Fatalf("InsertRequest new arrival: %v", err)
+	}
+	after, err := db.ListRequests(0, "", page1[1].TS, page1[1].ID, 2)
+	if err != nil {
+		t.Fatalf("ListRequests page 2 after arrival: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("page 2 len went %d -> %d after a new arrival, want unchanged", len(before), len(after))
+	}
+	for i := range before {
+		if after[i].ID != before[i].ID {
+			t.Fatalf("page 2 row %d changed from ID %d to %d after a new arrival", i, before[i].ID, after[i].ID)
+		}
+	}
+}
+
+func TestListRequestsSameTimestampTiebreak(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	m := mustModel(t, db)
+	ts := time.Now().UTC().Truncate(time.Millisecond)
+	for range 3 {
+		if err := db.InsertRequest(Request{TS: ts, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, Status: 200}); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	page1, err := db.ListRequests(0, "", time.Time{}, 0, 1)
+	if err != nil {
+		t.Fatalf("ListRequests page 1: %v", err)
+	}
+	if len(page1) != 2 {
+		t.Fatalf("page 1 len = %d, want 2 (1 row plus 1 extra)", len(page1))
+	}
+	page2, err := db.ListRequests(0, "", page1[0].TS, page1[0].ID, 1)
+	if err != nil {
+		t.Fatalf("ListRequests page 2: %v", err)
+	}
+	if len(page2) != 2 {
+		t.Fatalf("page 2 len = %d, want 2", len(page2))
+	}
+
+	seen := map[int64]bool{page1[0].ID: true, page2[0].ID: true, page2[1].ID: true}
+	if len(seen) != 3 {
+		t.Fatalf("IDs across two pages = %d unique, want all 3 rows exactly once", len(seen))
 	}
 }
 

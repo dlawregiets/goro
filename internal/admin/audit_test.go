@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +59,7 @@ func TestAuditScopesRowsByUser(t *testing.T) {
 	// bob sees only his own rows.
 	bobSession := f.login(t, "bob", "pw")
 	bobPage := f.body(t, f.get(t, "/audit", bobSession))
-	if got := strings.Count(bobPage, "up/model-a"); got != 3 {
+	if got := strings.Count(bobPage, "<td><code>up/model-a</code></td>"); got != 3 {
 		t.Fatalf("bob's audit rows = %d, want 3", got)
 	}
 	if !strings.Contains(bobPage, "bob") {
@@ -65,7 +68,7 @@ func TestAuditScopesRowsByUser(t *testing.T) {
 
 	adminSession := f.login(t, "admin", "pw")
 	adminPage := f.body(t, f.get(t, "/audit", adminSession))
-	if got := strings.Count(adminPage, "up/model-a"); got != 5 {
+	if got := strings.Count(adminPage, "<td><code>up/model-a</code></td>"); got != 5 {
 		t.Fatalf("admin audit rows = %d, want 5 (all users)", got)
 	}
 	if !strings.Contains(adminPage, "bob") {
@@ -240,5 +243,322 @@ func TestDashboardShowsPerModelTokens(t *testing.T) {
 	// Biggest first.
 	if strings.Index(page, "up/big") > strings.Index(page, "up/small") {
 		t.Fatal("models not ordered by size")
+	}
+}
+
+// auditSetup builds an admin session, a second user and two exposed aliases,
+// the shape every filter and paging test below needs.
+type auditSetup struct {
+	f       *fixture
+	session *http.Cookie
+	admin   storage.User
+	bob     storage.User
+	a, b    storage.Model
+}
+
+func newAuditSetup(t *testing.T) *auditSetup {
+	t.Helper()
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	bob := f.addUser(t, "bob", "pw", "user")
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	a, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	b, err := f.db.CreateModel(p.ID, "model-b", "up/model-b", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	return &auditSetup{f: f, session: f.login(t, "admin", "pw"), admin: admin, bob: bob, a: a, b: b}
+}
+
+// seed inserts n rows for user on model, newest minute first, returning the
+// timestamps in insert order (index 0 is the newest).
+func (s *auditSetup) seed(t *testing.T, user storage.User, m storage.Model, n int) []time.Time {
+	t.Helper()
+	base := time.Now().UTC().Truncate(time.Second)
+	stamps := make([]time.Time, 0, n)
+	for i := range n {
+		ts := base.Add(-time.Duration(i) * time.Minute)
+		if err := s.f.db.InsertRequest(storage.Request{
+			TS: ts, UserID: user.ID, APIKeyID: 1, ModelID: m.ID,
+			Alias: m.Alias, UpstreamModel: m.UpstreamID, Status: 200,
+		}); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+		stamps = append(stamps, ts)
+	}
+	return stamps
+}
+
+func TestAuditFiltersByModel(t *testing.T) {
+	s := newAuditSetup(t)
+	s.seed(t, s.admin, s.a, 2)
+	s.seed(t, s.admin, s.b, 3)
+
+	page := s.f.body(t, s.f.get(t, "/audit?model=up/model-a", s.session))
+	if got := strings.Count(page, "<td><code>up/model-a</code></td>"); got != 2 {
+		t.Fatalf("alias-a rows = %d, want 2: %s", got, page)
+	}
+	if strings.Contains(page, "<td><code>up/model-b</code></td>") {
+		t.Fatal("model filter still shows alias-b rows")
+	}
+	if !strings.Contains(page, `<option value="up/model-a" selected>`) {
+		t.Fatal("model dropdown does not keep the chosen alias selected")
+	}
+}
+
+func TestAuditCombinesUserAndModelFilters(t *testing.T) {
+	s := newAuditSetup(t)
+	s.seed(t, s.bob, s.a, 2)
+	s.seed(t, s.bob, s.b, 1)
+	s.seed(t, s.admin, s.b, 2)
+
+	page := s.f.body(t, s.f.get(t, "/audit?user="+itoa(s.bob.ID)+"&model=up/model-b", s.session))
+	if got := strings.Count(page, "<td><code>up/model-b</code></td>"); got != 1 {
+		t.Fatalf("bob's alias-b rows = %d, want 1: %s", got, page)
+	}
+	if strings.Contains(page, "<td><code>up/model-a</code></td>") {
+		t.Fatal("combined filter still shows alias-a rows")
+	}
+	if got := strings.Count(page, "<td>bob</td>"); got != 1 {
+		t.Fatalf("bob's rows = %d, want 1 (admin's alias-b rows must be excluded)", got)
+	}
+}
+
+// auditLink pulls the href of the link whose text is label.
+func auditLink(t *testing.T, page, label string) string {
+	t.Helper()
+	re := regexp.MustCompile(`<a class="btn" href="([^"]*)">` + label + `</a>`)
+	m := re.FindStringSubmatch(page)
+	if len(m) != 2 {
+		return ""
+	}
+	return strings.ReplaceAll(m[1], "&amp;", "&")
+}
+
+func TestAuditPagesWithKeyset(t *testing.T) {
+	s := newAuditSetup(t)
+	stamps := s.seed(t, s.admin, s.a, 55)
+
+	page := s.f.body(t, s.f.get(t, "/audit", s.session))
+	if got := strings.Count(page, "<tr>"); got != 51 { // 50 rows + the header row
+		t.Fatalf("page 1 rows = %d, want 50 data rows", got-1)
+	}
+	if auditLink(t, page, "Newer") != "" {
+		t.Fatal("page 1 offers a Newer link")
+	}
+	older := auditLink(t, page, "Older")
+	if older == "" {
+		t.Fatal("page 1 has no Older link")
+	}
+
+	page2 := s.f.body(t, s.f.get(t, older, s.session))
+	if got := strings.Count(page2, "<tr>"); got != 6 { // 5 rows + header
+		t.Fatalf("page 2 rows = %d, want 5 data rows", got-1)
+	}
+	if auditLink(t, page2, "Newer") == "" {
+		t.Fatal("page 2 has no Newer link")
+	}
+	if auditLink(t, page2, "Older") != "" {
+		t.Fatal("page 2 offers an Older link past the last row")
+	}
+	if !strings.Contains(page2, stamps[54].Format("2006-01-02 15:04:05")) {
+		t.Fatalf("page 2 lacks the oldest row: %s", page2)
+	}
+
+	// Newer walks back to the page just above, not to the top of the log.
+	back := s.f.body(t, s.f.get(t, auditLink(t, page2, "Newer"), s.session))
+	if got := strings.Count(back, "<tr>"); got != 51 {
+		t.Fatalf("page back = %d rows, want page 1's 50", got-1)
+	}
+	if !strings.Contains(back, stamps[0].Format("2006-01-02 15:04:05")) {
+		t.Fatal("the Newer link did not land on page 1")
+	}
+
+	// A request landing above page 1 must not shift page 2.
+	if err := s.f.db.InsertRequest(storage.Request{
+		TS: time.Now().UTC().Add(time.Minute), UserID: s.admin.ID, APIKeyID: 1,
+		ModelID: s.a.ID, Alias: s.a.Alias, UpstreamModel: s.a.UpstreamID, Status: 200,
+	}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
+	again := s.f.body(t, s.f.get(t, older, s.session))
+	if got := strings.Count(again, "<tr>"); got != 6 {
+		t.Fatalf("page 2 after a new arrival = %d rows, want 5", got-1)
+	}
+	if !strings.Contains(again, stamps[54].Format("2006-01-02 15:04:05")) {
+		t.Fatal("a new arrival shifted page 2")
+	}
+}
+
+func TestAuditIgnoresBadCursor(t *testing.T) {
+	s := newAuditSetup(t)
+	s.seed(t, s.admin, s.a, 3)
+
+	page := s.f.body(t, s.f.get(t, "/audit?before=junk", s.session))
+	if got := strings.Count(page, "<tr>"); got != 4 {
+		t.Fatalf("bad cursor rows = %d, want page 1's 3", got-1)
+	}
+}
+
+func TestAuditUserCannotEscapeScope(t *testing.T) {
+	s := newAuditSetup(t)
+	s.seed(t, s.admin, s.a, 2)
+	s.seed(t, s.bob, s.b, 1)
+
+	bobSession := s.f.login(t, "bob", "pw")
+	page := s.f.body(t, s.f.get(t, "/audit?user="+itoa(s.admin.ID), bobSession))
+	if got := strings.Count(page, "<td>bob</td>"); got != 1 {
+		t.Fatalf("bob's rows = %d, want only his own", got)
+	}
+	if strings.Contains(page, "<td><code>up/model-a</code></td>") {
+		t.Fatal("bob's audit shows the admin's rows")
+	}
+}
+
+// TestAuditTimestampShowsSeconds covers the When column: requests seconds
+// apart must render distinct timestamps.
+func TestAuditTimestampShowsSeconds(t *testing.T) {
+	s := newAuditSetup(t)
+	base := time.Date(2026, 12, 4, 10, 30, 5, 0, time.UTC)
+	for _, ts := range []time.Time{base, base.Add(40 * time.Second)} {
+		if err := s.f.db.InsertRequest(storage.Request{
+			TS: ts, UserID: s.admin.ID, APIKeyID: 1, ModelID: s.a.ID,
+			Alias: s.a.Alias, UpstreamModel: s.a.UpstreamID, Status: 200,
+		}); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	page := s.f.body(t, s.f.get(t, "/audit", s.session))
+	for _, want := range []string{"2026-12-04 10:30:05", "2026-12-04 10:30:45"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("audit page lacks timestamp %q", want)
+		}
+	}
+}
+
+// TestAuditPagingKeepsFilters keeps the Older link carrying the filter, so
+// paging never silently widens the view.
+func TestAuditPagingKeepsFilters(t *testing.T) {
+	s := newAuditSetup(t)
+	s.seed(t, s.admin, s.a, 51)
+	s.seed(t, s.admin, s.b, 1)
+
+	page := s.f.body(t, s.f.get(t, "/audit?model=up/model-a", s.session))
+	older := auditLink(t, page, "Older")
+	if older == "" {
+		t.Fatal("filtered page 1 has no Older link")
+	}
+	if !strings.Contains(older, "model=up%2Fmodel-a") {
+		t.Fatalf("Older link drops the model filter: %s", older)
+	}
+	page2 := s.f.body(t, s.f.get(t, older, s.session))
+	if got := strings.Count(page2, "<tr>"); got != 2 {
+		t.Fatalf("filtered page 2 rows = %d, want 1", got-1)
+	}
+	if strings.Contains(page2, "<td><code>up/model-b</code></td>") {
+		t.Fatal("paging past the filter showed another alias")
+	}
+}
+
+// TestAuditModelFilterFollowsGrant keeps a regular user's dropdown to the
+// aliases they may actually use.
+func TestAuditModelFilterFollowsGrant(t *testing.T) {
+	s := newAuditSetup(t)
+	s.seed(t, s.bob, s.b, 1)
+	if err := s.f.db.SetUserAllowedModels(s.bob.ID, []string{"up/model-a"}); err != nil {
+		t.Fatalf("SetUserAllowedModels: %v", err)
+	}
+
+	bobSession := s.f.login(t, "bob", "pw")
+	page := s.f.body(t, s.f.get(t, "/audit", bobSession))
+	if !strings.Contains(page, `<option value="up/model-a"`) {
+		t.Fatalf("bob's dropdown lacks his granted alias: %s", page)
+	}
+	if strings.Contains(page, `<option value="up/model-b"`) {
+		t.Fatal("bob's dropdown offers an alias outside his grant")
+	}
+	// History stays visible: the grant governs the dropdown and new calls, not
+	// traffic that already happened while the alias was allowed.
+	if !strings.Contains(page, "<td><code>up/model-b</code></td>") {
+		t.Fatal("bob's own past traffic was hidden by a later grant")
+	}
+}
+
+// TestAuditUserFilterMustParse keeps a hand-edited user filter from widening an
+// admin's view to every user.
+func TestAuditUserFilterMustParse(t *testing.T) {
+	s := newAuditSetup(t)
+	s.seed(t, s.admin, s.a, 2)
+
+	page := s.f.body(t, s.f.get(t, "/audit?user=abc", s.session))
+	if strings.Contains(page, "<td><code>up/model-a</code></td>") {
+		t.Fatal("an unparseable user filter still showed rows")
+	}
+}
+
+// TestAuditNewerAtOldestRow covers the sentinel the Newer branch relies on:
+// asking for newer than the oldest row falls back to page 1 rather than
+// rendering an empty page or looping.
+func TestAuditNewerAtOldestRow(t *testing.T) {
+	s := newAuditSetup(t)
+	stamps := s.seed(t, s.admin, s.a, 3)
+	oldest := stamps[2]
+
+	page := s.f.body(t, s.f.get(t, "/audit?after="+url.QueryEscape(oldest.Format(time.RFC3339Nano)+",1"), s.session))
+	if got := strings.Count(page, "<tr>"); got != 4 {
+		t.Fatalf("rows = %d, want page 1's 3", got-1)
+	}
+	if auditLink(t, page, "Newer") != "" {
+		t.Fatal("page 1 offers a Newer link")
+	}
+}
+
+// TestAuditCursorNamingAMissingRow covers a cursor whose row was purged: the
+// comparison is by value, so the following page still renders.
+func TestAuditCursorNamingAMissingRow(t *testing.T) {
+	s := newAuditSetup(t)
+	stamps := s.seed(t, s.admin, s.a, 3)
+	between := stamps[1].Add(30 * time.Second) // no row has this timestamp
+
+	page := s.f.body(t, s.f.get(t, "/audit?before="+url.QueryEscape(between.Format(time.RFC3339Nano)+",0"), s.session))
+	if got := strings.Count(page, "<tr>"); got != 3 {
+		t.Fatalf("rows = %d, want the 2 rows older than the missing cursor", got-1)
+	}
+	if !strings.Contains(page, stamps[2].Format("2006-01-02 15:04:05")) {
+		t.Fatal("the page after a missing cursor skipped a row")
+	}
+}
+
+// TestAuditFilterEscapes keeps an alias holding markup characters out of the
+// HTML unescaped, in the table and in the paging links.
+func TestAuditFilterEscapes(t *testing.T) {
+	s := newAuditSetup(t)
+	providers, err := s.f.db.ListProviders()
+	if err != nil {
+		t.Fatalf("ListProviders: %v", err)
+	}
+	odd, err := s.f.db.CreateModel(providers[0].ID, `evil"><script>x</script>`, `evil"><script>x</script>`, nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	s.seed(t, s.admin, odd, 1)
+
+	page := s.f.body(t, s.f.get(t, "/audit?model="+url.QueryEscape(odd.Alias), s.session))
+	if strings.Contains(page, "<script>x</script>") {
+		t.Fatal("the alias was rendered as markup")
+	}
+	if !strings.Contains(page, "&lt;script&gt;") {
+		t.Fatalf("the alias is not on the page at all: %s", page)
 	}
 }

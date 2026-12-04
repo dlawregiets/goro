@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dlawregiets/goro/internal/admin"
 	"github.com/dlawregiets/goro/internal/catalog"
@@ -322,7 +323,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("proxy status = %d; body %s", proxyResp.StatusCode, body)
 	}
 
-	requests, err := app.db.ListRequests(0, 10)
+	requests, err := app.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}

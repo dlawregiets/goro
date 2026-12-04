@@ -3,19 +3,33 @@ package admin
 import (
 	"html/template"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
-// auditLimit caps how many rows the audit page returns.
-const auditLimit = 200
+// auditPageSize is how many rows one audit page shows. The 200-row cap it
+// replaces left older traffic unreachable on a busy proxy.
+const auditPageSize = 50
 
 // auditData is the audit page payload.
 type auditData struct {
-	Rows  []auditRow
-	Users []storage.User
-	Scope string // user id filter for admins, "" for all
+	Rows   []auditRow
+	Users  []storage.User
+	Models []string // aliases the filter may name
+	Scope  string   // user id filter for admins, "" for all
+	Model  string   // alias filter, "" for all
+
+	PageSize int
+
+	// OlderURL and NewerURL carry the filters plus that direction's cursor;
+	// empty means there is no page that way.
+	OlderURL string
+	NewerURL string
 }
 
 type auditRow struct {
@@ -24,25 +38,60 @@ type auditRow struct {
 	CostText string
 }
 
-// auditPage lists recent requests; regular users see only their own.
+// auditPage lists recent requests page by page; regular users see only their
+// own. Paging is keyset: a cursor names the (ts, id) of a row on an adjacent
+// page, so requests arriving mid-browse never shift a page already read.
 func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r)
+	query := r.URL.Query()
 
 	// Regular users cannot widen the scope by passing a user id.
 	scope := user.ID
 	if user.Role == "admin" {
 		scope = 0
-		if v := r.URL.Query().Get("user"); v != "" {
-			if id, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if v := query.Get("user"); v != "" {
+			if id, ok := parseID(v); ok {
 				scope = id
+			} else {
+				scope = -1 // unparseable filter: match no row, never widen
 			}
 		}
 	}
+	alias := query.Get("model")
+	before, beforeID := parseAuditCursor(query.Get("before"))
+	after, afterID := parseAuditCursor(query.Get("after"))
 
-	requests, err := a.db.ListRequests(scope, auditLimit)
-	if err != nil {
-		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load the audit log."})
-		return
+	var (
+		requests []storage.Request
+		hasOlder bool
+		hasNewer bool
+	)
+	if !after.IsZero() {
+		// Newer: the page just above the cursor. That read comes back oldest
+		// first, so the rows nearest the cursor are the page's own.
+		back, err := a.db.ListRequestsNewer(scope, alias, after, afterID, auditPageSize)
+		if err != nil {
+			a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load the audit log."})
+			return
+		}
+		if len(back) > 0 {
+			hasNewer = len(back) > auditPageSize
+			back = back[:min(len(back), auditPageSize)]
+			slices.Reverse(back)
+			requests, hasOlder = back, true
+		}
+	}
+	if requests == nil {
+		// The newest page, or the page below a cursor. A cursor naming a row
+		// that no longer exists, or no row at all, still lands here.
+		rows, err := a.db.ListRequests(scope, alias, before, beforeID, auditPageSize)
+		if err != nil {
+			a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load the audit log."})
+			return
+		}
+		hasOlder = len(rows) > auditPageSize
+		requests = rows[:min(len(rows), auditPageSize)]
+		hasNewer = !before.IsZero() && len(requests) > 0
 	}
 
 	// One user read serves both the id-to-name map and the admin's filter list.
@@ -56,13 +105,25 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 		names[u.ID] = u.Username
 	}
 
-	data := auditData{Scope: r.URL.Query().Get("user")}
+	data := auditData{Scope: query.Get("user"), Model: alias, PageSize: auditPageSize}
+	if data.Models, err = a.auditModelFilter(user); err != nil {
+		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list models."})
+		return
+	}
 	for _, req := range requests {
 		row := auditRow{Request: req, Username: names[req.UserID]}
 		if req.Cost != nil {
 			row.CostText = "$" + strconv.FormatFloat(*req.Cost, 'f', 6, 64)
 		}
 		data.Rows = append(data.Rows, row)
+	}
+	if n := len(requests); n > 0 {
+		if hasOlder {
+			data.OlderURL = auditURL(query, "before", requests[n-1])
+		}
+		if hasNewer {
+			data.NewerURL = auditURL(query, "after", requests[0])
+		}
 	}
 	if user.Role == "admin" {
 		data.Users = users
@@ -74,6 +135,64 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 		Active: "audit",
 		Data:   data,
 	})
+}
+
+// auditModelFilter lists the aliases the model dropdown may offer: every
+// exposed alias for an admin, and only the enabled aliases a regular user was
+// granted.
+func (a *Admin) auditModelFilter(user storage.User) ([]string, error) {
+	models, err := a.db.ListModels(user.Role != "admin")
+	if err != nil {
+		return nil, err
+	}
+	aliases := make([]string, 0, len(models))
+	for _, m := range models {
+		if user.Role != "admin" && user.AllowedModels != nil && !slices.Contains(user.AllowedModels, m.Alias) {
+			continue
+		}
+		aliases = append(aliases, m.Alias)
+	}
+	return aliases, nil
+}
+
+// parseAuditCursor decodes a "<RFC3339Nano>,<id>" cursor. A malformed one is
+// ignored, so a stale or hand-edited link still lands on a page.
+func parseAuditCursor(s string) (time.Time, int64) {
+	ts, idText, ok := strings.Cut(s, ",")
+	if !ok {
+		return time.Time{}, 0
+	}
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return time.Time{}, 0
+	}
+	id, err := strconv.ParseInt(idText, 10, 64)
+	if err != nil {
+		return time.Time{}, 0
+	}
+	return t, id
+}
+
+// auditURL rebuilds the audit page URL from its filters, replacing the cursor
+// with the one row that starts the adjacent page in that direction.
+func auditURL(query url.Values, key string, row storage.Request) string {
+	q := url.Values{}
+	for _, name := range []string{"user", "model"} {
+		if v := query.Get(name); v != "" {
+			q.Set(name, v)
+		}
+	}
+	q.Set(key, row.TS.UTC().Format(time.RFC3339Nano)+","+strconv.FormatInt(row.ID, 10))
+	return "/audit?" + q.Encode()
+}
+
+// parseID reads a positive id, reporting whether the text held one.
+func parseID(s string) (int64, bool) {
+	id, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
 }
 
 // dashboard shows the usage charts.

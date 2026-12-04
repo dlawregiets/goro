@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -34,19 +36,50 @@ func (db *DB) InsertRequest(r Request) error {
 	return err
 }
 
-// ListRequests returns audit rows newest first, filtered by user unless userID
-// is 0.
-func (db *DB) ListRequests(userID int64, limit int) ([]Request, error) {
+// ListRequests returns audit rows newest first: all users when userID is 0,
+// all models when alias is empty, and only rows older than the (before,
+// beforeID) cursor when before is nonzero. At most limit+1 rows are returned
+// so the caller can tell an older page exists without a count query.
+func (db *DB) ListRequests(userID int64, alias string, before time.Time, beforeID int64, limit int) ([]Request, error) {
+	return db.listRequests(userID, alias, `(ts, id) < (?, ?)`, before, beforeID, `DESC`, limit)
+}
+
+// ListRequestsNewer returns the page of rows just above the (after, afterID)
+// cursor, oldest first, so a caller walking back to newer pages gets the page
+// it came from rather than the newest one. Like ListRequests it returns at
+// most limit+1 rows, the extra one meaning another newer page exists.
+func (db *DB) ListRequestsNewer(userID int64, alias string, after time.Time, afterID int64, limit int) ([]Request, error) {
+	if after.IsZero() {
+		return nil, errors.New("ListRequestsNewer needs a cursor")
+	}
+	return db.listRequests(userID, alias, `(ts, id) > (?, ?)`, after, afterID, `ASC`, limit)
+}
+
+// listRequests runs one audit page: the cursor comparison and its argument
+// pair, plus the sort direction the two callers differ on.
+func (db *DB) listRequests(userID int64, alias, cursor string, cursorTS time.Time, cursorID int64, order string, limit int) ([]Request, error) {
 	query := `SELECT id, ts, user_id, api_key_id, model_id, alias, upstream_model,
 		tokens_in, tokens_out, tokens_cache_read, cost, latency_ms, status, error
 		FROM requests`
+	conds := []string{}
 	args := []any{}
 	if userID != 0 {
-		query += ` WHERE user_id = ?`
+		conds = append(conds, `user_id = ?`)
 		args = append(args, userID)
 	}
-	query += ` ORDER BY ts DESC, id DESC LIMIT ?`
-	args = append(args, limit)
+	if alias != "" {
+		conds = append(conds, `alias = ?`)
+		args = append(args, alias)
+	}
+	if !cursorTS.IsZero() {
+		conds = append(conds, cursor)
+		args = append(args, formatTime(cursorTS), cursorID)
+	}
+	if len(conds) > 0 {
+		query += ` WHERE ` + strings.Join(conds, ` AND `)
+	}
+	query += ` ORDER BY ts ` + order + `, id ` + order + ` LIMIT ?`
+	args = append(args, limit+1)
 
 	rows, err := db.sql.Query(query, args...)
 	if err != nil {

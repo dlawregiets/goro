@@ -212,7 +212,7 @@ func TestStreamStripsUsageChunk(t *testing.T) {
 		t.Fatalf("upstream body lacks stream_options injection: %s", calls[0])
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestStreamRetriesWithoutStreamOptions(t *testing.T) {
 		t.Fatalf("retry still carried stream_options: %s", calls[1])
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestStreamDoesNotRetryUnrelatedError(t *testing.T) {
 		t.Fatalf("upstream called %d times, want exactly 1 (no retry)", len(calls))
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -356,7 +356,7 @@ func TestStreamAuditsOnClientDisconnect(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		requests, err := f.db.ListRequests(0, 10)
+		requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 		if err != nil {
 			t.Fatalf("ListRequests: %v", err)
 		}
@@ -446,7 +446,7 @@ func TestStreamCapturesUsageOnContentChunk(t *testing.T) {
 		t.Fatalf("stream framing disturbed the chunk: %q", got)
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -481,7 +481,7 @@ func TestStreamLargeEvent(t *testing.T) {
 		t.Fatalf("stream ended before [DONE]: %q", got[len(got)-80:])
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
@@ -558,7 +558,7 @@ func TestStreamRetryPricesCapturedUsage(t *testing.T) {
 	if _, status := f.streamGet(t, streamBody); status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 after the compat retry", status)
 	}
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -632,7 +632,7 @@ func TestStreamTruncationIsAudited(t *testing.T) {
 		t.Fatalf("complete event not delivered: %q", out)
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -657,7 +657,7 @@ func TestStreamPartialEventNotDispatched(t *testing.T) {
 	if strings.Contains(out, "partial") {
 		t.Fatalf("an event with no terminating blank line was dispatched: %q", out)
 	}
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -701,7 +701,7 @@ func TestStreamDoneEndsStream(t *testing.T) {
 		t.Fatal("stream did not end at [DONE]; the proxy kept waiting on the upstream")
 	}
 
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -748,7 +748,7 @@ func TestStreamEventSizeBounded(t *testing.T) {
 	if strings.Contains(out, "AAAA") {
 		t.Fatal("unterminated oversized event was forwarded")
 	}
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -774,7 +774,7 @@ func TestStreamRetryFailureIsCurrent(t *testing.T) {
 	if !strings.Contains(out, "rate limited") {
 		t.Fatalf("client saw the stale first error, not the retry's: %q", out)
 	}
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -800,7 +800,7 @@ func TestStreamRetryTruncationIsAudited(t *testing.T) {
 	if !strings.Contains(out, `"content":"he"`) {
 		t.Fatalf("event before the break not delivered: %q", out)
 	}
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
@@ -863,7 +863,7 @@ func TestStreamRedirectIsAnError(t *testing.T) {
 	if !strings.Contains(out, "moved") {
 		t.Fatalf("the 3xx body did not reach the client: %q", out)
 	}
-	requests, err := f.db.ListRequests(0, 10)
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("audit rows = %+v, %v; want one row", requests, err)
 	}
