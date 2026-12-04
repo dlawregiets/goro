@@ -1604,3 +1604,31 @@ func TestProviderPageShowsConfiguration(t *testing.T) {
 		t.Fatalf("unknown provider status = %d, want 404", resp.StatusCode)
 	}
 }
+
+// TestModelsPageHasUpstreamFilter covers the search hooks above the upstream
+// list: a query box, a count, an empty note, and one data-model-id per
+// upstream row, so client-side filtering can find rows by model ID.
+func TestModelsPageHasUpstreamFilter(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+
+	page := f.body(t, f.get(t, "/admin/providers/"+itoa(providers[0].ID)+"/models", session))
+	for _, want := range []string{
+		`id="upstream-filter"`,
+		`id="upstream-count"`,
+		`id="upstream-empty"`,
+		`data-model-id="z-ai/glm-4.6"`,
+		`data-model-id="z-ai/glm-4.5"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page lacks %q", want)
+		}
+	}
+}

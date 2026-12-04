@@ -56,9 +56,18 @@
 </div>
 
 <h2>Available upstream</h2>
-<div class="mlist">
+<div class="row">
+  <div>
+    <label for="upstream-filter">filter by model ID</label>
+    <input id="upstream-filter" type="search" size="28" placeholder="z-ai/glm"
+      oninput="filterUpstreamModels()" aria-describedby="upstream-count">
+  </div>
+</div>
+<p id="upstream-count" class="muted"></p>
+<p id="upstream-empty" class="muted" hidden>No upstream models match.</p>
+<div class="mlist" id="upstream-list">
 {{range .Data.Upstream}}
-  <details>
+  <details data-model-id="{{.ID}}">
     <summary><code>{{.ID}}</code> <span class="muted">{{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}} per Mtok</span></summary>
     <div class="mbody">
       <div class="stat">

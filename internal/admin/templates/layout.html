@@ -240,6 +240,25 @@ label.check { padding:2px 0; cursor:pointer; }
   <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
 </template>
 <script>
+// Narrow the Available-upstream list to rows whose model ID contains the
+// filter query; other pages lack these elements, so bail out there.
+function filterUpstreamModels() {
+  var box = document.getElementById('upstream-filter');
+  var list = document.getElementById('upstream-list');
+  var count = document.getElementById('upstream-count');
+  var empty = document.getElementById('upstream-empty');
+  if (!box || !list || !count || !empty) { return; }
+  var query = box.value.trim().toLowerCase();
+  var rows = list.querySelectorAll('details[data-model-id]');
+  var shown = 0;
+  rows.forEach(function (row) {
+    var match = row.getAttribute('data-model-id').toLowerCase().indexOf(query) !== -1;
+    row.hidden = !match;
+    if (match) { shown++; }
+  });
+  count.textContent = 'showing ' + shown + ' of ' + rows.length;
+  empty.hidden = shown !== 0;
+}
 // Add a blank header row to the form the button sits in; rows submit with it.
 function addHeaderRow(button) {
   button.closest('form').querySelector('.header-rows').append(document.getElementById('header-row').content.cloneNode(true));
