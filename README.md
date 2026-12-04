@@ -58,6 +58,26 @@ The generated certificate is only valid for `localhost`, `127.0.0.1`, and `::1`.
 To reach Goro at any other hostname, set `GORO_TLS_CERT` and `GORO_TLS_KEY` to a
 real certificate.
 
+### Docker Compose, with backups
+
+```sh
+cp .env.example .env   # set GORO_MASTER_KEY
+mkdir -p data backups
+docker compose up -d
+```
+
+Besides `goro`, the compose file starts
+[ofelia](https://github.com/mcuadros/ofelia), which runs `sqlite3 .backup` inside
+the `goro` container every 12 hours and writes one timestamped snapshot to
+`GORO_BACKUP_DIR` (default `./backups`). The same snapshot runs as a `pre_stop`
+hook, so `docker compose stop`/`down`/`restart` also leaves a fresh one; a
+crashed or killed container does not. Ofelia needs the Docker socket mounted
+read-only to reach the container. Both jobs run as the container user
+(`GORO_UID`/`GORO_GID`) and write mode 0600 files, since a snapshot holds every
+sealed upstream key; on start the compose file hands `/backups` to that user, so
+snapshots taken as root before that need a one-time
+`sudo chown -R "$(id -u):$(id -g)" backups`. Nothing prunes old snapshots yet.
+
 ### Prebuilt binary
 
 Download the archive for your platform from the

@@ -8,6 +8,7 @@ goro.db-wal
 cert.pem
 key.pem
 /data/
+/backups/
 
 # Editor and agent scratch
 *.swp

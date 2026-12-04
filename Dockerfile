@@ -9,7 +9,8 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/goro ./cmd/goro
 
 FROM alpine:3
-RUN apk add --no-cache ca-certificates tzdata \
+# sqlite3 CLI is for the docker-compose backup job (ofelia runs it in here).
+RUN apk add --no-cache ca-certificates tzdata sqlite \
  && adduser -D -H -u 10001 -s /sbin/nologin goro \
  && mkdir -p /data \
  && chown goro:goro /data

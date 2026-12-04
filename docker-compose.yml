@@ -1,3 +1,9 @@
+# One timestamped sqlite snapshot of the live database. Used by the ofelia job
+# and by the pre_stop hook. Written by the container user, owner-only (umask
+# 077): it holds every sealed key.
+x-backup-command: &backup-command >-
+  sh -c 'umask 077; sqlite3 /data/goro.db ".backup /backups/goro-$(date +%Y%m%dT%H%M%S).db"'
+
 services:
   goro:
     build: .
@@ -13,3 +19,31 @@ services:
     volumes:
       # Holds goro.db plus the self-signed cert.pem/key.pem.
       - ${GORO_DATA_DIR:-./data}:/data
+      # Ofelia writes the timestamped .backup snapshots here.
+      - ${GORO_BACKUP_DIR:-./backups}:/backups
+    labels:
+      # Ofelia (below) runs this inside the goro container every 12 hours.
+      ofelia.enabled: "true"
+      ofelia.job-exec.sqlite-backup.schedule: "@every 12h"
+      ofelia.job-exec.sqlite-backup.command: *backup-command
+      # Ofelia execs as root by default; the container user owns the backups.
+      ofelia.job-exec.sqlite-backup.user: "${GORO_UID:-10001}"
+    # Docker creates a missing bind mount as root, so nothing could write the
+    # snapshots. Hand the directory to the container user once per start.
+    post_start:
+      - command: chown "${GORO_UID:-10001}:${GORO_GID:-10001}" /backups
+        user: "0"
+    # Also snapshot on `docker compose stop/down`, as the container user.
+    pre_stop:
+      - command: *backup-command
+
+  # Scheduler. Reads the job from the goro labels; the job runs in that
+  # container as the container user.
+  ofelia:
+    image: mcuadros/ofelia:latest
+    restart: unless-stopped
+    depends_on:
+      - goro
+    command: daemon --docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
