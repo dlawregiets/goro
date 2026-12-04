@@ -162,7 +162,8 @@ func TestAuditGroupsThousands(t *testing.T) {
 	}
 
 	page := f.body(t, f.get(t, "/audit", f.login(t, "admin", "pw")))
-	if !strings.Contains(page, "1,234,567 / 8,901 / 234") {
+	// Fresh input, then the cache reads inside the prompt total, then output.
+	if !strings.Contains(page, "1,234,333 / 234 / 8,901") {
 		t.Fatalf("audit token columns are not grouped: %s", page)
 	}
 	if !strings.Contains(page, "12,345") {
@@ -231,8 +232,9 @@ func TestDashboardShowsPerModelTokens(t *testing.T) {
 			t.Fatalf("dashboard lacks %q: %s", want, page)
 		}
 	}
-	// The biggest model's row carries its own totals: 30 / 15 / 6.
-	if !strings.Contains(page, "30 / 15 / 6") {
+	// The biggest model's row splits its prompt total: 30 in with 6 of it
+	// cached, so 24 fresh, then 6 cache, then 15 out.
+	if !strings.Contains(page, "24 / 6 / 15") {
 		t.Fatalf("per-model row lacks up/big's totals: %s", page)
 	}
 	// Biggest first.

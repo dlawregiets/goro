@@ -42,13 +42,13 @@
 <h2>Tokens by model</h2>
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Model</th><th>Requests</th><th>tokens in (incl. cache) / out / cache</th></tr></thead>
+  <thead><tr><th>Model</th><th>Requests</th><th>tokens in (fresh / cache) / out</th></tr></thead>
   <tbody>
   {{range .Data.Usage.ByModel}}
     <tr>
       <td><code>{{.Alias}}</code></td>
       <td class="num">{{abbr .Requests}}</td>
-      <td class="num">{{abbr .TokensIn}} / {{abbr .TokensOut}} / {{abbr .TokensCacheRead}}</td>
+      <td class="num">{{abbr (uncached .TokensIn .TokensCacheRead)}} / {{abbr .TokensCacheRead}} / {{abbr .TokensOut}}</td>
     </tr>
   {{end}}
   </tbody>

@@ -146,7 +146,13 @@ button:focus-visible { outline:1px solid var(--acc2); outline-offset:1px; }
 .chart { padding:8px 10px; width:fit-content; max-width:100%; }
 .chart svg { display:block; max-width:100%; height:auto; }
 .chart .bar { fill:var(--acc); opacity:.85; }
+/* Stacked series: each segment gets its own fill, set on the class so a legend
+   swatch reuses it. */
+.chart .bar.seg0 { fill:var(--acc); }
+.chart .bar.seg1 { fill:var(--acc2); }
+.chart .bar.seg2 { fill:var(--warn); }
 .chart .bar:hover { opacity:1; }
+.chart .legend { fill:var(--dim); font-size:10px; font-family:var(--mono); }
 .chart .axis { fill:var(--dim); font-size:9px; font-family:var(--mono); }
 .chart .baseline { stroke:var(--line); }
 .chart .col { cursor:pointer; outline:none; }

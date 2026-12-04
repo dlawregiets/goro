@@ -8,6 +8,9 @@ import (
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
+// inSeries is the single-series chart the generic tests plot.
+var inSeries = chartSeries{"tokens", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }}
+
 func TestSVGBarChartScale(t *testing.T) {
 	days := []storage.DayUsage{
 		{Day: "2026-11-24", TokensIn: 10},
@@ -15,7 +18,7 @@ func TestSVGBarChartScale(t *testing.T) {
 		{Day: "2026-11-26", TokensIn: 20},
 	}
 
-	svg := string(svgBarChart(days, "Tokens per day", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
+	svg := string(svgBarChart(days, "Tokens per day", inSeries))
 	if !strings.HasPrefix(svg, "<svg") {
 		t.Fatalf("chart does not start with <svg: %s", svg)
 	}
@@ -41,7 +44,7 @@ func TestSVGBarChartAllZero(t *testing.T) {
 		{Day: "2026-11-26"},
 	}
 
-	svg := string(svgBarChart(days, "Tokens per day", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
+	svg := string(svgBarChart(days, "Tokens per day", inSeries))
 	if !strings.Contains(svg, "</svg>") {
 		t.Fatalf("all-zero chart is broken: %s", svg)
 	}
@@ -51,7 +54,7 @@ func TestSVGBarChartAllZero(t *testing.T) {
 }
 
 func TestSVGBarChartEmpty(t *testing.T) {
-	svg := string(svgBarChart(nil, "Tokens per day", func(d storage.DayUsage) float64 { return 0 }))
+	svg := string(svgBarChart(nil, "Tokens per day", chartSeries{"tokens", func(storage.DayUsage) float64 { return 0 }}))
 	if !strings.Contains(svg, "</svg>") {
 		t.Fatalf("empty chart is broken: %s", svg)
 	}
@@ -60,17 +63,15 @@ func TestSVGBarChartEmpty(t *testing.T) {
 // TestSVGBarChartUsesCSSClasses guards against var() in presentation attributes:
 // SVG attributes cannot resolve CSS variables, so an invalid fill renders black.
 func TestSVGBarChartUsesCSSClasses(t *testing.T) {
-	svg := string(svgBarChart([]storage.DayUsage{{Day: "2026-11-26", TokensIn: 5}}, "Tokens", func(d storage.DayUsage) float64 {
-		return float64(d.TokensIn)
-	}))
+	svg := string(svgBarChart([]storage.DayUsage{{Day: "2026-11-26", TokensIn: 5}}, "Tokens", inSeries))
 
 	for _, bad := range []string{`fill="var(`, `stroke="var(`} {
 		if strings.Contains(svg, bad) {
 			t.Fatalf("chart uses %q, which browsers cannot resolve: %s", bad, svg)
 		}
 	}
-	if !strings.Contains(svg, `class="bar"`) {
-		t.Fatalf("bar has no class for styling: %s", svg)
+	if !strings.Contains(svg, `class="bar seg0"`) {
+		t.Fatalf("bar has no segment class for styling: %s", svg)
 	}
 	if !strings.Contains(svg, `class="axis"`) {
 		t.Fatalf("axis label has no class for styling: %s", svg)
@@ -85,7 +86,7 @@ func TestSVGBarChartShowsValueOnInteraction(t *testing.T) {
 		{Day: "2026-11-25", TokensIn: 10},
 		{Day: "2026-11-26", TokensIn: 40},
 	}
-	svg := string(svgBarChart(days, "Tokens", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
+	svg := string(svgBarChart(days, "Tokens", inSeries))
 
 	if !strings.Contains(svg, `class="col"`) {
 		t.Fatalf("bars are not wrapped in a focusable column group: %s", svg)
@@ -113,7 +114,7 @@ func TestSVGBarChartShowsTotalAndShare(t *testing.T) {
 		{Day: "2026-11-25", TokensIn: 10},
 		{Day: "2026-11-26", TokensIn: 30},
 	}
-	svg := string(svgBarChart(days, "Tokens", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }))
+	svg := string(svgBarChart(days, "Tokens", inSeries))
 
 	if !strings.Contains(svg, `class="total"`) || !strings.Contains(svg, `>40<`) {
 		t.Fatalf("chart lacks the series total 40: %s", svg)
@@ -184,7 +185,7 @@ func TestChartCSSSelectsAndDims(t *testing.T) {
 // made the chart stretch inside a wide card and look half empty.
 func TestSVGBarChartSizesToContent(t *testing.T) {
 	days := []storage.DayUsage{{Day: "2026-11-25"}, {Day: "2026-11-26"}}
-	svg := string(svgBarChart(days, "Tokens per day", func(storage.DayUsage) float64 { return 0 }))
+	svg := string(svgBarChart(days, "Tokens per day", chartSeries{"tokens", func(storage.DayUsage) float64 { return 0 }}))
 
 	if !strings.Contains(svg, `width="72"`) { // 2 bars at 24 + 12 gap
 		t.Fatalf("chart lacks its natural width: %s", svg)
@@ -194,5 +195,64 @@ func TestSVGBarChartSizesToContent(t *testing.T) {
 	}
 	if strings.Contains(svg, `width="100%"`) {
 		t.Fatalf("chart still stretches to its container: %s", svg)
+	}
+}
+
+// TestSVGBarChartStacksSeries covers the stacked token chart: one segment per
+// series, stacked from the baseline without gaps or overlaps, scaled by the
+// day's total rather than by one series, with a legend naming them.
+func TestSVGBarChartStacksSeries(t *testing.T) {
+	days := []storage.DayUsage{
+		{Day: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensOut: 60},
+	}
+	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
+
+	// in = 100 - 40 = 60, out = 60, cache = 40; the day totals 160, so the
+	// tallest allowed stack is chartHeight. Cumulative heights are rounded:
+	// 60/160 of 100 is 38, 120/160 is 75 and 160/160 is 100, so the segments are
+	// 38, 37 and 25 tall from the baseline up.
+	for _, want := range []string{
+		`class="bar seg0" x="0" y="96" width="24" height="38"`,
+		`class="bar seg1" x="0" y="59" width="24" height="37"`,
+		`class="bar seg2" x="0" y="34" width="24" height="25"`,
+	} {
+		if !strings.Contains(svg, want) {
+			t.Fatalf("segment %q missing: %s", want, svg)
+		}
+	}
+	// The tooltip and the readout carry the day total, not one segment.
+	if !strings.Contains(svg, "in 60 &middot; out 60 &middot; cache 40") {
+		t.Fatalf("column title lacks the per-series values: %s", svg)
+	}
+	if !strings.Contains(svg, `>160 &middot; 100.0%<`) {
+		t.Fatalf("readout lacks the day total: %s", svg)
+	}
+	// A legend names each segment; a single-series chart needs none.
+	if got := strings.Count(svg, `class="legend"`); got != len(tokenSeries) {
+		t.Fatalf("legend items = %d, want %d: %s", got, len(tokenSeries), svg)
+	}
+	for _, want := range []string{">in<", ">out<", ">cache<"} {
+		if !strings.Contains(svg, want) {
+			t.Fatalf("legend lacks %q: %s", want, svg)
+		}
+	}
+	if strings.Contains(string(svgBarChart(days, "Cost", tokenSeries[:1]...)), `class="legend"`) {
+		t.Fatal("a single-series chart draws a legend")
+	}
+}
+
+// TestUncached covers the split the token tables show: cache reads come out of
+// the prompt total and can never make it negative.
+func TestUncached(t *testing.T) {
+	cases := []struct{ in, cached, want int }{
+		{100, 40, 60},
+		{100, 0, 100},
+		{100, 100, 0},
+		{100, 250, 0}, // an upstream that reports cache reads above the total
+	}
+	for _, c := range cases {
+		if got := uncached(c.in, c.cached); got != c.want {
+			t.Errorf("uncached(%d, %d) = %d, want %d", c.in, c.cached, got, c.want)
+		}
 	}
 }

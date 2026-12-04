@@ -16,70 +16,146 @@ const chartHeight = 100
 // selected day's share of it.
 const totalBand = 34
 
-// svgBarChart renders one bar per day as a server-side SVG. value picks the
-// series to plot. An all-zero or empty series renders a flat baseline instead of
-// dividing by zero.
-func svgBarChart(days []storage.DayUsage, label string, value func(storage.DayUsage) float64) template.HTML {
+// chartSeries is one stack segment of a bar chart. value is that segment's size
+// for a day; label names it in the legend, the column titles and the column
+// readout.
+type chartSeries struct {
+	label string
+	value func(storage.DayUsage) float64
+}
+
+// svgBarChart renders one stacked bar per day as a server-side SVG, the series
+// drawn bottom-up in the order given. An all-zero or empty window renders a flat
+// baseline instead of dividing by zero.
+func svgBarChart(days []storage.DayUsage, label string, series ...chartSeries) template.HTML {
 	const (
 		barWidth = 24
 		gap      = 12
 		labelH   = 16
-		// charW is the monospace advance at the total's 18px size (0.6em), used
-		// to place the share readout right after the total.
-		charW = 10.8
+		legendH  = 18
+		// charW is the monospace advance of the legend at 10px (0.6em), used to
+		// lay its items out. charW18 is the same for the 18px total, used to place
+		// the share readout right after it.
+		charW   = 6
+		charW18 = 10.8
 	)
 	width := max(len(days)*(barWidth+gap), 1)
-	height := totalBand + chartHeight + labelH
-
-	var peak, total float64
-	values := make([]float64, len(days))
+	showLegend := len(series) > 1
+	if showLegend {
+		// The legend can outgrow a short window's bars, and the root SVG clips to
+		// its viewport, so the natural width has to cover it too.
+		legendW := 0
+		for _, s := range series {
+			legendW += 11 + len(s.label)*charW + 12
+		}
+		width = max(width, legendW)
+	}
+	// The peak is a day's stack total, so every bar keeps its true height.
+	peak, total := 0.0, 0.0
+	totals := make([]float64, len(days))
 	for i, d := range days {
-		v := value(d)
-		values[i] = v
-		peak = math.Max(peak, v)
-		total += v
+		for _, s := range series {
+			totals[i] += s.value(d)
+		}
+		peak = math.Max(peak, totals[i])
+		total += totals[i]
+	}
+	height := totalBand + chartHeight + labelH
+	if showLegend {
+		height += legendH
 	}
 
 	var b strings.Builder
 	// The width is the chart's natural size, not 100%: the card around it shrinks
 	// to fit, so the bars fill their box instead of half of a wide one.
 	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s" style="max-width:100%%;height:auto">`,
-		width, height, width, height, template.HTMLEscapeString(label))
+		width, height, width, height, template.HTMLEscapeString(seriesLabels(label, series)))
 	fmt.Fprintf(&b, `<title>%s</title>`, template.HTMLEscapeString(label))
 
 	// The series total sits above the bars; the selected day's share appears
 	// right after it, at a fixed offset so the two never overlap.
 	totalText := abbr(total)
-	shareX := int(float64(len(totalText))*charW) + 18
+	shareX := int(float64(len(totalText))*charW18) + 18
 	fmt.Fprintf(&b, `<text class="totalcap" x="0" y="10">total</text>`)
 	fmt.Fprintf(&b, `<text class="total" x="0" y="28">%s</text>`, totalText)
 
-	for i, d := range days {
-		v := values[i]
-		barH := 0.0
-		if peak > 0 {
-			barH = math.Round(v / peak * chartHeight)
+	// scale turns a token count into plot units; a zero peak keeps every segment
+	// flat instead of dividing by zero.
+	scale := func(v float64) float64 {
+		if peak == 0 {
+			return 0
 		}
+		return math.Round(v / peak * chartHeight)
+	}
+
+	for i, d := range days {
 		x := i * (barWidth + gap)
-		y := totalBand + chartHeight - barH
 		// Each column is a focusable group: hovering, clicking or tapping it
-		// reveals that day's value and share in the header, so touch works without
-		// JavaScript. The value is not drawn on the bar itself.
-		fmt.Fprintf(&b, `<g class="col" tabindex="0"><title>%s: %s</title>`, d.Day, abbr(v))
-		fmt.Fprintf(&b, `<rect class="bar" x="%d" y="%.0f" width="%d" height="%.0f" rx="2"/>`,
-			x, y, barWidth, barH)
+		// reveals that day's values and share in the header, so touch works
+		// without JavaScript. The values are not drawn on the bar itself.
+		fmt.Fprintf(&b, `<g class="col" tabindex="0"><title>%s: %s</title>`,
+			d.Day, seriesTitle(series, d))
+		// Segments stack from the baseline. Cumulative heights are rounded, not
+		// each segment, so the stack's top matches the bar total and no hairline
+		// gap or overlap appears between segments.
+		cum := 0.0
+		for j, s := range series {
+			from := scale(cum)
+			cum += s.value(d)
+			to := scale(cum)
+			fmt.Fprintf(&b, `<rect class="bar seg%d" x="%d" y="%.0f" width="%d" height="%.0f" rx="2"/>`,
+				j, x, totalBand+chartHeight-to, barWidth, to-from)
+		}
 		// The share is inside the column, so the focused bar is the one that shows
 		// it; CSS hides it for every other column.
 		fmt.Fprintf(&b, `<text class="share" x="%d" y="28">%s &middot; %s</text>`,
-			shareX, abbr(v), shareOf(v, total))
+			shareX, abbr(totals[i]), shareOf(totals[i], total))
 		fmt.Fprintf(&b, `</g>`)
 		fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d">%s</text>`,
 			x, totalBand+chartHeight+12, shortDay(d.Day))
 	}
 
+	if showLegend {
+		legendX := 0
+		legendY := totalBand + chartHeight + labelH + 12
+		for j, s := range series {
+			fmt.Fprintf(&b, `<rect class="bar seg%d" x="%d" y="%d" width="7" height="7"/>`,
+				j, legendX, legendY-8)
+			fmt.Fprintf(&b, `<text class="legend" x="%d" y="%d">%s</text>`,
+				legendX+11, legendY, template.HTMLEscapeString(s.label))
+			legendX += 11 + len(s.label)*charW + 12
+		}
+	}
+
 	fmt.Fprintf(&b, `<line class="baseline" x1="0" y1="%d" x2="%d" y2="%d"/></svg>`,
 		totalBand+chartHeight, width, totalBand+chartHeight)
 	return template.HTML(b.String())
+}
+
+// seriesLabels names the chart and the series it stacks, for the accessible
+// label.
+func seriesLabels(label string, series []chartSeries) string {
+	if len(series) < 2 {
+		return label
+	}
+	labels := make([]string, len(series))
+	for i, s := range series {
+		labels[i] = s.label
+	}
+	return label + " (" + strings.Join(labels, ", ") + ")"
+}
+
+// seriesTitle lists a day's values across all series, for the column tooltip. A
+// single series needs no name.
+func seriesTitle(series []chartSeries, d storage.DayUsage) string {
+	if len(series) == 1 {
+		return abbr(series[0].value(d))
+	}
+	parts := make([]string, len(series))
+	for i, s := range series {
+		parts[i] = fmt.Sprintf("%s %s", s.label, abbr(s.value(d)))
+	}
+	return strings.Join(parts, " &middot; ")
 }
 
 // shortDay renders a YYYY-MM-DD day as MM-DD for an axis tick.

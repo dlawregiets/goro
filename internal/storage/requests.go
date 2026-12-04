@@ -74,11 +74,12 @@ func (db *DB) ListRequests(userID int64, limit int) ([]Request, error) {
 
 // DayUsage is one UTC day of traffic.
 type DayUsage struct {
-	Day       string
-	Requests  int
-	TokensIn  int
-	TokensOut int
-	Cost      float64
+	Day             string
+	Requests        int
+	TokensIn        int
+	TokensOut       int
+	TokensCacheRead int
+	Cost            float64
 }
 
 // ModelUsage is one alias's traffic over the window.
@@ -155,7 +156,7 @@ func (db *DB) dailyUsage(userID, providerID int64, days int) ([]DayUsage, error)
 	start := now.AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
 
 	query := `SELECT DATE(requests.ts) AS day, COUNT(*), COALESCE(SUM(tokens_in), 0),
-		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(cost), 0)
+		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(cost), 0)
 		FROM requests`
 	if providerID != 0 {
 		query += ` JOIN models ON models.id = requests.model_id`
@@ -181,7 +182,7 @@ func (db *DB) dailyUsage(userID, providerID int64, days int) ([]DayUsage, error)
 	byDay := make(map[string]DayUsage, days)
 	for rows.Next() {
 		var d DayUsage
-		if err := rows.Scan(&d.Day, &d.Requests, &d.TokensIn, &d.TokensOut, &d.Cost); err != nil {
+		if err := rows.Scan(&d.Day, &d.Requests, &d.TokensIn, &d.TokensOut, &d.TokensCacheRead, &d.Cost); err != nil {
 			return nil, err
 		}
 		byDay[d.Day] = d

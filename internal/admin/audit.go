@@ -107,19 +107,25 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 // usageDays is the window every dashboard covers.
 const usageDays = 14
 
+// tokenSeries splits a day's prompt volume the way it is billed: fresh input at
+// the prompt price, cached input at the cache price, and output.
+var tokenSeries = []chartSeries{
+	{"in", func(d storage.DayUsage) float64 { return float64(uncached(d.TokensIn, d.TokensCacheRead)) }},
+	{"out", func(d storage.DayUsage) float64 { return float64(d.TokensOut) }},
+	{"cache", func(d storage.DayUsage) float64 { return float64(d.TokensCacheRead) }},
+}
+
 // dashboardFor turns a usage window into the charts and figures both the
 // dashboard and a provider's page show.
 func dashboardFor(days []storage.DayUsage, byModel []storage.ModelUsage, isAdmin bool) dashboardData {
 	return dashboardData{
-		Requests: svgBarChart(days, "Requests per day", func(d storage.DayUsage) float64 {
+		Requests: svgBarChart(days, "Requests per day", chartSeries{"requests", func(d storage.DayUsage) float64 {
 			return float64(d.Requests)
-		}),
-		Tokens: svgBarChart(days, "Tokens per day", func(d storage.DayUsage) float64 {
-			return float64(d.TokensIn + d.TokensOut)
-		}),
-		Cost: svgBarChart(days, "Cost per day", func(d storage.DayUsage) float64 {
+		}}),
+		Tokens: svgBarChart(days, "Tokens per day", tokenSeries...),
+		Cost: svgBarChart(days, "Cost per day", chartSeries{"cost", func(d storage.DayUsage) float64 {
 			return d.Cost
-		}),
+		}}),
 		Days:    len(days),
 		Totals:  totals(days),
 		ByModel: byModel,
@@ -144,6 +150,10 @@ type dayTotals struct {
 	Tokens   int
 	Cost     float64
 }
+
+// uncached returns the prompt tokens billed at the full prompt rate. Upstreams
+// report the prompt total with the cache reads inside it.
+func uncached(in, cached int) int { return max(in-cached, 0) }
 
 // totals sums a usage window.
 func totals(days []storage.DayUsage) dayTotals {

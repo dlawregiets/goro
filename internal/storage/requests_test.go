@@ -80,7 +80,7 @@ func TestDailyUsage(t *testing.T) {
 
 	cost := 0.5
 	rows := []Request{
-		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, Cost: &cost, Status: 200},
+		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 5, Cost: &cost, Status: 200},
 		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 20, TokensOut: 2, Status: 200},
 		{TS: yesterday, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 5, TokensOut: 7, Cost: &cost, Status: 200},
 	}
@@ -102,8 +102,8 @@ func TestDailyUsage(t *testing.T) {
 	if today.Day != now.Format("2006-01-02") {
 		t.Fatalf("last day = %q, want today %q", today.Day, now.Format("2006-01-02"))
 	}
-	if today.Requests != 2 || today.TokensIn != 30 || today.TokensOut != 3 {
-		t.Fatalf("today = %+v, want 2 requests / 30 in / 3 out", today)
+	if today.Requests != 2 || today.TokensIn != 30 || today.TokensOut != 3 || today.TokensCacheRead != 5 {
+		t.Fatalf("today = %+v, want 2 requests / 30 in / 3 out / 5 cache read", today)
 	}
 	if today.Cost != 0.5 {
 		t.Fatalf("today.Cost = %v, want 0.5 (NULL costs skipped)", today.Cost)

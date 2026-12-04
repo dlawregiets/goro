@@ -65,7 +65,7 @@ func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool, modelsDevURL string) 
 		db:     db,
 		cipher: c,
 		templates: template.Must(template.New("goro").
-			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt, "comma": comma, "abbr": abbr}).
+			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt, "comma": comma, "abbr": abbr, "uncached": uncached}).
 			ParseFS(templateFS, "templates/*.html")),
 		plainHTTP:      plainHTTP,
 		openRouterBase: defaultOpenRouterBase,
