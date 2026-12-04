@@ -1,0 +1,15 @@
+services:
+  goro:
+    build: .
+    image: goro:local
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    # GORO_MASTER_KEY and GORO_ADMIN_PASSWORD (see .env.example).
+    env_file: .env
+    # Run as the host user that owns GORO_DATA_DIR, so the database and
+    # cert.pem/key.pem stay owned by you instead of uid 10001.
+    user: "${GORO_UID:-10001}:${GORO_GID:-10001}"
+    volumes:
+      # Holds goro.db plus the self-signed cert.pem/key.pem.
+      - ${GORO_DATA_DIR:-./data}:/data
