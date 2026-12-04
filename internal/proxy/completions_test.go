@@ -265,6 +265,32 @@ func TestChatCompletionsUnknownAlias(t *testing.T) {
 	}
 }
 
+// TestChatCompletionsDisabledProvider rejects calls to models on a disabled
+// provider without touching the upstream, the same 404 as a disabled alias.
+func TestChatCompletionsDisabledProvider(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SetProviderEnabled(p.ID, false); err != nil {
+		t.Fatalf("SetProviderEnabled: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/chat/completions", completionBody)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+	if u.callCount != 0 {
+		t.Fatalf("upstream called %d times, want 0", u.callCount)
+	}
+}
+
 func TestChatCompletionsDisabledAlias(t *testing.T) {
 	f := newFixture(t)
 	u := newUpstream(t, http.StatusOK, upstreamOK)

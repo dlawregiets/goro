@@ -81,13 +81,13 @@ func (db *DB) ModelByID(id int64) (Model, error) {
 		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers FROM models WHERE id = ?`, id))
 }
 
-// ListModels returns all models, or only enabled ones.
+// ListModels returns all models, or only enabled ones on enabled providers.
 func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
-	query := `SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers FROM models`
+	query := `SELECT m.id, m.provider_id, m.upstream_id, m.alias, m.enabled, m.allowlist, m.context_length, m.max_output_tokens, m.reasoning, m.reasoning_effort, m.extra_headers FROM models m`
 	if enabledOnly {
-		query += ` WHERE enabled = 1`
+		query += ` JOIN providers p ON p.id = m.provider_id WHERE m.enabled = 1 AND p.enabled = 1`
 	}
-	query += ` ORDER BY alias`
+	query += ` ORDER BY m.alias`
 
 	rows, err := db.sql.Query(query)
 	if err != nil {

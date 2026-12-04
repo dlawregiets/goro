@@ -448,6 +448,25 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/providers", "provider-added"), http.StatusSeeOther)
 }
 
+// toggleProvider flips a provider's enabled flag. Its models stay configured
+// but vanish from /v1/models and fail routing until re-enabled.
+func (a *Admin) toggleProvider(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown provider.")
+		return
+	}
+	if err := a.db.ToggleProviderEnabled(id); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			a.renderProviders(w, http.StatusNotFound, r, "Unknown provider.")
+			return
+		}
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot change that provider.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/providers", "provider-toggled"), http.StatusSeeOther)
+}
+
 // deleteProvider removes a provider and its models.
 func (a *Admin) deleteProvider(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

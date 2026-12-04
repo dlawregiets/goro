@@ -43,7 +43,7 @@
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Name</th><th>Slug</th><th class="hide-sm">Base URL</th><th>Kind</th><th>Models</th></tr></thead>
+  <thead><tr><th>Name</th><th>Slug</th><th class="hide-sm">Base URL</th><th>Kind</th><th>Status</th><th>Models</th><th></th></tr></thead>
   <tbody>
   {{range .Data.Providers}}
     <tr>
@@ -51,10 +51,17 @@
       <td><code>{{.Slug}}</code></td>
       <td class="muted hide-sm">{{.BaseURL}}</td>
       <td>{{.Kind}}</td>
+      <td>{{if .Enabled}}<span class="ok">enabled</span>{{else}}<span class="muted">disabled</span>{{end}}</td>
       <td>{{.Models}}</td>
+      <td>
+        <form class="inline" method="post" action="/admin/providers/{{.ID}}/toggle">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button class="secondary" type="submit">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
+        </form>
+      </td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="empty">No providers yet — add your first one above, for example <code>openrouter</code> with base URL <code>https://openrouter.ai/api/v1</code>.</td></tr>
+    <tr><td colspan="7" class="empty">No providers yet — add your first one above, for example <code>openrouter</code> with base URL <code>https://openrouter.ai/api/v1</code>.</td></tr>
   {{end}}
   </tbody>
 </table>

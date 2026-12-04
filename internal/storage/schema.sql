@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS providers (
 	base_url    TEXT NOT NULL,
 	api_key_enc       BLOB NOT NULL,
 	kind              TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter')),
+	enabled      INTEGER NOT NULL DEFAULT 1,
 	opencode_session  INTEGER NOT NULL DEFAULT 0,
 	-- extra_headers is a JSON object of static headers sent on every upstream
 	-- request; NULL when the provider sets none.

@@ -138,6 +138,47 @@ func TestAuthRejectsBadKeys(t *testing.T) {
 	}
 }
 
+// TestModelsListHidesDisabledProviders keeps /v1/models to providers that are
+// switched on: disabling hides every alias, re-enabling brings them back.
+func TestModelsListHidesDisabledProviders(t *testing.T) {
+	f := newFixture(t)
+	f.addModel(t, "openrouter/deepseek", true)
+	p := f.provider(t)
+	if err := f.db.SetProviderEnabled(p.ID, false); err != nil {
+		t.Fatalf("SetProviderEnabled: %v", err)
+	}
+
+	ids := func() []string {
+		resp, err := f.get(t, "/v1/models", f.key)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		defer resp.Body.Close()
+		var body struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.UnmarshalRead(resp.Body, &body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		var out []string
+		for _, m := range body.Data {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	if got := ids(); len(got) != 0 {
+		t.Fatalf("models = %v, want none while the provider is disabled", got)
+	}
+	if err := f.db.SetProviderEnabled(p.ID, true); err != nil {
+		t.Fatalf("SetProviderEnabled: %v", err)
+	}
+	if got := ids(); len(got) != 1 || got[0] != "openrouter/deepseek" {
+		t.Fatalf("models = %v, want only openrouter/deepseek after re-enable", got)
+	}
+}
+
 func TestModelsListsEnabledAliases(t *testing.T) {
 	f := newFixture(t)
 	f.addModel(t, "openrouter/deepseek", true)

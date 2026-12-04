@@ -6,6 +6,7 @@
 <div class="stat">
   <div><span>Base URL</span>{{.Data.BaseURL}}</div>
   <div><span>Kind</span>{{.Data.Kind}}</div>
+  <div><span>Status</span>{{if .Data.Enabled}}enabled{{else}}disabled{{end}}</div>
   <div><span>API key</span>{{if .Data.KeySet}}set{{else}}missing{{end}}</div>
   <div><span>Session header</span>{{if .Data.OpenCodeSession}}OpenCode{{else}}—{{end}}</div>
   <div><span>models.dev</span>{{if .Data.DevID}}{{.Data.DevID}}{{else}}not linked{{end}}</div>
@@ -15,6 +16,10 @@
 <div class="row">
   <a class="btn" href="/admin/providers/{{.Data.ID}}/models">manage models</a>
   <a class="btn" href="/admin/providers/{{.Data.ID}}/edit">edit</a>
+  <form class="inline" method="post" action="/admin/providers/{{.Data.ID}}/toggle">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="secondary" type="submit">{{if .Data.Enabled}}Disable{{else}}Enable{{end}}</button>
+  </form>
   <form class="inline" method="post" action="/admin/providers/{{.Data.ID}}/delete"
         onsubmit="return confirm('Delete {{.Data.Name}}? Its exposed models and their price history go too.')">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">

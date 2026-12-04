@@ -110,6 +110,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("GET /admin/providers/{id}", a.requireAdmin(http.HandlerFunc(a.providerPage)))
 	mux.Handle("POST /admin/providers/{id}", a.requireAdmin(http.HandlerFunc(a.updateProvider)))
 	mux.Handle("POST /admin/providers/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteProvider)))
+	mux.Handle("POST /admin/providers/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleProvider)))
 	mux.Handle("GET /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.providerModelsPage)))
 	mux.Handle("POST /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.createModel)))
 	mux.Handle("POST /admin/models/{id}/allowlist", a.requireAdmin(http.HandlerFunc(a.setModelAllowlist)))
@@ -342,6 +343,7 @@ func saveError(err error, taken string) string {
 var flashes = map[string]string{
 	"provider-added":   "Provider added.",
 	"provider-updated": "Provider saved.",
+	"provider-toggled": "Provider updated.",
 	"provider-deleted": "Provider deleted.",
 	"model-added":      "Model exposed. Copy the alias into your harness.",
 	"model-toggled":    "Model updated.",

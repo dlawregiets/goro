@@ -120,8 +120,8 @@ func readCapped(r io.Reader, limit int64) ([]byte, error) {
 	return body, nil
 }
 
-// route resolves an alias to its model and provider, rejecting disabled models
-// and aliases outside the user's grant.
+// route resolves an alias to its model and provider, rejecting disabled models,
+// disabled providers and aliases outside the user's grant.
 func (p *Proxy) route(alias string, user storage.User) (storage.Model, storage.Provider, error) {
 	model, err := p.db.ModelByAlias(alias)
 	if err != nil {
@@ -133,6 +133,9 @@ func (p *Proxy) route(alias string, user storage.User) (storage.Model, storage.P
 	provider, err := p.db.ProviderByID(model.ProviderID)
 	if err != nil {
 		return storage.Model{}, storage.Provider{}, err
+	}
+	if !provider.Enabled {
+		return storage.Model{}, storage.Provider{}, storage.ErrNotFound
 	}
 	return model, provider, nil
 }

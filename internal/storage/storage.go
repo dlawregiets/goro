@@ -92,6 +92,17 @@ func migrate(conn *sql.DB) error {
 			return err
 		}
 	}
+	hasEnabled, err := columnExists(conn, "providers", "enabled")
+	if err != nil {
+		return err
+	}
+	if !hasEnabled {
+		if _, err := conn.Exec(
+			`ALTER TABLE providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+	}
+
 	hasOpenCode, err := columnExists(conn, "providers", "opencode_session")
 	if err != nil {
 		return err

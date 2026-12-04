@@ -530,6 +530,47 @@ func TestExposeTypedUpstreamID(t *testing.T) {
 	}
 }
 
+func TestToggleProvider(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	resp := f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "name": {"OpenRouter"}, "slug": {"openrouter"},
+		"base_url": {upstream.URL}, "kind": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	p := providers[0]
+	if !p.Enabled {
+		t.Fatal("new provider is disabled, want enabled")
+	}
+
+	toggle := f.post(t, "/admin/providers/"+itoa(p.ID)+"/toggle", url.Values{"csrf_token": {token}}, session)
+	toggle.Body.Close()
+	if toggle.StatusCode != http.StatusSeeOther {
+		t.Fatalf("toggle status = %d, want 303", toggle.StatusCode)
+	}
+	if got, _ := f.db.ProviderByID(p.ID); got.Enabled {
+		t.Fatal("toggle did not disable the provider")
+	}
+
+	toggle = f.post(t, "/admin/providers/"+itoa(p.ID)+"/toggle", url.Values{"csrf_token": {token}}, session)
+	toggle.Body.Close()
+	if toggle.StatusCode != http.StatusSeeOther {
+		t.Fatalf("second toggle status = %d, want 303", toggle.StatusCode)
+	}
+	if got, _ := f.db.ProviderByID(p.ID); !got.Enabled {
+		t.Fatal("second toggle did not re-enable the provider")
+	}
+
+	unknown := f.post(t, "/admin/providers/999999/toggle", url.Values{"csrf_token": {token}}, session)
+	unknown.Body.Close()
+	if unknown.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown provider toggle status = %d, want 404", unknown.StatusCode)
+	}
+}
+
 func TestToggleAndDeleteModel(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
@@ -605,6 +646,7 @@ func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 	posts := map[string]url.Values{
 		"/admin/providers":                           {"csrf_token": {bobToken}, "name": {"X"}, "slug": {"x"}, "base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"k"}},
 		"/admin/providers/" + itoa(p.ID) + "/delete": {"csrf_token": {bobToken}},
+		"/admin/providers/" + itoa(p.ID) + "/toggle": {"csrf_token": {bobToken}},
 		"/admin/providers/" + itoa(p.ID) + "/models": {"csrf_token": {bobToken}, "upstream_id": {"m"}, "alias": {"x/y"}},
 		"/admin/models/" + itoa(m.ID) + "/toggle":    {"csrf_token": {bobToken}},
 		"/admin/models/" + itoa(m.ID) + "/delete":    {"csrf_token": {bobToken}},
