@@ -5,6 +5,8 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Sections marked as generated were built from commit subjects, not release prose.
+
 ## [Unreleased]
 
 ### Added
@@ -87,6 +89,179 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The wait for the upstream's first response bytes is bounded (60s), and
   SIGTERM waits 5 minutes for in-flight generations instead of 10 seconds.
 
+## [0.9.1] - 2026-12-03
+
+<!-- generated from commit subjects -->
+
+### Added
+
+- run Goro with docker compose
+
+### Fixed
+
+- accept logins proxied through a reverse proxy
+
+## [0.9.0] - 2026-12-03
+
+<!-- generated from commit subjects -->
+
+### Added
+
+- abbreviate dashboard figures to K/M/B/T
+- show the app mark beside the name
+- use the traced logo as the app mark
+- set static extra headers per provider
+- set static extra headers per model
+- fold the models page into openable rows
+- set model headers while exposing the model
+- add a provider page and move its actions there
+- show a provider's own usage on its page
+- split prompt tokens into fresh and cached, stack the token chart
+
+### Fixed
+
+- say that token "in" already includes cached tokens
+- size charts to their content and show the readout on hover
+
+## [0.8.0] - 2026-12-01
+
+<!-- generated from commit subjects -->
+
+### Added
+
+- report the module version for go install builds
+
+## [0.7.0] - 2026-12-01
+
+<!-- generated from commit subjects -->
+
+### Added
+
+- cache the models.dev snapshot in memory
+- record provider dev_id and model reasoning
+- add providers from the models.dev snapshot
+- list and expose models from the models.dev snapshot
+- refresh prices from the models.dev snapshot
+
+### Changed
+
+- update README with some background from on why I started the project
+- drop per-vendor /models parsing, document models.dev
+
+### Fixed
+
+- store NULL dev_id for providers without a models.dev link
+- validate snapshot-derived providers, show their destination
+- harden the models.dev snapshot and its admin pages
+
+## [0.6.0] - 2026-11-29
+
+<!-- generated from commit subjects -->
+
+### Added
+
+- group the dashboard's counts in thousands
+- group the usage table's numbers too
+- store per-user model access
+- enforce per-user model access in the proxy
+- admin page for per-user model access
+
+### Changed
+
+- gofmt test files so CI's formatting check passes
+- modern for-range in test, check io.Copy error
+
+### Fixed
+
+- address audit findings across proxy, admin and storage
+- store only session token digests
+- make password changes and resets atomic
+- strip client-supplied OpenRouter model fallback fields
+- separate known-zero prices from unknown
+- surface stream failures and bound the waits around streaming
+- per-account login throttling and cross-site login rejection
+- loopback cookies Secure, no redirect following, private DB files, stale-key save, global body cap
+- close the login/password-change race; harden catalog egress, 3xx streams, line memory
+- keep legacy zero prices unknown, audit truncated compat retries
+
+## [0.5.1] - 2026-11-27
+
+<!-- generated from commit subjects -->
+
+### Fixed
+
+- read models.dev per-million prices from the upstream catalog
+- stay quiet when the client cancels a stream
+
+## [0.5.0] - 2026-11-27
+
+<!-- generated from commit subjects -->
+
+### Added
+
+- storage open with schema
+- AES-GCM upstream key encryption
+- users and API key storage
+- provider/model storage with price snapshots
+- request audit storage
+- proxy key auth and model listing
+- non-streaming completions with usage audit
+- SSE passthrough with usage capture and compat retry
+- OpenRouter provider routing
+- upstream model catalog client
+- admin sessions, CSRF, bootstrap
+- user and key management UI
+- provider and model management UI
+- audit log and usage dashboard
+- TLS server and main wiring
+- allow plain HTTP on any address behind GORO_INSECURE_HTTP
+- bootstrap password is first-start only and forces a change at first login
+- send x-opencode-session for OpenCode providers
+- reveal chart values on hover and click
+- summarize tokens per model on the dashboard
+- show a chart total and the selected day's share on the daily graphs
+- print the version with -version, and scan for vulnerabilities and leaked secrets in CI
+
+### Changed
+
+- gofmt proxy package
+- flash confirmations, confirm dialogs, empty states, dark mode, responsive tables
+- terminal UI (direction A) with mobile layout
+- read the models table once when counting per provider
+- drop the fake API key validateProvider was fed to skip a check
+- read the user list once on the audit page
+
+### Fixed
+
+- address review findings (SSE framing, provider edit, price refresh, passwords)
+- apply GORO_ADMIN_PASSWORD on every start so a restart cannot lock the admin out
+- trim the configured admin password, explain the first sign-in, add admin password recovery
+- drop stale session cookies and log why a session was rejected
+- stream SSE events of any size instead of ending the response at 4 MiB
+- theme chart bars via CSS classes so they are not black
+- copy button falls back to selecting the key when the clipboard API is unavailable
+- keep the session-header checkbox at its natural size
+- read usage from SSE events that omit the space after data:
+- never fail a paid request because its price lookup failed
+- keep the client's request body numbers exact when rewriting
+- bound what an upstream answer can make the proxy buffer
+- log failed audit inserts instead of discarding the error
+- expire UI sessions and end them when a password changes
+- apply the 8-character minimum to new users too
+- derive CSRF tokens from the session so they survive a restart
+- confirm an allowlist save with its own message
+- store a provider's OpenCode flag in the same INSERT as the rest
+- regenerate the self-signed pair when only one half exists
+- make an unknown username take as long to reject as a wrong password
+- tell a duplicate name apart from a failed write
+- cut audit error summaries on a rune boundary
+- flip a model's enabled flag in one statement
+- bound request reads and idle keep-alives on the server
+- drop the value label that appeared on top of a bar when it was selected
+- report the upstream context window in /v1/models
+- report the upstream output cap in /v1/models alongside the context window
+- read token limits from DeepSeek- and models.dev-shaped catalogs
+
 ## [0.1.0] - 2026-11-26
 
 First public release.
@@ -110,3 +285,4 @@ First public release.
 - `-reset-admin-password` flag for recovering a locked-out admin account.
 - Docker image and static binaries for Linux, macOS, and Windows on amd64 and
   arm64.
+
