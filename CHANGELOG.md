@@ -9,6 +9,8 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-06
+
 ### Added
 
 - Model access is per user: an admin can restrict one account, on
