@@ -1,28 +1,85 @@
 name: Release
 
+# Only a release commit on main starts a release. A pushed tag changes nothing.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  goreleaser:
+  release:
+    if: "startsWith(github.event.head_commit.message, 'release: v')"
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+      tag: ${{ steps.verify.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
+      - name: Verify the release commit
+        id: verify
+        run: |
+          set -euo pipefail
+          subject=$(git log -1 --format=%s)
+          if [[ ! $subject =~ ^release:\ v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::head commit subject is not a release commit: $subject"
+            exit 1
+          fi
+          version=${BASH_REMATCH[1]}
+
+          [ -f VERSION ] || { echo "::error::VERSION is missing"; exit 1; }
+          read -r file_version < VERSION
+          [ "$file_version" = "$version" ] || {
+            echo "::error::VERSION holds $file_version, the commit subject says $version"
+            exit 1
+          }
+
+          grep -q "^## \[$version\]" CHANGELOG.md || {
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          }
+
+          # The release commit moves everything out of Unreleased.
+          if awk '/^## \[Unreleased\]/ { inside = 1; next } /^## \[/ { inside = 0 } inside && /[^[:space:]]/ { found = 1 } END { exit !found }' CHANGELOG.md; then
+            echo "::error::## [Unreleased] still has entries"
+            exit 1
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
       - run: go test ./...
+      - run: go build ./cmd/goro
+
+      # The tag belongs to the release commit, so it is created here and never
+      # by a person.
+      - name: Tag the release commit
+        env:
+          TAG: ${{ steps.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            tagged=$(git rev-list -n1 "$TAG")
+            if [ "$tagged" = "$(git rev-parse HEAD)" ]; then
+              echo "$TAG already points at this commit; building it again"
+            else
+              echo "::error::$TAG already exists on $tagged, not on this commit"
+              exit 1
+            fi
+          else
+            git tag "$TAG"
+            git push origin "refs/tags/$TAG"
+          fi
 
       - uses: goreleaser/goreleaser-action@v7
         with:
@@ -33,7 +90,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   docker:
-    needs: goreleaser
+    needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -55,8 +112,8 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.release.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release.outputs.tag }}
 
       - uses: docker/build-push-action@v7
         with:
