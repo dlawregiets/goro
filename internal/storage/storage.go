@@ -157,10 +157,9 @@ var migrations = []struct {
 // currentSchemaVersion is the newest PRAGMA user_version this build writes.
 const currentSchemaVersion = 7
 
-// setSchemaVersion writes it. PRAGMA accepts no bind parameter, so the number
-// is part of the SQL text; TestSetSchemaVersionMatchesCurrent keeps the two in
-// step.
-const setSchemaVersion = `PRAGMA user_version = 7`
+// setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
+// to be part of the SQL text; it is built once from the constant above.
+var setSchemaVersion = fmt.Sprintf(`PRAGMA user_version = %d`, currentSchemaVersion)
 
 // migrate brings databases created by an older schema up to date. schema.sql
 // only creates missing tables, so columns added later need an explicit step.

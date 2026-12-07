@@ -657,8 +657,7 @@ func TestSubcommandParsing(t *testing.T) {
 		t.Fatalf("stray argument exit code = %d, want 2", code)
 	}
 
-	// -version answers without any configuration, whichever side of the mode
-	// name it sits on.
+	// -version answers without any configuration, after the mode name.
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
@@ -731,6 +730,34 @@ func TestHandlerSurfacePerMode(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAPIModeDoesNotBootstrapAdmin pins the other half of the provisioning
+// rule: an api process leaves the database exactly as it found it, so a fresh
+// file gets no admin account from it.
+func TestAPIModeDoesNotBootstrapAdmin(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "fresh.db")
+	db, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	db.Close()
+
+	app, err := newApp(config{
+		masterKey:    strings.Repeat("ab", 32),
+		dbPath:       dbPath,
+		adminPW:      "admin-pw",
+		modelsDevURL: "http://127.0.0.1:1/api.json",
+		mode:         modeAPI,
+	})
+	if err != nil {
+		t.Fatalf("newApp (api): %v", err)
+	}
+	defer app.db.Close()
+
+	if _, err := app.db.UserByUsername("admin"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("api mode bootstrapped an admin: UserByUsername err = %v, want ErrNotFound", err)
 	}
 }
 

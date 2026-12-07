@@ -196,9 +196,15 @@ admin app provisioned, and refuses to start when the file is missing or its
 schema is out of date. After an upgrade, start the admin app once before
 starting the api app.
 
-To run the surfaces as two processes, give each its own listener:
+To run the surfaces as two processes, give each its own listener. Both need the
+same `GORO_DB` and the same `GORO_MASTER_KEY`: the key decrypts the provider keys
+and sessions in that database, and a mismatch only shows up as failed requests,
+not at startup.
 
 ```sh
+export GORO_DB=/data/goro.db
+export GORO_MASTER_KEY=...                # the key this database was created with
+
 GORO_LISTEN=127.0.0.1:8443 GORO_MODE=admin ./goro
 GORO_LISTEN=0.0.0.0:9443 GORO_MODE=api ./goro
 ```

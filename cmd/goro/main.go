@@ -61,15 +61,16 @@ func resolveMode(cli, env string) (string, error) {
 	case modeServe, modeAdmin, modeAPI:
 		return mode, nil
 	}
-	source := "the subcommand"
+	source := "subcommand"
 	if cli == "" {
 		source = "GORO_MODE"
 	}
 	return "", fmt.Errorf("unknown %s %q: use admin, api or serve", source, mode)
 }
 
-// splitSubcommand lifts an optional leading mode name off the arguments. A mode
-// word never starts with a dash, so -version keeps working in either position.
+// splitSubcommand lifts an optional leading mode name off the arguments. It has
+// to come before any flag, so `goro api -version` works; a mode word after a
+// flag is a stray argument and is rejected.
 func splitSubcommand(args []string) (string, []string) {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		return args[0], args[1:]

@@ -336,30 +336,3 @@ func TestOpenExistingAcceptsProvisionedDatabase(t *testing.T) {
 		t.Fatalf("role = %q, want admin", user.Role)
 	}
 }
-
-// TestSetSchemaVersionMatchesCurrent keeps the SQL text and the numeric
-// constant in step: PRAGMA takes no bind parameter, so the number is written
-// twice.
-func TestSetSchemaVersionMatchesCurrent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "version.db")
-
-	db, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer db.Close()
-
-	if _, err := db.sql.Exec(`PRAGMA user_version = 0`); err != nil {
-		t.Fatalf("reset version: %v", err)
-	}
-	if _, err := db.sql.Exec(setSchemaVersion); err != nil {
-		t.Fatalf("exec %s: %v", setSchemaVersion, err)
-	}
-	var version int
-	if err := db.sql.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatalf("read version: %v", err)
-	}
-	if version != currentSchemaVersion {
-		t.Fatalf("%s wrote version %d, want %d", setSchemaVersion, version, currentSchemaVersion)
-	}
-}
