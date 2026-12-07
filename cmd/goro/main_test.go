@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"errors"
 	"io"
 	"net/http"
@@ -557,6 +558,38 @@ func TestLoadOrCreateCertRegeneratesWhenKeyIsMissing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, keyFileName)); err != nil {
 		t.Fatalf("key not regenerated: %v", err)
+	}
+}
+
+// TestRunResetAdminPasswordInAPIMode covers recovery against a database the
+// api gate would refuse: the reset provisions it first, because the operator
+// asked to recover, not to serve.
+func TestRunResetAdminPasswordInAPIMode(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "goro.db")
+
+	t.Setenv("GORO_MASTER_KEY", strings.Repeat("ab", 32))
+	t.Setenv("GORO_DB", dbPath)
+	t.Setenv("GORO_ADMIN_PASSWORD", "recovered-password")
+
+	// Bootstrap the admin account, then leave the database one schema version
+	// behind, as after a binary upgrade no admin app has started on.
+	if code := runWithArgs([]string{"-reset-admin-password"}); code != 0 {
+		t.Fatalf("bootstrap reset: exit code = %d, want 0", code)
+	}
+	conn, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if _, err := conn.Exec(`PRAGMA user_version = 6`); err != nil {
+		t.Fatalf("downgrade user_version: %v", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	if code := runWithArgs([]string{"api", "-reset-admin-password"}); code != 0 {
+		t.Fatalf("api reset on an outdated database: exit code = %d, want 0", code)
 	}
 }
 

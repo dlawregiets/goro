@@ -41,10 +41,8 @@ func loadOrCreateCert(dir string) (tls.Certificate, error) {
 
 	// Both files must be there: a certificate without its key cannot serve, and
 	// is cheaper to regenerate than to explain.
-	if _, err := os.Stat(certPath); err == nil {
-		if _, err := os.Stat(keyPath); err == nil {
-			return loadCert(certPath, keyPath)
-		}
+	if cert, err := loadCert(certPath, keyPath); err == nil {
+		return cert, nil
 	}
 
 	// The admin and api processes share this directory, so both can find no pair
@@ -56,9 +54,14 @@ func loadOrCreateCert(dir string) (tls.Certificate, error) {
 	}
 	defer unlock()
 
-	// Another process may have finished while this one waited for the lock.
+	// A concurrent starter may have been half-way through writing the pair when
+	// the read above failed, so retry under the lock before judging the files.
 	if cert, err := loadCert(certPath, keyPath); err == nil {
 		return cert, nil
+	} else if filePresent(certPath) && filePresent(keyPath) {
+		// Both files are there and still do not load: a corrupt pair is refused,
+		// not silently replaced.
+		return tls.Certificate{}, err
 	}
 
 	certPEM, keyPEM, err := generateSelfSigned()
@@ -93,6 +96,12 @@ func lockCert(path string) (func(), error) {
 		}
 		time.Sleep(certLockPoll)
 	}
+}
+
+// filePresent reports whether path exists.
+func filePresent(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // loadCert reads a certificate pair from disk.

@@ -127,6 +127,7 @@ func runWithArgs(args []string) int {
 		return 1
 	}
 	cfg.mode = mode
+	cfg.resetPassword = *resetPassword
 
 	app, err := newApp(cfg)
 	if err != nil {
@@ -180,6 +181,18 @@ func runWithArgs(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Load the certificate before serving: it is configuration, and a SIGTERM
+	// during generation would otherwise exit while the certificate lock is still
+	// held, blocking the next start.
+	if !cfg.httpLoopback && !cfg.insecureHTTP {
+		cert, err := app.tlsConfig()
+		if err != nil {
+			log.Printf("goro: %v", err)
+			return 1
+		}
+		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		if cfg.httpLoopback {
@@ -193,12 +206,6 @@ func runWithArgs(args []string) int {
 			return
 		}
 
-		cert, err := app.tlsConfig()
-		if err != nil {
-			errCh <- err
-			return
-		}
-		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		log.Printf("goro: serving HTTPS on https://%s", cfg.listen)
 		errCh <- srv.ListenAndServeTLS("", "")
 	}()
@@ -267,9 +274,11 @@ func newApp(cfg config) (*app, error) {
 
 // openDB opens storage in the flavour the mode allows. Only the admin app
 // provisions a database; the api process opens one it must already find, so two
-// processes on one file cannot race each other's schema work.
+// processes on one file cannot race each other's schema work. A recovery run is
+// the exception: it asked to reset a password, not to serve, so it provisions
+// like the admin app instead of failing on a database the api gate would refuse.
 func openDB(cfg config) (*storage.DB, error) {
-	if cfg.mode == modeAPI {
+	if cfg.mode == modeAPI && !cfg.resetPassword {
 		return storage.OpenExisting(cfg.dbPath)
 	}
 	return storage.Open(cfg.dbPath)

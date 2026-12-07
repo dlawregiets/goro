@@ -205,9 +205,14 @@ not at startup.
 export GORO_DB=/data/goro.db
 export GORO_MASTER_KEY=...                # the key this database was created with
 
-GORO_LISTEN=127.0.0.1:8443 GORO_MODE=admin ./goro
-GORO_LISTEN=0.0.0.0:9443 GORO_MODE=api ./goro
+# in two terminals: the admin app provisions the database, so start it first
+GORO_LISTEN=127.0.0.1:8443 GORO_MODE=admin ./build/goro
+GORO_LISTEN=0.0.0.0:9443 GORO_MODE=api ./build/goro
 ```
+
+Each command serves until interrupted, so they need separate shells. Roll back
+the listener and ingress settings together with the binary: an older build
+ignores the mode and serves both surfaces on that address.
 
 Both processes write to the same SQLite file, so keep it on a local filesystem
 (not a network share, not a container bind mount over SMB). The provider price
