@@ -9,6 +9,15 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+### Added
+
+- Three running modes in one binary: `goro admin` serves only the management
+  UI, `goro api` serves only the client API, and `goro` (or `goro serve`) keeps
+  serving both. `GORO_MODE` selects the same modes, and a subcommand wins over
+  it. Only the admin app creates and upgrades the database, so an `api` process
+  refuses to start on a missing or outdated one and the two can run side by
+  side.
+
 ## [0.10.0] - 2026-12-06
 
 ### Added

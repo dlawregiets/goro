@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -605,5 +606,146 @@ func TestBoundedBodyCapsEveryRequest(t *testing.T) {
 		httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(payload)))
 	if got != int64(len(payload)) {
 		t.Fatalf("sanity check: unbounded handler read %d, want %d", got, len(payload))
+	}
+}
+
+// TestResolveMode pins the precedence: a subcommand wins over GORO_MODE, and
+// neither means the combined serve mode.
+func TestResolveMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, cli, env, want, errContains string
+	}{
+		{name: "default", want: modeServe},
+		{name: "env", env: modeAdmin, want: modeAdmin},
+		{name: "cli", cli: modeAPI, want: modeAPI},
+		{name: "cli wins", cli: modeAdmin, env: modeAPI, want: modeAdmin},
+		{name: "cli beats invalid env", cli: modeAPI, env: "bogus", want: modeAPI},
+		{name: "invalid cli", cli: "bogus", errContains: "subcommand"},
+		{name: "invalid env", env: "bogus", errContains: "GORO_MODE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveMode(tc.cli, tc.env)
+			if tc.errContains != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.errContains) {
+					t.Fatalf("resolveMode(%q, %q) = %q, %v; want an error naming %q",
+						tc.cli, tc.env, got, err, tc.errContains)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveMode(%q, %q): %v", tc.cli, tc.env, err)
+			}
+			if got != tc.want {
+				t.Fatalf("resolveMode(%q, %q) = %q, want %q", tc.cli, tc.env, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSubcommandParsing covers the argument shapes: the mode name may come
+// before the flags, an unknown one is rejected, and a stray argument is not
+// silently ignored.
+func TestSubcommandParsing(t *testing.T) {
+	for _, k := range []string{"GORO_MASTER_KEY", "GORO_DB", "GORO_MODE"} {
+		t.Setenv(k, "")
+	}
+
+	if code := runWithArgs([]string{"bogus"}); code != 2 {
+		t.Fatalf("unknown subcommand exit code = %d, want 2", code)
+	}
+	if code := runWithArgs([]string{"serve", "extra"}); code != 2 {
+		t.Fatalf("stray argument exit code = %d, want 2", code)
+	}
+
+	// -version answers without any configuration, whichever side of the mode
+	// name it sits on.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	code := runWithArgs([]string{"api", "-version"})
+	os.Stdout = stdout
+	_ = w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read stdout: %v", err)
+	}
+	_ = r.Close()
+
+	if code != 0 {
+		t.Fatalf("api -version exit code = %d, want 0", code)
+	}
+	if got := strings.TrimSpace(string(out)); got != "goro "+version {
+		t.Fatalf("stdout = %q, want %q", got, "goro "+version)
+	}
+}
+
+// TestHandlerSurfacePerMode pins which surface each mode answers on: the admin
+// mode must not fall through to the API, and the api mode must not serve the UI.
+func TestHandlerSurfacePerMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode     string
+		login    int
+		v1Models int
+	}{
+		{mode: modeServe, login: http.StatusOK, v1Models: http.StatusUnauthorized},
+		{mode: modeAdmin, login: http.StatusOK, v1Models: http.StatusNotFound},
+		{mode: modeAPI, login: http.StatusNotFound, v1Models: http.StatusUnauthorized},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "goro.db")
+			cfg := config{
+				masterKey:    strings.Repeat("ab", 32),
+				dbPath:       dbPath,
+				adminPW:      "admin-pw",
+				modelsDevURL: "http://127.0.0.1:1/api.json",
+			}
+
+			// The api process only opens a database the admin app provisioned.
+			owner, err := newApp(cfg)
+			if err != nil {
+				t.Fatalf("newApp (serve): %v", err)
+			}
+			owner.db.Close()
+
+			cfg.mode = tc.mode
+			app, err := newApp(cfg)
+			if err != nil {
+				t.Fatalf("newApp (%s): %v", tc.mode, err)
+			}
+			defer app.db.Close()
+
+			for _, probe := range []struct {
+				path string
+				want int
+			}{
+				{path: "/login", want: tc.login},
+				{path: "/v1/models", want: tc.v1Models},
+			} {
+				rec := httptest.NewRecorder()
+				app.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, probe.path, nil))
+				if got := rec.Code; got != probe.want {
+					t.Fatalf("GET %s = %d, want %d", probe.path, got, probe.want)
+				}
+			}
+		})
+	}
+}
+
+// TestAPIModeRefusesMissingDatabase covers the provisioning rule: an api
+// process that finds no database fails instead of creating one.
+func TestAPIModeRefusesMissingDatabase(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "absent.db")
+	t.Setenv("GORO_MASTER_KEY", strings.Repeat("ab", 32))
+	t.Setenv("GORO_DB", dbPath)
+	t.Setenv("GORO_MODE", "api")
+
+	if code := runWithArgs([]string{"api"}); code == 0 {
+		t.Fatal("api mode started without a database")
+	}
+	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("api mode created the database file")
 	}
 }
