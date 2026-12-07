@@ -21,6 +21,12 @@ type config struct {
 	adminPW      string
 	httpLoopback bool
 	insecureHTTP bool
+	// mode is the resolved running mode: admin, api or serve. runWithArgs sets
+	// it, because a subcommand wins over GORO_MODE.
+	mode string
+	// resetPassword is set by runWithArgs: a recovery run provisions storage
+	// even in api mode, because it is not serving requests.
+	resetPassword bool
 	// modelsDevURL is the models.dev snapshot the provider picker reads. Tests
 	// point it at a dead address so they never download the real one.
 	modelsDevURL string

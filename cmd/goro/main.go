@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -41,6 +43,41 @@ const shutdownGracePeriod = 5 * time.Minute
 // "dev".
 var version = "dev"
 
+// The surfaces one binary can serve. serve mounts both, which is what an
+// unconfigured start has always done.
+const (
+	modeServe = "serve"
+	modeAdmin = "admin"
+	modeAPI   = "api"
+)
+
+// resolveMode picks the surface to mount. A subcommand wins over GORO_MODE, and
+// neither means the combined serve mode.
+func resolveMode(cli, env string) (string, error) {
+	mode := cmp.Or(cli, env)
+	switch mode {
+	case "":
+		return modeServe, nil
+	case modeServe, modeAdmin, modeAPI:
+		return mode, nil
+	}
+	source := "subcommand"
+	if cli == "" {
+		source = "GORO_MODE"
+	}
+	return "", fmt.Errorf("unknown %s %q: use admin, api or serve", source, mode)
+}
+
+// splitSubcommand lifts an optional leading mode name off the arguments. It has
+// to come before any flag, so `goro api -version` works; a mode word after a
+// flag is a stray argument and is rejected.
+func splitSubcommand(args []string) (string, []string) {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return args[0], args[1:]
+	}
+	return "", args
+}
+
 func init() {
 	if version != "dev" {
 		return
@@ -58,11 +95,16 @@ func run() int {
 // runWithArgs wires the application and serves until interrupted. It returns the
 // process exit code.
 func runWithArgs(args []string) int {
+	sub, args := splitSubcommand(args)
 	flags := flag.NewFlagSet("goro", flag.ContinueOnError)
 	resetPassword := flags.Bool("reset-admin-password", false,
 		"set the admin password to GORO_ADMIN_PASSWORD once, then exit (recovery)")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() > 0 {
+		log.Printf("goro: unexpected argument %q", flags.Arg(0))
 		return 2
 	}
 
@@ -71,11 +113,21 @@ func runWithArgs(args []string) int {
 		return 0
 	}
 
+	// An unknown mode name is a usage error, so it is rejected before any
+	// configuration is read.
+	mode, err := resolveMode(sub, os.Getenv("GORO_MODE"))
+	if err != nil {
+		log.Printf("goro: %v", err)
+		return 2
+	}
+
 	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
 		log.Printf("goro: %v", err)
 		return 1
 	}
+	cfg.mode = mode
+	cfg.resetPassword = *resetPassword
 
 	app, err := newApp(cfg)
 	if err != nil {
@@ -94,22 +146,25 @@ func runWithArgs(args []string) int {
 
 	// Price snapshots used to refresh only when an admin opened a provider's
 	// models page; keep them current on their own so historical cost matches
-	// what providers actually charge.
-	refresherCtx, stopRefresher := context.WithCancel(context.Background())
-	defer stopRefresher()
-	go func() {
-		app.admin.RefreshPrices(refresherCtx)
-		tick := time.NewTicker(priceRefreshInterval)
-		defer tick.Stop()
-		for {
-			select {
-			case <-refresherCtx.Done():
-				return
-			case <-tick.C:
-				app.admin.RefreshPrices(refresherCtx)
+	// what providers actually charge. Only the admin surface owns the refresh:
+	// an api-only process prices requests from the snapshots already stored.
+	if cfg.mode != modeAPI || cfg.resetPassword {
+		refresherCtx, stopRefresher := context.WithCancel(context.Background())
+		defer stopRefresher()
+		go func() {
+			app.admin.RefreshPrices(refresherCtx)
+			tick := time.NewTicker(priceRefreshInterval)
+			defer tick.Stop()
+			for {
+				select {
+				case <-refresherCtx.Done():
+					return
+				case <-tick.C:
+					app.admin.RefreshPrices(refresherCtx)
+				}
 			}
-		}
-	}()
+		}()
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.listen,
@@ -126,6 +181,18 @@ func runWithArgs(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Load the certificate before serving: it is configuration, and a SIGTERM
+	// during generation would otherwise exit while the certificate lock is still
+	// held, blocking the next start.
+	if !cfg.httpLoopback && !cfg.insecureHTTP {
+		cert, err := app.tlsConfig()
+		if err != nil {
+			log.Printf("goro: %v", err)
+			return 1
+		}
+		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		if cfg.httpLoopback {
@@ -139,12 +206,6 @@ func runWithArgs(args []string) int {
 			return
 		}
 
-		cert, err := app.tlsConfig()
-		if err != nil {
-			errCh <- err
-			return
-		}
-		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		log.Printf("goro: serving HTTPS on https://%s", cfg.listen)
 		errCh <- srv.ListenAndServeTLS("", "")
 	}()
@@ -190,7 +251,7 @@ func newApp(cfg config) (*app, error) {
 		return nil, err
 	}
 
-	db, err := storage.Open(cfg.dbPath)
+	db, err := openDB(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -199,19 +260,47 @@ func newApp(cfg config) (*app, error) {
 	// cookies stay Secure; only the explicit GORO_INSECURE_HTTP development
 	// opt-in serves plain-HTTP cookies.
 	ui := admin.New(db, cipher, cfg.insecureHTTP, cfg.modelsDevURL)
-	if err := ui.BootstrapAdmin(cfg.adminPW); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("bootstrap admin: %w", err)
+	// Only the admin app bootstraps the account it is the UI for; an api
+	// process must leave the database exactly as it found it. A recovery run is
+	// the exception: it needs the account it was asked to reset.
+	if cfg.mode != modeAPI || cfg.resetPassword {
+		if err := ui.BootstrapAdmin(cfg.adminPW); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("bootstrap admin: %w", err)
+		}
 	}
 
 	return &app{cfg: cfg, db: db, cipher: cipher, admin: ui, proxy: proxy.New(db, cipher)}, nil
 }
 
-// handler mounts the client API and the UI on one tree.
+// openDB opens storage in the flavour the mode allows. Only the admin app
+// provisions a database; the api process opens one it must already find, so two
+// processes on one file cannot race each other's schema work. A recovery run is
+// the exception: it asked to reset a password, not to serve, so it provisions
+// like the admin app instead of failing on a database the api gate would refuse.
+func openDB(cfg config) (*storage.DB, error) {
+	if cfg.mode == modeAPI && !cfg.resetPassword {
+		return storage.OpenExisting(cfg.dbPath)
+	}
+	return storage.Open(cfg.dbPath)
+}
+
+// handler mounts the surfaces the mode serves on one tree.
 func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", a.proxy.Handler())
-	mux.Handle("/", a.admin.Handler())
+	switch a.cfg.mode {
+	case modeAPI:
+		mux.Handle("/v1/", a.proxy.Handler())
+	case modeAdmin:
+		// The admin tree registers "/", which would otherwise serve the
+		// dashboard for /v1/models and answer 405 for a POST. Claiming the
+		// prefix with a 404 keeps the API surface off this process.
+		mux.Handle("/v1/", http.NotFoundHandler())
+		mux.Handle("/", a.admin.Handler())
+	default:
+		mux.Handle("/v1/", a.proxy.Handler())
+		mux.Handle("/", a.admin.Handler())
+	}
 	return boundedBody(mux)
 }
 

@@ -47,13 +47,15 @@ type DB struct {
 	sql *sql.DB
 }
 
-// Open opens (creating if needed) the SQLite database at path and applies the
-// schema. It is safe to call repeatedly on the same file.
-//
-// Pragmas ride on the DSN so every pooled connection gets them, not just the
+// dsnPragmas ride on the DSN so every pooled connection gets them, not just the
 // first one.
+const dsnPragmas = "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+
+// Open opens (creating if needed) the SQLite database at path and applies the
+// schema. It is safe to call repeatedly on the same file. Only the admin app
+// calls it: this is the one call that provisions storage.
 func Open(path string) (*DB, error) {
-	conn, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	conn, err := sql.Open("sqlite", "file:"+path+"?"+dsnPragmas)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -65,170 +67,123 @@ func Open(path string) (*DB, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	// The database holds password hashes, sealed provider keys and session
-	// digests: keep it (and its WAL/SHM siblings) private regardless of umask.
-	// shortcut: a WAL file first created after this point keeps umask
-	// permissions until the next open; set a umask in the launcher if that
-	// window matters.
-	for _, f := range []string{path, path + "-wal", path + "-shm"} {
-		if err := os.Chmod(f, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
-			_ = conn.Close()
-			return nil, fmt.Errorf("chmod %s: %w", f, err)
-		}
+	if err := restrictFiles(path); err != nil {
+		_ = conn.Close()
+		return nil, err
 	}
 	return &DB{sql: conn}, nil
 }
 
-// migrate brings databases created by an older schema up to date. schema.sql
-// only creates missing tables, so columns added later need an explicit step.
-func migrate(conn *sql.DB) error {
-	hasColumn, err := columnExists(conn, "users", "must_change_password")
-	if err != nil {
-		return err
-	}
-	if !hasColumn {
-		if _, err := conn.Exec(
-			`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
+// OpenExisting opens a database an admin app has already created. It creates no
+// file, applies no schema and runs no migration, so an api process can share the
+// file with the admin app without racing its provisioning.
+func OpenExisting(path string) (*DB, error) {
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("database %s does not exist: start the admin app once to create it", path)
 		}
+		return nil, fmt.Errorf("stat %s: %w", path, err)
 	}
-	hasEnabled, err := columnExists(conn, "providers", "enabled")
+	// mode=rw makes SQLite refuse a path it cannot open for writing instead of
+	// creating it, so a typo in GORO_DB cannot leave an empty database behind.
+	conn, err := sql.Open("sqlite", "file:"+path+"?mode=rw&"+dsnPragmas)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	if !hasEnabled {
-		if _, err := conn.Exec(
-			`ALTER TABLE providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`); err != nil {
-			return err
-		}
+	if err := checkSchema(conn, path); err != nil {
+		_ = conn.Close()
+		return nil, err
 	}
+	if err := restrictFiles(path); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return &DB{sql: conn}, nil
+}
 
-	hasOpenCode, err := columnExists(conn, "providers", "opencode_session")
-	if err != nil {
-		return err
-	}
-	if !hasOpenCode {
-		if _, err := conn.Exec(
-			`ALTER TABLE providers ADD COLUMN opencode_session INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
+// restrictFiles keeps the database (and its WAL/SHM siblings) private regardless
+// of umask. It holds password hashes, sealed provider keys and session digests.
+// shortcut: a WAL file first created after this point keeps umask permissions
+// until the next open; set a umask in the launcher if that window matters.
+func restrictFiles(path string) error {
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(f, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("chmod %s: %w", f, err)
 		}
 	}
+	return nil
+}
 
-	hasDevID, err := columnExists(conn, "providers", "dev_id")
-	if err != nil {
-		return err
-	}
-	if !hasDevID {
-		if _, err := conn.Exec(
-			`ALTER TABLE providers ADD COLUMN dev_id TEXT`); err != nil {
-			return err
-		}
-	}
-
-	hasHeaders, err := columnExists(conn, "providers", "extra_headers")
-	if err != nil {
-		return err
-	}
-	if !hasHeaders {
-		if _, err := conn.Exec(
-			`ALTER TABLE providers ADD COLUMN extra_headers TEXT`); err != nil {
-			return err
-		}
-	}
-
-	hasModelHeaders, err := columnExists(conn, "models", "extra_headers")
-	if err != nil {
-		return err
-	}
-	if !hasModelHeaders {
-		if _, err := conn.Exec(
-			`ALTER TABLE models ADD COLUMN extra_headers TEXT`); err != nil {
-			return err
-		}
-	}
-
-	hasContext, err := columnExists(conn, "models", "context_length")
-	if err != nil {
-		return err
-	}
-	if !hasContext {
-		if _, err := conn.Exec(
-			`ALTER TABLE models ADD COLUMN context_length INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-
-	hasMaxOutput, err := columnExists(conn, "models", "max_output_tokens")
-	if err != nil {
-		return err
-	}
-	if !hasMaxOutput {
-		if _, err := conn.Exec(
-			`ALTER TABLE models ADD COLUMN max_output_tokens INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-
-	hasAllowed, err := columnExists(conn, "users", "allowed_models")
-	if err != nil {
-		return err
-	}
-	if !hasAllowed {
-		if _, err := conn.Exec(
-			`ALTER TABLE users ADD COLUMN allowed_models TEXT`); err != nil {
-			return err
-		}
-	}
-
-	hasPriceKnown, err := columnExists(conn, "price_snapshots", "known")
-	if err != nil {
-		return err
-	}
-	if !hasPriceKnown {
-		if _, err := conn.Exec(
-			`ALTER TABLE price_snapshots ADD COLUMN known INTEGER NOT NULL DEFAULT 1`); err != nil {
-			return err
-		}
+// migrations are the columns added after schema.sql was first written, in the
+// order they appeared. after runs once, only when the column was just created,
+// for data that has to be rewritten along with it.
+var migrations = []struct {
+	table, column, alter, after string
+}{
+	{"users", "must_change_password",
+		`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`, ""},
+	{"providers", "enabled",
+		`ALTER TABLE providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`, ""},
+	{"providers", "opencode_session",
+		`ALTER TABLE providers ADD COLUMN opencode_session INTEGER NOT NULL DEFAULT 0`, ""},
+	{"providers", "dev_id",
+		`ALTER TABLE providers ADD COLUMN dev_id TEXT`, ""},
+	{"providers", "extra_headers",
+		`ALTER TABLE providers ADD COLUMN extra_headers TEXT`, ""},
+	{"models", "extra_headers",
+		`ALTER TABLE models ADD COLUMN extra_headers TEXT`, ""},
+	{"models", "context_length",
+		`ALTER TABLE models ADD COLUMN context_length INTEGER NOT NULL DEFAULT 0`, ""},
+	{"models", "max_output_tokens",
+		`ALTER TABLE models ADD COLUMN max_output_tokens INTEGER NOT NULL DEFAULT 0`, ""},
+	{"users", "allowed_models",
+		`ALTER TABLE users ADD COLUMN allowed_models TEXT`, ""},
+	{"price_snapshots", "known",
+		`ALTER TABLE price_snapshots ADD COLUMN known INTEGER NOT NULL DEFAULT 1`,
 		// Rows written before this column existed cannot say whether the
 		// upstream published a price, and an all-zero one meant "unknown" back
 		// then: keep that meaning instead of turning it into a free model. The
 		// next catalog refresh writes a known row once prices are published.
-		if _, err := conn.Exec(
-			`UPDATE price_snapshots SET known = 0 WHERE prompt = 0 AND completion = 0 AND cache_read = 0`); err != nil {
-			return err
-		}
-	}
-	hasCacheKnown, err := columnExists(conn, "price_snapshots", "cache_read_known")
-	if err != nil {
-		return err
-	}
-	if !hasCacheKnown {
-		if _, err := conn.Exec(
-			`ALTER TABLE price_snapshots ADD COLUMN cache_read_known INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-
+		`UPDATE price_snapshots SET known = 0 WHERE prompt = 0 AND completion = 0 AND cache_read = 0`},
+	{"price_snapshots", "cache_read_known",
+		`ALTER TABLE price_snapshots ADD COLUMN cache_read_known INTEGER NOT NULL DEFAULT 0`, ""},
 	// Schema v7: models record whether they reason and their effort levels.
-	hasReasoning, err := columnExists(conn, "models", "reasoning")
-	if err != nil {
-		return err
-	}
-	if !hasReasoning {
-		if _, err := conn.Exec(
-			`ALTER TABLE models ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0`); err != nil {
+	{"models", "reasoning",
+		`ALTER TABLE models ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0`, ""},
+	{"models", "reasoning_effort",
+		`ALTER TABLE models ADD COLUMN reasoning_effort TEXT`, ""},
+}
+
+// currentSchemaVersion is the newest PRAGMA user_version this build writes, and
+// the number OpenExisting compares against to refuse a database the admin app
+// has not upgraded yet. Every change to schema.sql — a table, an index, a data
+// rewrite, not only a column in migrations above — must bump this and add the
+// step that carries an existing database along, or an api process will accept a
+// file that is missing what this build expects.
+const currentSchemaVersion = 7
+
+// setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
+// to be part of the SQL text; it is built once from the constant above.
+var setSchemaVersion = fmt.Sprintf(`PRAGMA user_version = %d`, currentSchemaVersion)
+
+// migrate brings databases created by an older schema up to date. schema.sql
+// only creates missing tables, so columns added later need an explicit step.
+func migrate(conn *sql.DB) error {
+	for _, m := range migrations {
+		has, err := columnExists(conn, m.table, m.column)
+		if err != nil {
 			return err
 		}
-	}
-
-	hasReasoningEffort, err := columnExists(conn, "models", "reasoning_effort")
-	if err != nil {
-		return err
-	}
-	if !hasReasoningEffort {
-		if _, err := conn.Exec(
-			`ALTER TABLE models ADD COLUMN reasoning_effort TEXT`); err != nil {
+		if has {
+			continue
+		}
+		if _, err := conn.Exec(m.alter); err != nil {
 			return err
+		}
+		if m.after != "" {
+			if _, err := conn.Exec(m.after); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -244,10 +199,35 @@ func migrate(conn *sql.DB) error {
 			return err
 		}
 	}
-	if version < 7 {
-		if _, err := conn.Exec(`PRAGMA user_version = 7`); err != nil {
+	if version < currentSchemaVersion {
+		if _, err := conn.Exec(setSchemaVersion); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// checkSchema reports whether the database already holds everything migrate
+// would add. It only reads, so the api process can refuse a database the admin
+// app has not provisioned yet without racing that app's own migration.
+func checkSchema(conn *sql.DB, path string) error {
+	for _, m := range migrations {
+		has, err := columnExists(conn, m.table, m.column)
+		if err != nil {
+			return fmt.Errorf("check %s.%s: %w", m.table, m.column, err)
+		}
+		if !has {
+			return fmt.Errorf("database %s is out of date (%s.%s is missing): start the admin app once to upgrade it",
+				path, m.table, m.column)
+		}
+	}
+	var version int
+	if err := conn.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version < currentSchemaVersion {
+		return fmt.Errorf("database %s is out of date (schema v%d, want v%d): start the admin app once to upgrade it",
+			path, version, currentSchemaVersion)
 	}
 	return nil
 }

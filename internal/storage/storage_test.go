@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -251,5 +252,87 @@ func TestOpenSetsPrivateFileMode(t *testing.T) {
 		if got := info.Mode().Perm(); got != 0o600 {
 			t.Fatalf("%s mode = %v, want 0600", f, got)
 		}
+	}
+}
+
+// TestOpenExistingMissingDatabase covers the api process's entry point: it must
+// refuse a database the admin app has not created, and must not create it.
+func TestOpenExistingMissingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "absent.db")
+
+	db, err := OpenExisting(path)
+	if err == nil {
+		db.Close()
+		t.Fatal("OpenExisting accepted a missing database")
+	}
+	if !strings.Contains(err.Error(), "start the admin app") {
+		t.Fatalf("error %q does not name the fix", err)
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatal("OpenExisting created the database file")
+	}
+}
+
+// TestOpenExistingRejectsOutdatedSchema covers an upgrade the admin app has not
+// run yet: the api process checks the schema instead of migrating it.
+func TestOpenExistingRejectsOutdatedSchema(t *testing.T) {
+	for name, setup := range map[string]string{
+		"no tables":      ``,
+		"missing column": `CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)`,
+	} {
+		path := filepath.Join(t.TempDir(), "old.db")
+		conn, err := sql.Open("sqlite", "file:"+path)
+		if err != nil {
+			t.Fatalf("%s: open: %v", name, err)
+		}
+		if _, err := conn.Exec(setup); err != nil {
+			t.Fatalf("%s: setup: %v", name, err)
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatalf("%s: close: %v", name, err)
+		}
+
+		db, err := OpenExisting(path)
+		if err == nil {
+			db.Close()
+			t.Fatalf("%s: OpenExisting accepted an outdated schema", name)
+		}
+		if !strings.Contains(err.Error(), "out of date") {
+			t.Fatalf("%s: error %q does not say the schema is out of date", name, err)
+		}
+	}
+}
+
+// TestOpenExistingAcceptsProvisionedDatabase covers the split deployment: the
+// admin app creates the file, the api process opens it without touching the
+// schema.
+func TestOpenExistingAcceptsProvisionedDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shared.db")
+
+	owner, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// The admin app keeps the file open while the api process opens it, which is
+	// how a split deployment runs.
+	t.Cleanup(func() { owner.Close() })
+	if _, err := owner.sql.Exec(
+		`INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)`,
+		"admin", "hash", "admin"); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	reader, err := OpenExisting(path)
+	if err != nil {
+		t.Fatalf("OpenExisting: %v", err)
+	}
+	defer reader.Close()
+
+	user, err := reader.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+	if user.Role != "admin" {
+		t.Fatalf("role = %q, want admin", user.Role)
 	}
 }

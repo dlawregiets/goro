@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -21,6 +22,15 @@ import (
 const (
 	certFileName = "cert.pem"
 	keyFileName  = "key.pem"
+	certLockName = "cert.pem.lock"
+)
+
+// certLockWait bounds how long a start waits for another process that is
+// minting the pair. Generation takes milliseconds, so this only matters when
+// that process died mid-way.
+const (
+	certLockWait = 5 * time.Second
+	certLockPoll = 20 * time.Millisecond
 )
 
 // loadOrCreateCert loads the self-signed certificate in dir, generating it on
@@ -31,10 +41,32 @@ func loadOrCreateCert(dir string) (tls.Certificate, error) {
 
 	// Both files must be there: a certificate without its key cannot serve, and
 	// is cheaper to regenerate than to explain.
-	if _, err := os.Stat(certPath); err == nil {
-		if _, err := os.Stat(keyPath); err == nil {
-			return loadCert(certPath, keyPath)
+	if cert, err := loadCert(certPath, keyPath); err == nil {
+		return cert, nil
+	}
+
+	// The admin and api processes share this directory, so both can find no pair
+	// at the same moment. Serialise the write: two pairs would leave one process
+	// serving a certificate that no longer matches what is on disk.
+	unlock, err := lockCert(filepath.Join(dir, certLockName))
+	if err != nil {
+		// A holder killed after writing the pair but before releasing the lock
+		// leaves a usable pair behind: take it instead of failing the start.
+		if cert, loadErr := loadCert(certPath, keyPath); loadErr == nil {
+			return cert, nil
 		}
+		return tls.Certificate{}, err
+	}
+	defer unlock()
+
+	// A concurrent starter may have been half-way through writing the pair when
+	// the read above failed, so retry under the lock before judging the files.
+	if cert, err := loadCert(certPath, keyPath); err == nil {
+		return cert, nil
+	} else if filePresent(certPath) && filePresent(keyPath) {
+		// Both files are there and still do not load: a corrupt pair is refused,
+		// not silently replaced.
+		return tls.Certificate{}, err
 	}
 
 	certPEM, keyPEM, err := generateSelfSigned()
@@ -48,6 +80,33 @@ func loadOrCreateCert(dir string) (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	return loadCert(certPath, keyPath)
+}
+
+// lockCert takes an exclusive lock file and returns its release. A lock left by
+// a killed process is a start-up blocker the error names, because breaking it
+// heuristically cannot be done without re-opening the race it prevents.
+func lockCert(path string) (func(), error) {
+	deadline := time.Now().Add(certLockWait)
+	for {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(path) }, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("lock %s: %w", path, err)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("wait for %s: another process is creating the certificate; delete it if no goro process is running", path)
+		}
+		time.Sleep(certLockPoll)
+	}
+}
+
+// filePresent reports whether path exists.
+func filePresent(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // loadCert reads a certificate pair from disk.

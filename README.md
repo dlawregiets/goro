@@ -168,6 +168,58 @@ Then create an API key and point your harness at `https://localhost:8443/v1`.
 | `GORO_ADMIN_PASSWORD` | unset | First start only: the password for the initial `admin` account (surrounding whitespace is trimmed). Goro forces a password change at first sign-in, and this value is never re-applied, so changing it later has no effect. Unset it and one is generated and printed once. |
 | `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy. Session cookies stay `Secure`, so for development with a browser talking to Goro directly, use `GORO_INSECURE_HTTP=1` with a loopback `GORO_LISTEN` instead. |
 | `GORO_INSECURE_HTTP=1` | off | Serve plain HTTP on any `GORO_LISTEN` address, including non-localhost. Only for networks you already trust (a private LAN or a container network); keys and prompts are unencrypted on the wire. Mutually exclusive with `GORO_HTTP_LOOPBACK`. |
+| `GORO_MODE` | `serve` | Which surface this process serves: `admin`, `api` or `serve`. A subcommand wins over this. See [Running modes](#running-modes). |
+
+### Running modes
+
+One binary serves three surfaces, chosen by a subcommand or `GORO_MODE`:
+
+| Mode | Serves |
+| --- | --- |
+| `serve` | the admin app and the client API on one listener (the default) |
+| `admin` | the management UI only; `/v1` answers 404 |
+| `api` | the client API only; the UI routes answer 404 |
+
+```sh
+goro                    # serve
+goro serve              # same
+goro admin              # or: GORO_MODE=admin goro
+goro api                # or: GORO_MODE=api goro
+```
+
+A subcommand wins over `GORO_MODE`. `-version` and `-reset-admin-password` work
+in every mode.
+
+The admin app owns the database: it creates the file, applies schema upgrades
+and creates the first admin account. An `api` process opens the database the
+admin app provisioned, and refuses to start when the file is missing or its
+schema is out of date. After an upgrade, start the admin app once before
+starting the api app.
+
+To run the surfaces as two processes, give each its own listener. Both need the
+same `GORO_DB` and the same `GORO_MASTER_KEY`: the key decrypts the provider keys
+and sessions in that database, and a mismatch only shows up as failed requests,
+not at startup.
+
+```sh
+# terminal 1: the admin app provisions the database, so start it first
+export GORO_DB=/data/goro.db
+export GORO_MASTER_KEY=...                # the key this database was created with
+GORO_LISTEN=127.0.0.1:8443 GORO_MODE=admin ./build/goro
+
+# terminal 2: the same database and key
+export GORO_DB=/data/goro.db
+export GORO_MASTER_KEY=...
+GORO_LISTEN=0.0.0.0:9443 GORO_MODE=api ./build/goro
+```
+
+Each command serves until interrupted, so they need separate shells. Roll back
+the listener and ingress settings together with the binary: an older build
+ignores the mode and serves both surfaces on that address.
+
+Both processes write to the same SQLite file, so keep it on a local filesystem
+(not a network share, not a container bind mount over SMB). The provider price
+refresh runs only where the admin app runs.
 
 ### Locked out of the admin account?
 
