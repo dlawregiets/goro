@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"io"
@@ -156,6 +157,54 @@ func TestLoadOrCreateCertRejectsCorruptFiles(t *testing.T) {
 	}
 	if _, err := loadOrCreateCert(dir); err == nil {
 		t.Fatal("loadOrCreateCert accepted corrupt certificate files")
+	}
+}
+
+// TestLoadOrCreateCertConcurrent covers the split deployment: the admin and api
+// processes start together on one data directory, so every caller must end up
+// with the same pair that is on disk.
+func TestLoadOrCreateCertConcurrent(t *testing.T) {
+	dir := t.TempDir()
+
+	type result struct {
+		cert tls.Certificate
+		err  error
+	}
+	const callers = 4
+	results := make(chan result, callers)
+	for range callers {
+		go func() {
+			cert, err := loadOrCreateCert(dir)
+			results <- result{cert, err}
+		}()
+	}
+	certs := make([]tls.Certificate, 0, callers)
+	for i := range callers {
+		r := <-results
+		if r.err != nil {
+			t.Fatalf("caller %d: %v", i, r.err)
+		}
+		certs = append(certs, r.cert)
+	}
+	onDisk, err := loadCert(filepath.Join(dir, certFileName), filepath.Join(dir, keyFileName))
+	if err != nil {
+		t.Fatalf("load persisted pair: %v", err)
+	}
+	want, err := x509.ParseCertificate(onDisk.Certificate[0])
+	if err != nil {
+		t.Fatalf("parse persisted certificate: %v", err)
+	}
+	for i, cert := range certs {
+		got, err := x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			t.Fatalf("caller %d: parse: %v", i, err)
+		}
+		if !got.Equal(want) {
+			t.Fatalf("caller %d serves a certificate that is not the one on disk", i)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, certLockName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock file left behind: %v", err)
 	}
 }
 

@@ -154,7 +154,12 @@ var migrations = []struct {
 		`ALTER TABLE models ADD COLUMN reasoning_effort TEXT`, ""},
 }
 
-// currentSchemaVersion is the newest PRAGMA user_version this build writes.
+// currentSchemaVersion is the newest PRAGMA user_version this build writes, and
+// the number OpenExisting compares against to refuse a database the admin app
+// has not upgraded yet. Every change to schema.sql — a table, an index, a data
+// rewrite, not only a column in migrations above — must bump this and add the
+// step that carries an existing database along, or an api process will accept a
+// file that is missing what this build expects.
 const currentSchemaVersion = 7
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has

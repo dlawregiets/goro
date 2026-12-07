@@ -313,13 +313,13 @@ func TestOpenExistingAcceptsProvisionedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	// The admin app keeps the file open while the api process opens it, which is
+	// how a split deployment runs.
+	t.Cleanup(func() { owner.Close() })
 	if _, err := owner.sql.Exec(
 		`INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)`,
 		"admin", "hash", "admin"); err != nil {
 		t.Fatalf("seed user: %v", err)
-	}
-	if err := owner.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
 	}
 
 	reader, err := OpenExisting(path)
