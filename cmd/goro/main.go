@@ -148,7 +148,7 @@ func runWithArgs(args []string) int {
 	// models page; keep them current on their own so historical cost matches
 	// what providers actually charge. Only the admin surface owns the refresh:
 	// an api-only process prices requests from the snapshots already stored.
-	if cfg.mode != modeAPI {
+	if cfg.mode != modeAPI || cfg.resetPassword {
 		refresherCtx, stopRefresher := context.WithCancel(context.Background())
 		defer stopRefresher()
 		go func() {
@@ -261,8 +261,9 @@ func newApp(cfg config) (*app, error) {
 	// opt-in serves plain-HTTP cookies.
 	ui := admin.New(db, cipher, cfg.insecureHTTP, cfg.modelsDevURL)
 	// Only the admin app bootstraps the account it is the UI for; an api
-	// process must leave the database exactly as it found it.
-	if cfg.mode != modeAPI {
+	// process must leave the database exactly as it found it. A recovery run is
+	// the exception: it needs the account it was asked to reset.
+	if cfg.mode != modeAPI || cfg.resetPassword {
 		if err := ui.BootstrapAdmin(cfg.adminPW); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("bootstrap admin: %w", err)

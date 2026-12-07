@@ -561,8 +561,9 @@ func TestLoadOrCreateCertRegeneratesWhenKeyIsMissing(t *testing.T) {
 	}
 }
 
-// TestRunResetAdminPasswordInAPIMode covers recovery against a database the
-// api gate would refuse: the reset provisions it first, because the operator
+// TestRunResetAdminPasswordInAPIMode covers recovery in api mode: on a fresh
+// database it bootstraps the account it resets (as serve mode does), and against
+// an outdated one it provisions rather than being refused, because the operator
 // asked to recover, not to serve.
 func TestRunResetAdminPasswordInAPIMode(t *testing.T) {
 	dir := t.TempDir()
@@ -572,11 +573,12 @@ func TestRunResetAdminPasswordInAPIMode(t *testing.T) {
 	t.Setenv("GORO_DB", dbPath)
 	t.Setenv("GORO_ADMIN_PASSWORD", "recovered-password")
 
-	// Bootstrap the admin account, then leave the database one schema version
-	// behind, as after a binary upgrade no admin app has started on.
-	if code := runWithArgs([]string{"-reset-admin-password"}); code != 0 {
-		t.Fatalf("bootstrap reset: exit code = %d, want 0", code)
+	if code := runWithArgs([]string{"api", "-reset-admin-password"}); code != 0 {
+		t.Fatalf("api reset on a fresh database: exit code = %d, want 0", code)
 	}
+
+	// Leave the database one schema version behind, as after a binary upgrade
+	// no admin app has started on.
 	conn, err := sql.Open("sqlite", "file:"+dbPath)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)

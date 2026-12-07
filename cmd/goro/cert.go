@@ -50,6 +50,11 @@ func loadOrCreateCert(dir string) (tls.Certificate, error) {
 	// serving a certificate that no longer matches what is on disk.
 	unlock, err := lockCert(filepath.Join(dir, certLockName))
 	if err != nil {
+		// A holder killed after writing the pair but before releasing the lock
+		// leaves a usable pair behind: take it instead of failing the start.
+		if cert, loadErr := loadCert(certPath, keyPath); loadErr == nil {
+			return cert, nil
+		}
 		return tls.Certificate{}, err
 	}
 	defer unlock()

@@ -202,11 +202,14 @@ and sessions in that database, and a mismatch only shows up as failed requests,
 not at startup.
 
 ```sh
+# terminal 1: the admin app provisions the database, so start it first
 export GORO_DB=/data/goro.db
 export GORO_MASTER_KEY=...                # the key this database was created with
-
-# in two terminals: the admin app provisions the database, so start it first
 GORO_LISTEN=127.0.0.1:8443 GORO_MODE=admin ./build/goro
+
+# terminal 2: the same database and key
+export GORO_DB=/data/goro.db
+export GORO_MASTER_KEY=...
 GORO_LISTEN=0.0.0.0:9443 GORO_MODE=api ./build/goro
 ```
 
