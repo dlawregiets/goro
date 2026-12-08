@@ -18,6 +18,13 @@ Sections marked as generated were built from commit subjects, not release prose.
   refuses to start on a missing or outdated one and the two can run side by
   side.
 
+### Changed
+
+- The tokens-per-day chart's legend now shows each series' window total (in,
+  out, cache) next to the combined total above the bars, so a stacked chart
+  reports how the total splits. The legend abbreviates like the headline, the
+  column titles and the readout, so one figure is never printed two ways.
+
 ## [0.10.0] - 2026-12-06
 
 ### Added

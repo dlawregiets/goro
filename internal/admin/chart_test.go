@@ -200,10 +200,14 @@ func TestSVGBarChartSizesToContent(t *testing.T) {
 
 // TestSVGBarChartStacksSeries covers the stacked token chart: one segment per
 // series, stacked from the baseline without gaps or overlaps, scaled by the
-// day's total rather than by one series, with a legend naming them.
+// day's total rather than by one series, with a legend naming them and their
+// window totals.
 func TestSVGBarChartStacksSeries(t *testing.T) {
 	days := []storage.DayUsage{
 		{Day: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensOut: 60},
+		// A second, smaller day keeps the peak on day one while making the legend
+		// totals a sum rather than a copy of the newest day.
+		{Day: "2026-11-26", TokensIn: 10, TokensOut: 5},
 	}
 	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
 
@@ -224,20 +228,46 @@ func TestSVGBarChartStacksSeries(t *testing.T) {
 	if !strings.Contains(svg, "in 60 &middot; out 60 &middot; cache 40") {
 		t.Fatalf("column title lacks the per-series values: %s", svg)
 	}
-	if !strings.Contains(svg, `>160 &middot; 100.0%<`) {
+	// 160 + 15 over the window.
+	if !strings.Contains(svg, `>160 &middot; 91.4%<`) {
 		t.Fatalf("readout lacks the day total: %s", svg)
 	}
-	// A legend names each segment; a single-series chart needs none.
+	// A legend names each segment and its window total, summed over both days;
+	// a single-series chart needs none.
 	if got := strings.Count(svg, `class="legend"`); got != len(tokenSeries) {
 		t.Fatalf("legend items = %d, want %d: %s", got, len(tokenSeries), svg)
 	}
-	for _, want := range []string{">in<", ">out<", ">cache<"} {
+	for _, want := range []string{">in 70<", ">out 65<", ">cache 40<"} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("legend lacks %q: %s", want, svg)
 		}
 	}
 	if strings.Contains(string(svgBarChart(days, "Cost", tokenSeries[:1]...)), `class="legend"`) {
 		t.Fatal("a single-series chart draws a legend")
+	}
+}
+
+// TestSVGBarChartAbbreviatesEverywhere pins the chart's one number format: the
+// headline, the column title, the readout and the legend all abbreviate, so the
+// same figure never appears as "1K" in one place and "1,049" in another.
+func TestSVGBarChartAbbreviatesEverywhere(t *testing.T) {
+	days := []storage.DayUsage{{Day: "2026-11-25", TokensIn: 1049, TokensOut: 1049}}
+	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
+
+	for _, want := range []string{
+		`class="total" x="0" y="28">2.1K<`,
+		"2026-11-25: in 1K &middot; out 1K &middot; cache 0",
+		`>2.1K &middot; 100.0%<`,
+		">in 1K<",
+		">out 1K<",
+		">cache 0<",
+	} {
+		if !strings.Contains(svg, want) {
+			t.Fatalf("chart lacks the abbreviated figure %q: %s", want, svg)
+		}
+	}
+	if strings.Contains(svg, "1,049") {
+		t.Fatalf("chart mixes in a grouped number: %s", svg)
 	}
 }
 

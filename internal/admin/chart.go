@@ -39,26 +39,36 @@ func svgBarChart(days []storage.DayUsage, label string, series ...chartSeries) t
 		charW   = 6
 		charW18 = 10.8
 	)
+	// The peak is a day's stack total, so every bar keeps its true height.
+	peak, total := 0.0, 0.0
+	totals := make([]float64, len(days))
+	seriesTotals := make([]float64, len(series))
+	for i, d := range days {
+		for j, s := range series {
+			v := s.value(d)
+			totals[i] += v
+			seriesTotals[j] += v
+		}
+		peak = math.Max(peak, totals[i])
+		total += totals[i]
+	}
+	// The legend carries each series' window total, so the stacked chart reports
+	// how the combined total above splits, not only the sum. It abbreviates like
+	// the headline, the column titles and the readout, so one figure is never
+	// printed two ways.
+	legendText := func(j int) string {
+		return series[j].label + " " + abbr(seriesTotals[j])
+	}
 	width := max(len(days)*(barWidth+gap), 1)
 	showLegend := len(series) > 1
 	if showLegend {
 		// The legend can outgrow a short window's bars, and the root SVG clips to
 		// its viewport, so the natural width has to cover it too.
 		legendW := 0
-		for _, s := range series {
-			legendW += 11 + len(s.label)*charW + 12
+		for j := range series {
+			legendW += 11 + len(legendText(j))*charW + 12
 		}
 		width = max(width, legendW)
-	}
-	// The peak is a day's stack total, so every bar keeps its true height.
-	peak, total := 0.0, 0.0
-	totals := make([]float64, len(days))
-	for i, d := range days {
-		for _, s := range series {
-			totals[i] += s.value(d)
-		}
-		peak = math.Max(peak, totals[i])
-		total += totals[i]
 	}
 	height := totalBand + chartHeight + labelH
 	if showLegend {
@@ -118,12 +128,12 @@ func svgBarChart(days []storage.DayUsage, label string, series ...chartSeries) t
 	if showLegend {
 		legendX := 0
 		legendY := totalBand + chartHeight + labelH + 12
-		for j, s := range series {
+		for j := range series {
 			fmt.Fprintf(&b, `<rect class="bar seg%d" x="%d" y="%d" width="7" height="7"/>`,
 				j, legendX, legendY-8)
 			fmt.Fprintf(&b, `<text class="legend" x="%d" y="%d">%s</text>`,
-				legendX+11, legendY, template.HTMLEscapeString(s.label))
-			legendX += 11 + len(s.label)*charW + 12
+				legendX+11, legendY, template.HTMLEscapeString(legendText(j)))
+			legendX += 11 + len(legendText(j))*charW + 12
 		}
 	}
 
