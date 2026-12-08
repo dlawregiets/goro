@@ -227,11 +227,12 @@ func TestSVGBarChartStacksSeries(t *testing.T) {
 	if !strings.Contains(svg, `>160 &middot; 100.0%<`) {
 		t.Fatalf("readout lacks the day total: %s", svg)
 	}
-	// A legend names each segment; a single-series chart needs none.
+	// A legend names each segment and its window total; a single-series chart
+	// needs none.
 	if got := strings.Count(svg, `class="legend"`); got != len(tokenSeries) {
 		t.Fatalf("legend items = %d, want %d: %s", got, len(tokenSeries), svg)
 	}
-	for _, want := range []string{">in<", ">out<", ">cache<"} {
+	for _, want := range []string{">in 60<", ">out 60<", ">cache 40<"} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("legend lacks %q: %s", want, svg)
 		}
