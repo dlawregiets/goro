@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestDisabledOwnerKeyIsRejected covers the auth check on its own: the account
@@ -103,5 +104,52 @@ func TestAPIKeyLifecycle(t *testing.T) {
 	}
 	if all, err := db.ListAPIKeys(0); err != nil || len(all) != 1 {
 		t.Fatalf("ListAPIKeys(0) = %v, %v", all, err)
+	}
+}
+
+// TestDeleteAPIKey covers removal: an unused key goes away, a missing id is
+// ErrNotFound, and a key the request history refers to can only be revoked.
+func TestDeleteAPIKey(t *testing.T) {
+	db := newTestDB(t)
+	user, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	unused, _, err := db.CreateAPIKey(user.ID, "unused")
+	if err != nil {
+		t.Fatalf("CreateAPIKey unused: %v", err)
+	}
+	used, _, err := db.CreateAPIKey(user.ID, "used")
+	if err != nil {
+		t.Fatalf("CreateAPIKey used: %v", err)
+	}
+	if err := db.InsertRequest(Request{
+		TS: time.Now().UTC(), UserID: user.ID, APIKeyID: used.ID, ModelID: 1,
+		Alias: "fast", UpstreamModel: "upstream", Status: 200,
+	}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
+
+	keys, err := db.ListAPIKeys(user.ID)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	for _, k := range keys {
+		if want := k.ID == used.ID; k.InUse != want {
+			t.Fatalf("key %q InUse = %v, want %v", k.Name, k.InUse, want)
+		}
+	}
+
+	if err := db.DeleteAPIKey(used.ID); !errors.Is(err, ErrInUse) {
+		t.Fatalf("delete used key: err = %v, want ErrInUse", err)
+	}
+	if err := db.DeleteAPIKey(unused.ID); err != nil {
+		t.Fatalf("delete unused key: %v", err)
+	}
+	if keys, err := db.ListAPIKeys(user.ID); err != nil || len(keys) != 1 || keys[0].ID != used.ID {
+		t.Fatalf("after delete: keys = %v, %v", keys, err)
+	}
+	if err := db.DeleteAPIKey(unused.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete missing key: err = %v, want ErrNotFound", err)
 	}
 }

@@ -26,6 +26,9 @@ Sections marked as generated were built from commit subjects, not release prose.
   account to reset instead of guessing at the first admin, works for any user,
   and enables that account if it was disabled, since a reset password its owner
   cannot sign in with would not recover anything.
+- API keys can be deleted, not only revoked. The button is offered only for a
+  key no request refers to; a key with audit history can still be revoked, since
+  deleting it would leave those rows pointing at nothing.
 
 ## [0.11.0] - 2026-12-08
 

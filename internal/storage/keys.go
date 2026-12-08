@@ -18,6 +18,9 @@ type APIKey struct {
 	Name      string
 	CreatedAt time.Time
 	RevokedAt *time.Time
+	// InUse means request history refers to this key, so it can only be
+	// revoked: deleting it would leave the audit rows pointing at nothing.
+	InUse bool
 }
 
 // hashKey returns the SHA-256 hex digest used as the stored lookup value.
@@ -88,7 +91,9 @@ func (db *DB) LookupAPIKey(plaintext string) (APIKey, error) {
 
 // ListAPIKeys returns a user's keys, or every key when userID is 0.
 func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
-	query := `SELECT id, user_id, name, created_at, revoked_at FROM api_keys`
+	query := `SELECT id, user_id, name, created_at, revoked_at,
+		EXISTS (SELECT 1 FROM requests WHERE api_key_id = api_keys.id)
+		FROM api_keys`
 	args := []any{}
 	if userID != 0 {
 		query += ` WHERE user_id = ?`
@@ -108,10 +113,12 @@ func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
 			k         APIKey
 			createdAt string
 			revokedAt sql.NullString
+			inUse     int
 		)
-		if err := rows.Scan(&k.ID, &k.UserID, &k.Name, &createdAt, &revokedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.UserID, &k.Name, &createdAt, &revokedAt, &inUse); err != nil {
 			return nil, err
 		}
+		k.InUse = inUse != 0
 		if k.CreatedAt, err = parseTime(createdAt); err != nil {
 			return nil, err
 		}
@@ -134,6 +141,30 @@ func (db *DB) RevokeAPIKey(id int64) error {
 		formatTime(time.Now().UTC()), id)
 	if err != nil {
 		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteAPIKey removes a key no request refers to. History keeps the key's id,
+// so a used key can only be revoked.
+func (db *DB) DeleteAPIKey(id int64) error {
+	var used int
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM requests WHERE api_key_id = ?`, id).Scan(&used); err != nil {
+		return fmt.Errorf("delete api key: count requests: %w", err)
+	}
+	if used > 0 {
+		return ErrInUse
+	}
+	res, err := db.sql.Exec(`DELETE FROM api_keys WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete api key: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {

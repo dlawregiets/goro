@@ -31,6 +31,10 @@ var ErrNotFound = errors.New("not found")
 // tell "that name is taken" from a real failure.
 var ErrConflict = errors.New("already exists")
 
+// ErrInUse is returned when a row cannot be removed because other rows still
+// refer to it.
+var ErrInUse = errors.New("in use")
+
 // asConflict labels a driver-level uniqueness error as ErrConflict.
 func asConflict(err error) error {
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {

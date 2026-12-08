@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -59,22 +60,8 @@ func (a *Admin) createKey(w http.ResponseWriter, r *http.Request) {
 
 // revokeKey revokes one of the current user's keys.
 func (a *Admin) revokeKey(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		a.renderKeys(w, http.StatusNotFound, r, "", "Unknown key.")
-		return
-	}
-
-	user, _ := userFrom(r)
-	// Ownership is checked server-side: a key id from another account is
-	// indistinguishable from a key that does not exist.
-	owns, err := a.ownsKey(user.ID, id)
-	if err != nil {
-		a.renderKeys(w, http.StatusInternalServerError, r, "", "Cannot revoke the key.")
-		return
-	}
-	if !owns {
-		a.renderKeys(w, http.StatusNotFound, r, "", "Unknown key.")
+	id, ok := a.ownKey(w, r)
+	if !ok {
 		return
 	}
 
@@ -87,6 +74,52 @@ func (a *Admin) revokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, okWith("/keys", "key-revoked"), http.StatusSeeOther)
+}
+
+// deleteKey removes one of the current user's keys. The page only offers this
+// for a key no request refers to; a used key can only be revoked, because the
+// audit history keeps its id.
+func (a *Admin) deleteKey(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.ownKey(w, r)
+	if !ok {
+		return
+	}
+
+	if err := a.db.DeleteAPIKey(id); err != nil {
+		if errors.Is(err, storage.ErrInUse) {
+			a.renderKeys(w, http.StatusConflict, r, "", "This key has request history, so it can only be revoked.")
+			return
+		}
+		a.renderKeys(w, http.StatusNotFound, r, "", "Unknown key.")
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		a.renderKeys(w, http.StatusOK, r, "", "")
+		return
+	}
+	http.Redirect(w, r, okWith("/keys", "key-deleted"), http.StatusSeeOther)
+}
+
+// ownKey resolves the {id} path value to a key the current user owns, writing
+// the error response itself when it cannot. A key id from another account is
+// indistinguishable from a key that does not exist.
+func (a *Admin) ownKey(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderKeys(w, http.StatusNotFound, r, "", "Unknown key.")
+		return 0, false
+	}
+	user, _ := userFrom(r)
+	owns, err := a.ownsKey(user.ID, id)
+	if err != nil {
+		a.renderKeys(w, http.StatusInternalServerError, r, "", "Cannot revoke the key.")
+		return 0, false
+	}
+	if !owns {
+		a.renderKeys(w, http.StatusNotFound, r, "", "Unknown key.")
+		return 0, false
+	}
+	return id, true
 }
 
 // ownsKey reports whether id belongs to userID.
