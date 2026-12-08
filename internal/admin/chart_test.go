@@ -247,20 +247,27 @@ func TestSVGBarChartStacksSeries(t *testing.T) {
 	}
 }
 
-// TestSVGBarChartLegendTotalsReconcile pins how the legend prints its totals: in
-// full, so the parts add up, while the headline above stays abbreviated. Reading
-// "in 1.0K" under a 2.1K total would hide a few percent of the split.
-func TestSVGBarChartLegendTotalsReconcile(t *testing.T) {
+// TestSVGBarChartAbbreviatesEverywhere pins the chart's one number format: the
+// headline, the column title, the readout and the legend all abbreviate, so the
+// same figure never appears as "1K" in one place and "1,049" in another.
+func TestSVGBarChartAbbreviatesEverywhere(t *testing.T) {
 	days := []storage.DayUsage{{Day: "2026-11-25", TokensIn: 1049, TokensOut: 1049}}
 	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
 
-	if !strings.Contains(svg, `class="total" x="0" y="28">2.1K<`) {
-		t.Fatalf("headline total is not the abbreviated window sum: %s", svg)
-	}
-	for _, want := range []string{">in 1,049<", ">out 1,049<", ">cache 0<"} {
+	for _, want := range []string{
+		`class="total" x="0" y="28">2.1K<`,
+		"2026-11-25: in 1K &middot; out 1K &middot; cache 0",
+		`>2.1K &middot; 100.0%<`,
+		">in 1K<",
+		">out 1K<",
+		">cache 0<",
+	} {
 		if !strings.Contains(svg, want) {
-			t.Fatalf("legend lacks the exact total %q: %s", want, svg)
+			t.Fatalf("chart lacks the abbreviated figure %q: %s", want, svg)
 		}
+	}
+	if strings.Contains(svg, "1,049") {
+		t.Fatalf("chart mixes in a grouped number: %s", svg)
 	}
 }
 

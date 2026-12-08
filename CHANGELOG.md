@@ -22,8 +22,8 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 - The tokens-per-day chart's legend now shows each series' window total (in,
   out, cache) next to the combined total above the bars, so a stacked chart
-  reports how the total splits. The legend totals are in full, so the parts add
-  up to the abbreviated total above them.
+  reports how the total splits. The legend abbreviates like the headline, the
+  column titles and the readout, so one figure is never printed two ways.
 
 ## [0.10.0] - 2026-12-06
 
