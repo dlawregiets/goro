@@ -200,10 +200,14 @@ func TestSVGBarChartSizesToContent(t *testing.T) {
 
 // TestSVGBarChartStacksSeries covers the stacked token chart: one segment per
 // series, stacked from the baseline without gaps or overlaps, scaled by the
-// day's total rather than by one series, with a legend naming them.
+// day's total rather than by one series, with a legend naming them and their
+// window totals.
 func TestSVGBarChartStacksSeries(t *testing.T) {
 	days := []storage.DayUsage{
 		{Day: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensOut: 60},
+		// A second, smaller day keeps the peak on day one while making the legend
+		// totals a sum rather than a copy of the newest day.
+		{Day: "2026-11-26", TokensIn: 10, TokensOut: 5},
 	}
 	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
 
@@ -224,21 +228,39 @@ func TestSVGBarChartStacksSeries(t *testing.T) {
 	if !strings.Contains(svg, "in 60 &middot; out 60 &middot; cache 40") {
 		t.Fatalf("column title lacks the per-series values: %s", svg)
 	}
-	if !strings.Contains(svg, `>160 &middot; 100.0%<`) {
+	// 160 + 15 over the window.
+	if !strings.Contains(svg, `>160 &middot; 91.4%<`) {
 		t.Fatalf("readout lacks the day total: %s", svg)
 	}
-	// A legend names each segment and its window total; a single-series chart
-	// needs none.
+	// A legend names each segment and its window total, summed over both days;
+	// a single-series chart needs none.
 	if got := strings.Count(svg, `class="legend"`); got != len(tokenSeries) {
 		t.Fatalf("legend items = %d, want %d: %s", got, len(tokenSeries), svg)
 	}
-	for _, want := range []string{">in 60<", ">out 60<", ">cache 40<"} {
+	for _, want := range []string{">in 70<", ">out 65<", ">cache 40<"} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("legend lacks %q: %s", want, svg)
 		}
 	}
 	if strings.Contains(string(svgBarChart(days, "Cost", tokenSeries[:1]...)), `class="legend"`) {
 		t.Fatal("a single-series chart draws a legend")
+	}
+}
+
+// TestSVGBarChartLegendTotalsReconcile pins how the legend prints its totals: in
+// full, so the parts add up, while the headline above stays abbreviated. Reading
+// "in 1.0K" under a 2.1K total would hide a few percent of the split.
+func TestSVGBarChartLegendTotalsReconcile(t *testing.T) {
+	days := []storage.DayUsage{{Day: "2026-11-25", TokensIn: 1049, TokensOut: 1049}}
+	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
+
+	if !strings.Contains(svg, `class="total" x="0" y="28">2.1K<`) {
+		t.Fatalf("headline total is not the abbreviated window sum: %s", svg)
+	}
+	for _, want := range []string{">in 1,049<", ">out 1,049<", ">cache 0<"} {
+		if !strings.Contains(svg, want) {
+			t.Fatalf("legend lacks the exact total %q: %s", want, svg)
+		}
 	}
 }
 

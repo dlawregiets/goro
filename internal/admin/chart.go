@@ -53,9 +53,11 @@ func svgBarChart(days []storage.DayUsage, label string, series ...chartSeries) t
 		total += totals[i]
 	}
 	// The legend carries each series' window total, so the stacked chart reports
-	// how the combined total above splits, not only the sum.
+	// how the combined total above splits, not only the sum. The values are exact
+	// and grouped rather than abbreviated like the headline, so the parts add up
+	// to the total instead of each rounding away a few percent of it.
 	legendText := func(j int) string {
-		return series[j].label + " " + abbr(seriesTotals[j])
+		return series[j].label + " " + comma(int64(math.Round(seriesTotals[j])))
 	}
 	width := max(len(days)*(barWidth+gap), 1)
 	showLegend := len(series) > 1
