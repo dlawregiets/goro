@@ -173,11 +173,6 @@ func TestChartCSSSelectsAndDims(t *testing.T) {
 		".chart .col:hover .share, .chart .col:focus .share { opacity:1; }",
 		".chart svg:has(.col:is(:hover, :focus)) .col:not(:hover, :focus) { opacity:.3; }",
 		".chart .total {",
-		// Two charts per row on desktop, one on phones: fit-content cards are
-		// just over half the content width, so only a grid cell pairing works.
-		".charts {",
-		"@media (min-width:721px)",
-		"repeat(2, minmax(0, 1fr))",
 	} {
 		if !strings.Contains(css, want) {
 			t.Fatalf("stylesheet lacks %q", want)
@@ -330,8 +325,10 @@ func TestSVGCacheRateChart(t *testing.T) {
 		`height="40"`, `height="90"`, `height="0"`,
 		`class="totalcap" x="0" y="10">average<`,
 		`class="total" x="0" y="28">44.5%<`,
-		"2026-11-25: 40.0%", "2026-11-26: 90.0%", "2026-11-27: 0.0%",
-		">40.0%<", ">90.0%<",
+		"2026-11-25: 40.0%", "2026-11-26: 90.0%", "2026-11-27: no traffic",
+		">40.0%<", ">90.0%<", ">no traffic<",
+		// The fixed scale is invisible without telling the reader where 100% is.
+		`text-anchor="end">100.0%<`,
 	} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("cache rate chart lacks %q: %s", want, svg)

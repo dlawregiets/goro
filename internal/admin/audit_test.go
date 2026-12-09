@@ -125,6 +125,21 @@ func TestDashboardRendersCharts(t *testing.T) {
 			t.Fatalf("dashboard lacks %q: %s", want, page)
 		}
 	}
+	// All four graphs live in the two-per-row grid. Without this the CSS could
+	// go dead while the stylesheet test stayed green.
+	assertChartGrid(t, page)
+}
+
+// assertChartGrid pins the layout's markup contract: the four graphs are in the
+// .charts grid, so the two-per-row CSS has something to lay out.
+func assertChartGrid(t *testing.T, page string) {
+	t.Helper()
+	if !strings.Contains(page, `<div class="charts">`) {
+		t.Fatalf("page has no .charts grid: %s", page)
+	}
+	if got := strings.Count(page, `class="card chart"`); got != 4 {
+		t.Fatalf("charts on the page = %d, want 4: %s", got, page)
+	}
 }
 
 // TestDashboardAbbreviatesThousands keeps long token totals readable.

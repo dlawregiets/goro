@@ -31,10 +31,9 @@ type chartOptions struct {
 	caption  string  // header caption; "total" when empty
 	headline string  // header figure; the window total when empty
 	max      float64 // fixed scale peak; the tallest day when zero
-	// valueFormat formats a day's value in its title and readout; abbr when
-	// nil. Set, the readout is the formatted value alone: a rate has no
-	// share of a total worth showing.
-	valueFormat func(float64) string
+	// valueText overrides a day's title and readout. Set, the readout is that
+	// text alone: a rate has no share of a window total worth showing.
+	valueText func(storage.DayUsage) string
 }
 
 // svgBarChart renders one stacked bar per day as a server-side SVG, the series
@@ -69,6 +68,19 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 		peak = math.Max(peak, totals[i])
 		total += totals[i]
 	}
+	// The series total sits above the bars; the selected day's share appears
+	// right after it, at a fixed offset so the two never overlap. A rate chart
+	// overrides both: its headline is the window average, not a sum.
+	headline := abbr(total)
+	if opts.headline != "" {
+		headline = opts.headline
+	}
+	caption := "total"
+	if opts.caption != "" {
+		caption = opts.caption
+	}
+	shareX := int(float64(len(headline))*charW18) + 18
+
 	// The legend carries each series' window total, so the stacked chart reports
 	// how the combined total above splits, not only the sum. It abbreviates like
 	// the headline, the column titles and the readout, so one figure is never
@@ -87,6 +99,16 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 		}
 		width = max(width, legendW)
 	}
+	// A fixed scale is invisible otherwise: every other chart scales the tallest
+	// day to full height, so a reader would take this chart's tallest bar as
+	// 100%. Draw the ceiling as a reference line and label it, widening the
+	// chart so the label clears the headline.
+	ceilText := ""
+	if opts.max > 0 {
+		ceilText = formatPercent(opts.max)
+		width = max(width, shareX+len(ceilText)*charW+6)
+	}
+
 	height := totalBand + chartHeight + labelH
 	if showLegend {
 		height += legendH
@@ -99,26 +121,8 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 		width, height, width, height, template.HTMLEscapeString(seriesLabels(label, series)))
 	fmt.Fprintf(&b, `<title>%s</title>`, template.HTMLEscapeString(label))
 
-	// The series total sits above the bars; the selected day's share appears
-	// right after it, at a fixed offset so the two never overlap. A rate chart
-	// overrides both: its headline is the window average, not a sum.
-	valueText := func(v float64) string {
-		if opts.valueFormat != nil {
-			return opts.valueFormat(v)
-		}
-		return abbr(v)
-	}
-	headline := opts.headline
-	if headline == "" {
-		headline = abbr(total)
-	}
-	caption := opts.caption
-	if caption == "" {
-		caption = "total"
-	}
-	shareX := int(float64(len(headline))*charW18) + 18
-	fmt.Fprintf(&b, `<text class="totalcap" x="0" y="10">%s</text>`, caption)
-	fmt.Fprintf(&b, `<text class="total" x="0" y="28">%s</text>`, headline)
+	fmt.Fprintf(&b, `<text class="totalcap" x="0" y="10">%s</text>`, template.HTMLEscapeString(caption))
+	fmt.Fprintf(&b, `<text class="total" x="0" y="28">%s</text>`, template.HTMLEscapeString(headline))
 
 	// scale turns a token count into plot units; a zero peak keeps every segment
 	// flat instead of dividing by zero. A fixed max (a rate's 100%) wins over
@@ -139,8 +143,12 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 		// Each column is a focusable group: hovering, clicking or tapping it
 		// reveals that day's values and share in the header, so touch works
 		// without JavaScript. The values are not drawn on the bar itself.
+		title := seriesTitle(series, d)
+		if opts.valueText != nil {
+			title = opts.valueText(d)
+		}
 		fmt.Fprintf(&b, `<g class="col" tabindex="0"><title>%s: %s</title>`,
-			d.Day, seriesTitle(series, d, valueText))
+			d.Day, title)
 		// Segments stack from the baseline. Cumulative heights are rounded, not
 		// each segment, so the stack's top matches the bar total and no hairline
 		// gap or overlap appears between segments.
@@ -154,9 +162,9 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 		}
 		// The share is inside the column, so the focused bar is the one that shows
 		// it; CSS hides it for every other column. A formatted rate stands alone.
-		shareText := valueText(totals[i]) + " &middot; " + shareOf(totals[i], total)
-		if opts.valueFormat != nil {
-			shareText = valueText(totals[i])
+		shareText := abbr(totals[i]) + " &middot; " + shareOf(totals[i], total)
+		if opts.valueText != nil {
+			shareText = opts.valueText(d)
 		}
 		fmt.Fprintf(&b, `<text class="share" x="%d" y="28">%s</text>`, shareX, shareText)
 		fmt.Fprintf(&b, `</g>`)
@@ -176,6 +184,12 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 		}
 	}
 
+	if ceilText != "" {
+		fmt.Fprintf(&b, `<line class="baseline" x1="0" y1="%d" x2="%d" y2="%d"/>`, totalBand, width, totalBand)
+		fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d" text-anchor="end">%s</text>`,
+			width, totalBand-4, ceilText)
+	}
+
 	fmt.Fprintf(&b, `<line class="baseline" x1="0" y1="%d" x2="%d" y2="%d"/></svg>`,
 		totalBand+chartHeight, width, totalBand+chartHeight)
 	return template.HTML(b.String())
@@ -192,13 +206,23 @@ func svgCacheRateChart(days []storage.DayUsage) template.HTML {
 		cached += d.TokensCacheRead
 	}
 	return svgBarChartOpts(days, "Cache rate per day", chartOptions{
-		caption:     "average",
-		headline:    formatPercent(cacheRateOf(cached, in)),
-		max:         100,
-		valueFormat: formatPercent,
+		caption:   "average",
+		headline:  formatPercent(cacheRateOf(cached, in)),
+		max:       100,
+		valueText: cacheRateText,
 	}, chartSeries{"cache rate", func(d storage.DayUsage) float64 {
 		return cacheRateOf(d.TokensCacheRead, d.TokensIn)
 	}})
+}
+
+// cacheRateText reports a day's rate, or says there was nothing to measure: a
+// day with no input tokens has no rate, and printing 0.0% would claim the
+// upstream reported one.
+func cacheRateText(d storage.DayUsage) string {
+	if d.TokensIn <= 0 {
+		return "no traffic"
+	}
+	return formatPercent(cacheRateOf(d.TokensCacheRead, d.TokensIn))
 }
 
 // seriesLabels names the chart and the series it stacks, for the accessible
@@ -216,13 +240,13 @@ func seriesLabels(label string, series []chartSeries) string {
 
 // seriesTitle lists a day's values across all series, for the column tooltip. A
 // single series needs no name.
-func seriesTitle(series []chartSeries, d storage.DayUsage, format func(float64) string) string {
+func seriesTitle(series []chartSeries, d storage.DayUsage) string {
 	if len(series) == 1 {
-		return format(series[0].value(d))
+		return abbr(series[0].value(d))
 	}
 	parts := make([]string, len(series))
 	for i, s := range series {
-		parts[i] = fmt.Sprintf("%s %s", s.label, format(s.value(d)))
+		parts[i] = fmt.Sprintf("%s %s", s.label, abbr(s.value(d)))
 	}
 	return strings.Join(parts, " &middot; ")
 }
