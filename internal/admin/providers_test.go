@@ -1582,6 +1582,7 @@ func TestProviderPageShowsConfiguration(t *testing.T) {
 			t.Fatalf("provider page lacks %q: %s", want, page)
 		}
 	}
+	assertChartGrid(t, page)
 	if strings.Contains(page, "elsewhere/model") {
 		t.Fatalf("provider page shows another provider's traffic: %s", page)
 	}
