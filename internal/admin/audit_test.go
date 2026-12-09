@@ -119,6 +119,12 @@ func TestDashboardRendersCharts(t *testing.T) {
 	if !strings.Contains(page, "20") {
 		t.Fatalf("dashboard lacks token totals: %s", page)
 	}
+	// Cache rate: 2 * 2 cached of 2 * 10 in. The headline is that average.
+	for _, want := range []string{"Cache rate per day", ">average<", ">20.0%<"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("dashboard lacks %q: %s", want, page)
+		}
+	}
 }
 
 // TestDashboardAbbreviatesThousands keeps long token totals readable.

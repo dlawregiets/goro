@@ -245,22 +245,24 @@ func dashboardFor(days []storage.DayUsage, byModel []storage.ModelUsage, isAdmin
 		Cost: svgBarChart(days, "Cost per day", chartSeries{"cost", func(d storage.DayUsage) float64 {
 			return d.Cost
 		}}),
-		Days:    len(days),
-		Totals:  totals(days),
-		ByModel: byModel,
-		IsAdmin: isAdmin,
+		CacheRate: svgCacheRateChart(days),
+		Days:      len(days),
+		Totals:    totals(days),
+		ByModel:   byModel,
+		IsAdmin:   isAdmin,
 	}
 }
 
 // dashboardData is the dashboard payload.
 type dashboardData struct {
-	Requests template.HTML
-	Tokens   template.HTML
-	Cost     template.HTML
-	Days     int
-	Totals   dayTotals
-	ByModel  []storage.ModelUsage
-	IsAdmin  bool
+	Requests  template.HTML
+	Tokens    template.HTML
+	Cost      template.HTML
+	CacheRate template.HTML
+	Days      int
+	Totals    dayTotals
+	ByModel   []storage.ModelUsage
+	IsAdmin   bool
 }
 
 // dayTotals sums the window for the headline figures.
@@ -273,6 +275,17 @@ type dayTotals struct {
 // uncached returns the prompt tokens billed at the full prompt rate. Upstreams
 // report the prompt total with the cache reads inside it.
 func uncached(in, cached int) int { return max(in-cached, 0) }
+
+// cacheRateOf returns the percentage of input tokens served from cache.
+// No input reads as zero, and a report of more cached than input (a broken
+// upstream counter) clamps to 100%. Passing window sums gives the weighted
+// average rate over the window.
+func cacheRateOf(cached, in int) float64 {
+	if in <= 0 {
+		return 0
+	}
+	return min(100, float64(cached)/float64(in)*100)
+}
 
 // totals sums a usage window.
 func totals(days []storage.DayUsage) dayTotals {

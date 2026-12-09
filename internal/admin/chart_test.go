@@ -286,3 +286,60 @@ func TestUncached(t *testing.T) {
 		}
 	}
 }
+
+// TestCacheRateOf covers the input cache rate: its edges are no input at all
+// and an upstream reporting more cached tokens than input.
+func TestCacheRateOf(t *testing.T) {
+	cases := []struct {
+		cached, in int
+		want       float64
+	}{
+		{0, 0, 0},
+		{40, 100, 40},
+		{0, 100, 0},
+		{100, 100, 100},
+		{250, 100, 100},
+		{10, 0, 0},
+	}
+	for _, c := range cases {
+		if got := cacheRateOf(c.cached, c.in); got != c.want {
+			t.Errorf("cacheRateOf(%d, %d) = %v, want %v", c.cached, c.in, got, c.want)
+		}
+	}
+}
+
+// TestSVGCacheRateChart covers the rate chart: bars scale to a fixed 100%,
+// so a 40% day is 40 units tall even when another day reaches 90%, and the
+// headline is the window's weighted average (49 cached of 110 in = 44.5%),
+// not the sum or mean of the daily rates.
+func TestSVGCacheRateChart(t *testing.T) {
+	days := []storage.DayUsage{
+		{Day: "2026-11-25", TokensIn: 100, TokensCacheRead: 40},
+		{Day: "2026-11-26", TokensIn: 10, TokensCacheRead: 9},
+		{Day: "2026-11-27"}, // no traffic: a zero bar, no divide by zero
+	}
+	svg := string(svgCacheRateChart(days))
+
+	for _, want := range []string{
+		`height="40"`, `height="90"`, `height="0"`,
+		`class="totalcap" x="0" y="10">average<`,
+		`class="total" x="0" y="28">44.5%<`,
+		"2026-11-25: 40.0%", "2026-11-26: 90.0%", "2026-11-27: 0.0%",
+		">40.0%<", ">90.0%<",
+	} {
+		if !strings.Contains(svg, want) {
+			t.Fatalf("cache rate chart lacks %q: %s", want, svg)
+		}
+	}
+	if strings.Contains(svg, "NaN") || strings.Contains(svg, "+Inf") {
+		t.Fatalf("cache rate chart produces NaN/Inf: %s", svg)
+	}
+	// The share-of-total readout a count chart shows would be nonsense here.
+	if strings.Contains(svg, "&middot;") && strings.Contains(svg, "class=\"share\"") && strings.Contains(svg, "44.5% &middot;") {
+		t.Fatalf("cache rate readout carries a share of the average: %s", svg)
+	}
+	// The dashboard wiring carries the same chart.
+	if got := string(dashboardFor(days, nil, false).CacheRate); got != svg {
+		t.Fatalf("dashboard CacheRate differs from the cache rate chart: %s", got)
+	}
+}
