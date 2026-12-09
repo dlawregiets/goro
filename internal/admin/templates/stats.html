@@ -1,0 +1,45 @@
+{{define "stats.html"}}{{template "header" .}}
+<h1>Stats</h1>
+<p class="lede">Last {{.Data.Range.Label}}{{if .Data.IsAdmin}}, across all users{{end}}. Costs appear only where the upstream reports pricing.</p>
+
+<p class="row">
+{{range .Data.Ranges}}
+  <a class="btn{{if eq .Slug $.Data.Range.Slug}} active{{end}}" href="/stats?range={{.Slug}}">{{.Slug}}</a>
+{{end}}
+</p>
+
+<div class="stat">
+    <div><span>Requests</span><strong>{{abbr .Data.Totals.Requests}}</strong></div>
+    <div><span>Tokens</span><strong>{{abbr .Data.Totals.Tokens}}</strong></div>
+  <div><span>Cost</span><strong>{{if .Data.Totals.Cost}}${{printf "%.4f" .Data.Totals.Cost}}{{else}}—{{end}}</strong></div>
+</div>
+
+{{if not .Data.Totals.Requests}}
+<div class="card">
+  <p><strong>No traffic in this window.</strong></p>
+  <p class="muted">Pick a longer range{{if .Data.IsAdmin}}, or check that a provider is enabled{{end}}.</p>
+</div>
+{{else}}
+<div class="charts">
+  <div>
+    <h2>Requests per {{.Data.Range.Unit}}</h2>
+    <div class="card chart">{{.Data.Requests}}</div>
+  </div>
+
+  <div>
+    <h2>Tokens per {{.Data.Range.Unit}}</h2>
+    <div class="card chart">{{.Data.Tokens}}</div>
+  </div>
+
+  <div>
+    <h2>Cost per {{.Data.Range.Unit}}</h2>
+    <div class="card chart">{{.Data.Cost}}</div>
+  </div>
+
+  <div>
+    <h2>Cache rate per {{.Data.Range.Unit}}</h2>
+    <div class="card chart">{{.Data.CacheRate}}</div>
+  </div>
+</div>
+{{end}}
+{{template "footer" .}}{{end}}

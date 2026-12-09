@@ -21,7 +21,7 @@ const totalBand = 34
 // readout.
 type chartSeries struct {
 	label string
-	value func(storage.DayUsage) float64
+	value func(storage.UsageBucket) float64
 }
 
 // chartOptions overrides how svgBarChartOpts summarizes a window. The zero
@@ -33,17 +33,17 @@ type chartOptions struct {
 	max      float64 // fixed scale peak; the tallest day when zero
 	// valueText overrides a day's title and readout. Set, the readout is that
 	// text alone: a rate has no share of a window total worth showing.
-	valueText func(storage.DayUsage) string
+	valueText func(storage.UsageBucket) string
 }
 
-// svgBarChart renders one stacked bar per day as a server-side SVG, the series
-// drawn bottom-up in the order given. An all-zero or empty window renders a flat
-// baseline instead of dividing by zero.
-func svgBarChart(days []storage.DayUsage, label string, series ...chartSeries) template.HTML {
+// svgBarChart renders one stacked bar per bucket as a server-side SVG, the
+// series drawn bottom-up in the order given. An all-zero or empty window renders
+// a flat baseline instead of dividing by zero.
+func svgBarChart(days []storage.UsageBucket, label string, series ...chartSeries) template.HTML {
 	return svgBarChartOpts(days, label, chartOptions{}, series...)
 }
 
-func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, series ...chartSeries) template.HTML {
+func svgBarChartOpts(days []storage.UsageBucket, label string, opts chartOptions, series ...chartSeries) template.HTML {
 	const (
 		barWidth = 24
 		gap      = 12
@@ -148,7 +148,7 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 			title = opts.valueText(d)
 		}
 		fmt.Fprintf(&b, `<g class="col" tabindex="0"><title>%s: %s</title>`,
-			d.Day, title)
+			d.Bucket, title)
 		// Segments stack from the baseline. Cumulative heights are rounded, not
 		// each segment, so the stack's top matches the bar total and no hairline
 		// gap or overlap appears between segments.
@@ -169,7 +169,7 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 		fmt.Fprintf(&b, `<text class="share" x="%d" y="28">%s</text>`, shareX, shareText)
 		fmt.Fprintf(&b, `</g>`)
 		fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d">%s</text>`,
-			x, totalBand+chartHeight+12, shortDay(d.Day))
+			x, totalBand+chartHeight+12, shortBucket(d.Bucket))
 	}
 
 	if showLegend {
@@ -195,22 +195,22 @@ func svgBarChartOpts(days []storage.DayUsage, label string, opts chartOptions, s
 	return template.HTML(b.String())
 }
 
-// svgCacheRateChart renders each day's input cache rate, with the window's
+// svgCacheRateChart renders each bucket's input cache rate, with the window's
 // weighted average (total cached over total input) as the headline: summing
 // daily percentages would be meaningless, and busy days should count more
 // than quiet ones. Bars scale to a fixed 100%, so heights stay comparable.
-func svgCacheRateChart(days []storage.DayUsage) template.HTML {
+func svgCacheRateChart(days []storage.UsageBucket, unit string) template.HTML {
 	var in, cached int
 	for _, d := range days {
 		in += d.TokensIn
 		cached += d.TokensCacheRead
 	}
-	return svgBarChartOpts(days, "Cache rate per day", chartOptions{
+	return svgBarChartOpts(days, "Cache rate per "+unit, chartOptions{
 		caption:   "average",
 		headline:  formatPercent(cacheRateOf(cached, in)),
 		max:       100,
 		valueText: cacheRateText,
-	}, chartSeries{"cache rate", func(d storage.DayUsage) float64 {
+	}, chartSeries{"cache rate", func(d storage.UsageBucket) float64 {
 		return cacheRateOf(d.TokensCacheRead, d.TokensIn)
 	}})
 }
@@ -218,7 +218,7 @@ func svgCacheRateChart(days []storage.DayUsage) template.HTML {
 // cacheRateText reports a day's rate, or says there was nothing to measure: a
 // day with no input tokens has no rate, and printing 0.0% would claim the
 // upstream reported one.
-func cacheRateText(d storage.DayUsage) string {
+func cacheRateText(d storage.UsageBucket) string {
 	if d.TokensIn <= 0 {
 		return "no traffic"
 	}
@@ -240,7 +240,7 @@ func seriesLabels(label string, series []chartSeries) string {
 
 // seriesTitle lists a day's values across all series, for the column tooltip. A
 // single series needs no name.
-func seriesTitle(series []chartSeries, d storage.DayUsage) string {
+func seriesTitle(series []chartSeries, d storage.UsageBucket) string {
 	if len(series) == 1 {
 		return abbr(series[0].value(d))
 	}
@@ -251,12 +251,17 @@ func seriesTitle(series []chartSeries, d storage.DayUsage) string {
 	return strings.Join(parts, " &middot; ")
 }
 
-// shortDay renders a YYYY-MM-DD day as MM-DD for an axis tick.
-func shortDay(day string) string {
-	if len(day) == len("2006-01-02") {
-		return day[5:]
+// shortBucket renders a bucket label as an axis tick: MM-DD for a day, HH:MM
+// for an hour.
+func shortBucket(bucket string) string {
+	switch len(bucket) {
+	case len("2006-01-02"):
+		return bucket[5:]
+	case len("2006-01-02T15:00"):
+		return bucket[11:]
+	default:
+		return bucket
 	}
-	return day
 }
 
 // shareOf renders value as a percentage of total, for the selected-day readout.

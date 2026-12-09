@@ -195,6 +195,78 @@ func parseID(s string) (int64, bool) {
 	return id, true
 }
 
+// statsPage shows the dashboard charts over a window the reader picks.
+func (a *Admin) statsPage(w http.ResponseWriter, r *http.Request) {
+	user, _ := userFrom(r)
+	rng := usageRangeFor(r.URL.Query().Get("range"))
+
+	scope := user.ID
+	if user.Role == "admin" {
+		scope = 0
+	}
+
+	var usage []storage.UsageBucket
+	var err error
+	if rng.Hourly {
+		usage, err = a.db.HourlyUsage(scope, rng.Count)
+	} else {
+		usage, err = a.db.DailyUsage(scope, rng.Count)
+	}
+	if err != nil {
+		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load usage."})
+		return
+	}
+
+	a.render(w, http.StatusOK, "stats.html", viewData{
+		User:   user,
+		CSRF:   a.csrfToken(sessionToken(r)),
+		Active: "stats",
+		Data: statsData{
+			dashboardData: dashboardFor(usage, nil, user.Role == "admin", rng.Unit),
+			Range:         rng,
+			Ranges:        usageRanges,
+		},
+	})
+}
+
+// usageRange is one stats window: count hourly or daily buckets.
+type usageRange struct {
+	Slug   string
+	Label  string // "3 hours", for the page lede
+	Unit   string // chart title unit: "hour" or "day"
+	Count  int
+	Hourly bool
+}
+
+// usageRanges are the windows the stats page offers.
+var usageRanges = []usageRange{
+	{"1h", "1 hour", "hour", 1, true},
+	{"3h", "3 hours", "hour", 3, true},
+	{"1d", "1 day", "day", 1, false},
+	{"3d", "3 days", "day", 3, false},
+	{"7d", "7 days", "day", 7, false},
+	{"14d", "14 days", "day", 14, false},
+}
+
+// usageRangeFor returns the range the query names, or the longest window for a
+// missing or hand-edited one.
+func usageRangeFor(slug string) usageRange {
+	for _, r := range usageRanges {
+		if r.Slug == slug {
+			return r
+		}
+	}
+	return usageRanges[len(usageRanges)-1]
+}
+
+// statsData is the stats page payload: the dashboard charts for the selected
+// window, without the per-model table, plus the filter buttons.
+type statsData struct {
+	dashboardData
+	Range  usageRange
+	Ranges []usageRange
+}
+
 // dashboard shows the usage charts.
 func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r)
@@ -219,33 +291,34 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 		User:   user,
 		CSRF:   a.csrfToken(sessionToken(r)),
 		Active: "dashboard",
-		Data:   dashboardFor(usage, byModel, user.Role == "admin"),
+		Data:   dashboardFor(usage, byModel, user.Role == "admin", "day"),
 	})
 }
 
 // usageDays is the window every dashboard covers.
 const usageDays = 14
 
-// tokenSeries splits a day's prompt volume the way it is billed: fresh input at
-// the prompt price, cached input at the cache price, and output.
+// tokenSeries splits a bucket's prompt volume the way it is billed: fresh
+// input at the prompt price, cached input at the cache price, and output.
 var tokenSeries = []chartSeries{
-	{"in", func(d storage.DayUsage) float64 { return float64(uncached(d.TokensIn, d.TokensCacheRead)) }},
-	{"out", func(d storage.DayUsage) float64 { return float64(d.TokensOut) }},
-	{"cache", func(d storage.DayUsage) float64 { return float64(d.TokensCacheRead) }},
+	{"in", func(d storage.UsageBucket) float64 { return float64(uncached(d.TokensIn, d.TokensCacheRead)) }},
+	{"out", func(d storage.UsageBucket) float64 { return float64(d.TokensOut) }},
+	{"cache", func(d storage.UsageBucket) float64 { return float64(d.TokensCacheRead) }},
 }
 
-// dashboardFor turns a usage window into the charts and figures both the
-// dashboard and a provider's page show.
-func dashboardFor(days []storage.DayUsage, byModel []storage.ModelUsage, isAdmin bool) dashboardData {
+// dashboardFor turns a usage window into the charts and figures the dashboard,
+// a provider's page and the stats page show. unit names the chart's period.
+func dashboardFor(days []storage.UsageBucket, byModel []storage.ModelUsage, isAdmin bool, unit string) dashboardData {
+	per := " per " + unit
 	return dashboardData{
-		Requests: svgBarChart(days, "Requests per day", chartSeries{"requests", func(d storage.DayUsage) float64 {
+		Requests: svgBarChart(days, "Requests"+per, chartSeries{"requests", func(d storage.UsageBucket) float64 {
 			return float64(d.Requests)
 		}}),
-		Tokens: svgBarChart(days, "Tokens per day", tokenSeries...),
-		Cost: svgBarChart(days, "Cost per day", chartSeries{"cost", func(d storage.DayUsage) float64 {
+		Tokens: svgBarChart(days, "Tokens"+per, tokenSeries...),
+		Cost: svgBarChart(days, "Cost"+per, chartSeries{"cost", func(d storage.UsageBucket) float64 {
 			return d.Cost
 		}}),
-		CacheRate: svgCacheRateChart(days),
+		CacheRate: svgCacheRateChart(days, unit),
 		Days:      len(days),
 		Totals:    totals(days),
 		ByModel:   byModel,
@@ -288,7 +361,7 @@ func cacheRateOf(cached, in int) float64 {
 }
 
 // totals sums a usage window.
-func totals(days []storage.DayUsage) dayTotals {
+func totals(days []storage.UsageBucket) dayTotals {
 	var t dayTotals
 	for _, d := range days {
 		t.Requests += d.Requests

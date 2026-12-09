@@ -105,9 +105,10 @@ func (db *DB) listRequests(userID int64, alias, cursor string, cursorTS time.Tim
 	return requests, rows.Err()
 }
 
-// DayUsage is one UTC day of traffic.
-type DayUsage struct {
-	Day             string
+// UsageBucket is one UTC bucket of traffic: a day, or an hour on a short
+// range.
+type UsageBucket struct {
+	Bucket          string
 	Requests        int
 	TokensIn        int
 	TokensOut       int
@@ -175,20 +176,28 @@ func (db *DB) modelUsage(userID, providerID int64, days int) ([]ModelUsage, erro
 
 // DailyUsage returns per-day totals for the last days days, oldest first, with
 // days that saw no traffic included as zero rows.
-func (db *DB) DailyUsage(userID int64, days int) ([]DayUsage, error) {
-	return db.dailyUsage(userID, 0, days)
+func (db *DB) DailyUsage(userID int64, days int) ([]UsageBucket, error) {
+	start := time.Now().UTC().AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
+	return db.usageBuckets(userID, 0, start, days, 24*time.Hour, "DATE(requests.ts)", "2006-01-02")
 }
 
 // DailyUsageForProvider returns per-day totals for one provider's models.
-func (db *DB) DailyUsageForProvider(providerID int64, days int) ([]DayUsage, error) {
-	return db.dailyUsage(0, providerID, days)
+func (db *DB) DailyUsageForProvider(providerID int64, days int) ([]UsageBucket, error) {
+	start := time.Now().UTC().AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
+	return db.usageBuckets(0, providerID, start, days, 24*time.Hour, "DATE(requests.ts)", "2006-01-02")
 }
 
-func (db *DB) dailyUsage(userID, providerID int64, days int) ([]DayUsage, error) {
-	now := time.Now().UTC()
-	start := now.AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
+// HourlyUsage returns per-hour totals for the last hours hours, oldest first,
+// with hours that saw no traffic included as zero rows.
+func (db *DB) HourlyUsage(userID int64, hours int) ([]UsageBucket, error) {
+	start := time.Now().UTC().Truncate(time.Hour).Add(-time.Duration(hours-1) * time.Hour)
+	return db.usageBuckets(userID, 0, start, hours, time.Hour, "strftime('%Y-%m-%dT%H:00', requests.ts)", "2006-01-02T15:00")
+}
 
-	query := `SELECT DATE(requests.ts) AS day, COUNT(*), COALESCE(SUM(tokens_in), 0),
+// usageBuckets aggregates traffic from start into count buckets of step, each
+// labeled by bucketExpr, and pads buckets that saw no traffic as zero rows.
+func (db *DB) usageBuckets(userID, providerID int64, start time.Time, count int, step time.Duration, bucketExpr, layout string) ([]UsageBucket, error) {
+	query := `SELECT ` + bucketExpr + ` AS bucket, COUNT(*), COALESCE(SUM(tokens_in), 0),
 		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(cost), 0)
 		FROM requests`
 	if providerID != 0 {
@@ -204,7 +213,7 @@ func (db *DB) dailyUsage(userID, providerID int64, days int) ([]DayUsage, error)
 		query += ` AND models.provider_id = ?`
 		args = append(args, providerID)
 	}
-	query += ` GROUP BY day`
+	query += ` GROUP BY bucket`
 
 	rows, err := db.sql.Query(query, args...)
 	if err != nil {
@@ -212,24 +221,24 @@ func (db *DB) dailyUsage(userID, providerID int64, days int) ([]DayUsage, error)
 	}
 	defer rows.Close()
 
-	byDay := make(map[string]DayUsage, days)
+	byBucket := make(map[string]UsageBucket, count)
 	for rows.Next() {
-		var d DayUsage
-		if err := rows.Scan(&d.Day, &d.Requests, &d.TokensIn, &d.TokensOut, &d.TokensCacheRead, &d.Cost); err != nil {
+		var d UsageBucket
+		if err := rows.Scan(&d.Bucket, &d.Requests, &d.TokensIn, &d.TokensOut, &d.TokensCacheRead, &d.Cost); err != nil {
 			return nil, err
 		}
-		byDay[d.Day] = d
+		byBucket[d.Bucket] = d
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	out := make([]DayUsage, 0, days)
-	for i := range days {
-		day := start.AddDate(0, 0, i).Format("2006-01-02")
-		d, ok := byDay[day]
+	out := make([]UsageBucket, 0, count)
+	for i := range count {
+		bucket := start.Add(time.Duration(i) * step).Format(layout)
+		d, ok := byBucket[bucket]
 		if !ok {
-			d = DayUsage{Day: day}
+			d = UsageBucket{Bucket: bucket}
 		}
 		out = append(out, d)
 	}

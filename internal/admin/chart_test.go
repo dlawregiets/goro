@@ -9,13 +9,13 @@ import (
 )
 
 // inSeries is the single-series chart the generic tests plot.
-var inSeries = chartSeries{"tokens", func(d storage.DayUsage) float64 { return float64(d.TokensIn) }}
+var inSeries = chartSeries{"tokens", func(d storage.UsageBucket) float64 { return float64(d.TokensIn) }}
 
 func TestSVGBarChartScale(t *testing.T) {
-	days := []storage.DayUsage{
-		{Day: "2026-11-24", TokensIn: 10},
-		{Day: "2026-11-25", TokensIn: 40},
-		{Day: "2026-11-26", TokensIn: 20},
+	days := []storage.UsageBucket{
+		{Bucket: "2026-11-24", TokensIn: 10},
+		{Bucket: "2026-11-25", TokensIn: 40},
+		{Bucket: "2026-11-26", TokensIn: 20},
 	}
 
 	svg := string(svgBarChart(days, "Tokens per day", inSeries))
@@ -39,9 +39,9 @@ func TestSVGBarChartScale(t *testing.T) {
 }
 
 func TestSVGBarChartAllZero(t *testing.T) {
-	days := []storage.DayUsage{
-		{Day: "2026-11-25"},
-		{Day: "2026-11-26"},
+	days := []storage.UsageBucket{
+		{Bucket: "2026-11-25"},
+		{Bucket: "2026-11-26"},
 	}
 
 	svg := string(svgBarChart(days, "Tokens per day", inSeries))
@@ -54,7 +54,7 @@ func TestSVGBarChartAllZero(t *testing.T) {
 }
 
 func TestSVGBarChartEmpty(t *testing.T) {
-	svg := string(svgBarChart(nil, "Tokens per day", chartSeries{"tokens", func(storage.DayUsage) float64 { return 0 }}))
+	svg := string(svgBarChart(nil, "Tokens per day", chartSeries{"tokens", func(storage.UsageBucket) float64 { return 0 }}))
 	if !strings.Contains(svg, "</svg>") {
 		t.Fatalf("empty chart is broken: %s", svg)
 	}
@@ -63,7 +63,7 @@ func TestSVGBarChartEmpty(t *testing.T) {
 // TestSVGBarChartUsesCSSClasses guards against var() in presentation attributes:
 // SVG attributes cannot resolve CSS variables, so an invalid fill renders black.
 func TestSVGBarChartUsesCSSClasses(t *testing.T) {
-	svg := string(svgBarChart([]storage.DayUsage{{Day: "2026-11-26", TokensIn: 5}}, "Tokens", inSeries))
+	svg := string(svgBarChart([]storage.UsageBucket{{Bucket: "2026-11-26", TokensIn: 5}}, "Tokens", inSeries))
 
 	for _, bad := range []string{`fill="var(`, `stroke="var(`} {
 		if strings.Contains(svg, bad) {
@@ -82,9 +82,9 @@ func TestSVGBarChartUsesCSSClasses(t *testing.T) {
 // no label sits on the bar, the value comes from the header readout that a
 // click or tap (which focuses the column) reveals, with the title as fallback.
 func TestSVGBarChartShowsValueOnInteraction(t *testing.T) {
-	days := []storage.DayUsage{
-		{Day: "2026-11-25", TokensIn: 10},
-		{Day: "2026-11-26", TokensIn: 40},
+	days := []storage.UsageBucket{
+		{Bucket: "2026-11-25", TokensIn: 10},
+		{Bucket: "2026-11-26", TokensIn: 40},
 	}
 	svg := string(svgBarChart(days, "Tokens", inSeries))
 
@@ -110,9 +110,9 @@ func TestSVGBarChartShowsValueOnInteraction(t *testing.T) {
 // big type, and per column the day's value as a share of it, revealed only for
 // the column that has focus.
 func TestSVGBarChartShowsTotalAndShare(t *testing.T) {
-	days := []storage.DayUsage{
-		{Day: "2026-11-25", TokensIn: 10},
-		{Day: "2026-11-26", TokensIn: 30},
+	days := []storage.UsageBucket{
+		{Bucket: "2026-11-25", TokensIn: 10},
+		{Bucket: "2026-11-26", TokensIn: 30},
 	}
 	svg := string(svgBarChart(days, "Tokens", inSeries))
 
@@ -159,6 +159,21 @@ func TestShareOf(t *testing.T) {
 	}
 }
 
+func TestShortBucket(t *testing.T) {
+	cases := []struct {
+		bucket, want string
+	}{
+		{"2026-11-26", "11-26"},
+		{"2026-11-26T09:00", "09:00"},
+		{"weird", "weird"},
+	}
+	for _, c := range cases {
+		if got := shortBucket(c.bucket); got != c.want {
+			t.Fatalf("shortBucket(%q) = %q, want %q", c.bucket, got, c.want)
+		}
+	}
+}
+
 // TestChartCSSSelectsAndDims pins the stylesheet contract the markup relies on:
 // the share is hidden until its column is hovered or focused, and that fades
 // the other columns.
@@ -184,8 +199,8 @@ func TestChartCSSSelectsAndDims(t *testing.T) {
 // size comes from the bars, and the card around it shrinks to fit. A 100% width
 // made the chart stretch inside a wide card and look half empty.
 func TestSVGBarChartSizesToContent(t *testing.T) {
-	days := []storage.DayUsage{{Day: "2026-11-25"}, {Day: "2026-11-26"}}
-	svg := string(svgBarChart(days, "Tokens per day", chartSeries{"tokens", func(storage.DayUsage) float64 { return 0 }}))
+	days := []storage.UsageBucket{{Bucket: "2026-11-25"}, {Bucket: "2026-11-26"}}
+	svg := string(svgBarChart(days, "Tokens per day", chartSeries{"tokens", func(storage.UsageBucket) float64 { return 0 }}))
 
 	if !strings.Contains(svg, `width="72"`) { // 2 bars at 24 + 12 gap
 		t.Fatalf("chart lacks its natural width: %s", svg)
@@ -203,11 +218,11 @@ func TestSVGBarChartSizesToContent(t *testing.T) {
 // day's total rather than by one series, with a legend naming them and their
 // window totals.
 func TestSVGBarChartStacksSeries(t *testing.T) {
-	days := []storage.DayUsage{
-		{Day: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensOut: 60},
+	days := []storage.UsageBucket{
+		{Bucket: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensOut: 60},
 		// A second, smaller day keeps the peak on day one while making the legend
 		// totals a sum rather than a copy of the newest day.
-		{Day: "2026-11-26", TokensIn: 10, TokensOut: 5},
+		{Bucket: "2026-11-26", TokensIn: 10, TokensOut: 5},
 	}
 	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
 
@@ -251,7 +266,7 @@ func TestSVGBarChartStacksSeries(t *testing.T) {
 // headline, the column title, the readout and the legend all abbreviate, so the
 // same figure never appears as "1K" in one place and "1,049" in another.
 func TestSVGBarChartAbbreviatesEverywhere(t *testing.T) {
-	days := []storage.DayUsage{{Day: "2026-11-25", TokensIn: 1049, TokensOut: 1049}}
+	days := []storage.UsageBucket{{Bucket: "2026-11-25", TokensIn: 1049, TokensOut: 1049}}
 	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
 
 	for _, want := range []string{
@@ -314,12 +329,12 @@ func TestCacheRateOf(t *testing.T) {
 // headline is the window's weighted average (49 cached of 110 in = 44.5%),
 // not the sum or mean of the daily rates.
 func TestSVGCacheRateChart(t *testing.T) {
-	days := []storage.DayUsage{
-		{Day: "2026-11-25", TokensIn: 100, TokensCacheRead: 40},
-		{Day: "2026-11-26", TokensIn: 10, TokensCacheRead: 9},
-		{Day: "2026-11-27"}, // no traffic: a zero bar, no divide by zero
+	days := []storage.UsageBucket{
+		{Bucket: "2026-11-25", TokensIn: 100, TokensCacheRead: 40},
+		{Bucket: "2026-11-26", TokensIn: 10, TokensCacheRead: 9},
+		{Bucket: "2026-11-27"}, // no traffic: a zero bar, no divide by zero
 	}
-	svg := string(svgCacheRateChart(days))
+	svg := string(svgCacheRateChart(days, "day"))
 
 	for _, want := range []string{
 		`height="40"`, `height="90"`, `height="0"`,

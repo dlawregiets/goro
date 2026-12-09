@@ -142,6 +142,66 @@ func assertChartGrid(t *testing.T, page string) {
 	}
 }
 
+func TestStatsFilterRanges(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	admin, _ := f.db.UserByUsername("admin")
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	f.seedRequests(t, admin, m, 2, nil)
+	session := f.login(t, "admin", "pw")
+
+	page := f.body(t, f.get(t, "/stats?range=3h", session))
+	if !strings.Contains(page, "Last 3 hours") {
+		t.Fatalf("stats lacks the 3-hour window: %s", page)
+	}
+	for _, want := range []string{"Requests per hour", "Tokens per hour", "Cache rate per hour"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("stats lacks %q: %s", want, page)
+		}
+	}
+	assertChartGrid(t, page)
+
+	// A missing or hand-edited range falls back to the longest window.
+	page = f.body(t, f.get(t, "/stats?range=60d", session))
+	if !strings.Contains(page, "Last 14 days") || !strings.Contains(page, "Requests per day") {
+		t.Fatalf("stats does not fall back to 14 days: %s", page)
+	}
+}
+
+// TestStatsScopesRowsByUser keeps a user's stats off other users' traffic.
+func TestStatsScopesRowsByUser(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	admin, _ := f.db.UserByUsername("admin")
+	f.addUser(t, "bob", "pw", "user")
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	f.seedRequests(t, admin, m, 2, nil)
+
+	// seedRequests writes 15 tokens a row, so bob's page must show no traffic.
+	bobPage := f.body(t, f.get(t, "/stats", f.login(t, "bob", "pw")))
+	if !strings.Contains(bobPage, "No traffic in this window") {
+		t.Fatalf("bob's stats show the admin's traffic: %s", bobPage)
+	}
+	adminPage := f.body(t, f.get(t, "/stats", f.login(t, "admin", "pw")))
+	if !strings.Contains(adminPage, "<strong>30</strong>") {
+		t.Fatalf("admin stats lack the combined token total: %s", adminPage)
+	}
+}
+
 // TestDashboardAbbreviatesThousands keeps long token totals readable.
 func TestDashboardAbbreviatesThousands(t *testing.T) {
 	f := newFixture(t)
