@@ -49,7 +49,7 @@ func TestAdminCannotDisableItself(t *testing.T) {
 		t.Fatalf("UserByUsername: %v", err)
 	}
 
-	resp := f.post(t, "/admin/users/"+itoa(admin.ID)+"/toggle", url.Values{"csrf_token": {token}}, session)
+	resp := f.post(t, "/admin/users/"+itoa(admin.ID)+"/toggle", url.Values{"csrf_token": {token}, "disabled": {"1"}}, session)
 	body := f.body(t, resp)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("self toggle status = %d, want 400; body %s", resp.StatusCode, body)
@@ -148,7 +148,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 		t.Fatalf("CreateAPIKey: %v", err)
 	}
 
-	resp3 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/toggle", url.Values{"csrf_token": {token}}, adminSession)
+	resp3 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/toggle", url.Values{"csrf_token": {token}, "disabled": {"1"}}, adminSession)
 	defer resp3.Body.Close()
 	if resp3.StatusCode != http.StatusSeeOther {
 		t.Fatalf("disable status = %d, want 303", resp3.StatusCode)
@@ -179,7 +179,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	}
 
 	// Enabling restores sign-in, not the revoked key.
-	resp4 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/toggle", url.Values{"csrf_token": {token}}, adminSession)
+	resp4 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/toggle", url.Values{"csrf_token": {token}, "disabled": {"0"}}, adminSession)
 	defer resp4.Body.Close()
 	if resp4.StatusCode != http.StatusSeeOther {
 		t.Fatalf("enable status = %d, want 303", resp4.StatusCode)
@@ -191,6 +191,57 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	f.login(t, "carol", "carol-pw")
 	if _, err := f.db.LookupAPIKey(plaintext); err == nil {
 		t.Fatal("key came back after enable")
+	}
+}
+
+// TestToggleUsesTheRequestedState covers the stale-page case: the form says
+// which way to go, so repeating a click cannot flip the account back.
+func TestToggleUsesTheRequestedState(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/admin/users", session)
+	bob := f.addUser(t, "bob", "pw", "user")
+
+	toggle := func(value string) {
+		t.Helper()
+		resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/toggle",
+			url.Values{"csrf_token": {token}, "disabled": {value}}, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("toggle %q status = %d, want 303", value, resp.StatusCode)
+		}
+	}
+	disabled := func() bool {
+		t.Helper()
+		got, err := f.db.UserByID(bob.ID)
+		if err != nil {
+			t.Fatalf("UserByID: %v", err)
+		}
+		return got.Disabled
+	}
+
+	// Disabling twice keeps the account disabled; the second click is the stale
+	// button an admin still sees on an open page.
+	toggle("1")
+	toggle("1")
+	if !disabled() {
+		t.Fatal("repeated disable enabled the account")
+	}
+	toggle("0")
+	toggle("0")
+	if disabled() {
+		t.Fatal("repeated enable disabled the account")
+	}
+
+	// A missing or unknown state is a bad request, not a silent enable.
+	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/toggle", url.Values{"csrf_token": {token}}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("toggle without a state: status = %d, want 400", resp.StatusCode)
+	}
+	if disabled() {
+		t.Fatal("a request without a state changed the account")
 	}
 }
 

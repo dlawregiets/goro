@@ -84,8 +84,10 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/users", "user-added"), http.StatusSeeOther)
 }
 
-// toggleUser disables an account or enables it again. Disabling revokes its
-// keys and signs it out, but keeps its requests for the audit log and graphs.
+// toggleUser disables an account or enables it again. The form sends the state
+// it asked for, so a stale page cannot flip the account the other way. Disabling
+// revokes its keys and signs it out, but keeps its requests for the audit log
+// and graphs.
 func (a *Admin) toggleUser(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -97,17 +99,16 @@ func (a *Admin) toggleUser(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusBadRequest, r, "You cannot change your own account status.")
 		return
 	}
-	target, err := a.db.UserByID(id)
-	if errors.Is(err, storage.ErrNotFound) {
-		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+	var disabled bool
+	switch formValue(r, "disabled") {
+	case "1":
+		disabled = true
+	case "0":
+	default:
+		a.renderUsers(w, http.StatusBadRequest, r, "Choose whether to enable or disable the account.")
 		return
 	}
-	if err != nil {
-		log.Printf("goro: load user %d: %v", id, err)
-		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot load that user.")
-		return
-	}
-	if err := a.db.SetUserDisabled(id, !target.Disabled); err != nil {
+	if err := a.db.SetUserDisabled(id, disabled); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
 			return
@@ -117,7 +118,7 @@ func (a *Admin) toggleUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flash := "user-disabled"
-	if target.Disabled {
+	if !disabled {
 		flash = "user-enabled"
 	}
 	http.Redirect(w, r, okWith("/admin/users", flash), http.StatusSeeOther)

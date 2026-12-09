@@ -42,6 +42,7 @@
               data-confirm="{{if .Disabled}}Their keys stay revoked; they can sign in again.{{else}}Their keys will be revoked and their usage history kept.{{end}}"
               data-confirm-ok="{{if .Disabled}}enable{{else}}disable{{end}}">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input type="hidden" name="disabled" value="{{if .Disabled}}0{{else}}1{{end}}">
           <button class="{{if .Disabled}}secondary{{else}}danger{{end}}" type="submit">{{if .Disabled}}Enable{{else}}Disable{{end}}</button>
         </form>
         {{else}}<span class="muted">current user</span>{{end}}
