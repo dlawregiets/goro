@@ -32,6 +32,30 @@ func TestSessionExpiry(t *testing.T) {
 	}
 }
 
+// TestDisabledFlagEndsSessionWithoutSweep covers the session join's disabled
+// predicate alone: SetUserDisabled also deletes the session rows, so a flagged
+// account that keeps its row is the state a concurrent disable leaves behind.
+func TestDisabledFlagEndsSessionWithoutSweep(t *testing.T) {
+	db := newTestDB(t)
+	user, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	token, err := db.CreateSession(user.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if _, err := db.SessionUser(token); err != nil {
+		t.Fatalf("fresh session rejected: %v", err)
+	}
+	if _, err := db.sql.Exec(`UPDATE users SET disabled = 1 WHERE id = ?`, user.ID); err != nil {
+		t.Fatalf("flag the account disabled: %v", err)
+	}
+	if _, err := db.SessionUser(token); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("session of a disabled account: err = %v, want ErrNotFound", err)
+	}
+}
+
 // TestCreateSessionPurgesExpired covers the only cleanup expired sessions get:
 // a new login sweeps rows past the lifetime, so the table cannot grow forever.
 func TestCreateSessionPurgesExpired(t *testing.T) {

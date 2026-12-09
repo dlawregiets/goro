@@ -6,6 +6,50 @@ import (
 	"testing"
 )
 
+// TestDisabledOwnerKeyIsRejected covers the auth check on its own: the account
+// is flagged but its key rows are left in place, which is the state a key
+// created during the disable sweep leaves behind.
+func TestDisabledOwnerKeyIsRejected(t *testing.T) {
+	db := newTestDB(t)
+	user, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, plain, err := db.CreateAPIKey(user.ID, "laptop")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	if _, err := db.sql.Exec(`UPDATE users SET disabled = 1 WHERE id = ?`, user.ID); err != nil {
+		t.Fatalf("flag the account disabled: %v", err)
+	}
+	if _, err := db.LookupAPIKey(plain); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("key of a disabled owner: err = %v, want ErrNotFound", err)
+	}
+}
+
+// TestCreateAPIKeyRefusesDisabledOwner closes the window instead of only
+// rejecting the key when it is used.
+func TestCreateAPIKeyRefusesDisabledOwner(t *testing.T) {
+	db := newTestDB(t)
+	user, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if err := db.SetUserDisabled(user.ID, true); err != nil {
+		t.Fatalf("SetUserDisabled: %v", err)
+	}
+	if _, _, err := db.CreateAPIKey(user.ID, "late"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("CreateAPIKey for a disabled owner: err = %v, want ErrNotFound", err)
+	}
+	var n int
+	if err := db.sql.QueryRow(`SELECT count(*) FROM api_keys WHERE user_id = ?`, user.ID).Scan(&n); err != nil {
+		t.Fatalf("count keys: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("keys stored for a disabled owner = %d, want 0", n)
+	}
+}
+
 func TestAPIKeyLifecycle(t *testing.T) {
 	db := newTestDB(t)
 	user, err := db.CreateUser("alice", "hash", "user")
