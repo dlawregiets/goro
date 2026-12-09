@@ -9,6 +9,8 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-08
+
 ### Added
 
 - Three running modes in one binary: `goro admin` serves only the management
