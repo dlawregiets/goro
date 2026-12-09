@@ -206,3 +206,23 @@ func (db *DB) ResetPassword(userID int64, newHash string, mustChange bool) error
 		return err
 	})
 }
+
+// RecoverPassword resets a user's password from the command line, outside the
+// UI: the new hash, the forced change and the sign-out apply together, and a
+// disabled account is enabled again, because a reset the account cannot sign in
+// with would defeat the point of recovering it.
+func (db *DB) RecoverPassword(userID int64, newHash string) error {
+	return db.withTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE users SET password_hash = ?, must_change_password = 1, disabled = 0 WHERE id = ?`,
+			newHash, userID)
+		if err != nil {
+			return err
+		}
+		if err := requireAffected(res); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
+		return err
+	})
+}

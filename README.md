@@ -187,8 +187,8 @@ goro admin              # or: GORO_MODE=admin goro
 goro api                # or: GORO_MODE=api goro
 ```
 
-A subcommand wins over `GORO_MODE`. `-version` and `-reset-admin-password` work
-in every mode.
+A subcommand wins over `GORO_MODE`. `-version` and `-reset-password <user>`
+work in every mode.
 
 The admin app owns the database: it creates the file, applies schema upgrades
 and creates the first admin account. An `api` process opens the database the
@@ -228,7 +228,7 @@ export GORO_MASTER_KEY=...                      # the key this database was crea
 export GORO_ADMIN_PASSWORD=new-password
 export GORO_DB=/path/to/goro.db
 
-./build/goro -reset-admin-password
+./build/goro -reset-password admin
 ```
 
 With Docker, point it at the same volume:
@@ -236,11 +236,14 @@ With Docker, point it at the same volume:
 ```sh
 docker run --rm -it -v goro-data:/data \
   -e GORO_MASTER_KEY -e GORO_ADMIN_PASSWORD=new-password \
-  ghcr.io/dlawregiets/goro:latest -reset-admin-password
+  ghcr.io/dlawregiets/goro:latest -reset-password admin
 ```
 
-This sets the admin password once and exits; the next sign-in must choose a new
-password. It never runs automatically.
+Name the account: `admin` on a database the admin app created, or any other
+username you set up. The password in `GORO_ADMIN_PASSWORD` is set once and the
+command exits; the next sign-in must choose a new password. A disabled account
+is enabled again, since the new password is useless otherwise. It never runs
+automatically.
 
 ## Roles
 

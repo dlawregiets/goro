@@ -97,14 +97,26 @@ func run() int {
 func runWithArgs(args []string) int {
 	sub, args := splitSubcommand(args)
 	flags := flag.NewFlagSet("goro", flag.ContinueOnError)
-	resetPassword := flags.Bool("reset-admin-password", false,
-		"set the admin password to GORO_ADMIN_PASSWORD once, then exit (recovery)")
+	resetUser := flags.String("reset-password", "",
+		"reset one user's password to GORO_ADMIN_PASSWORD once, then exit (recovery; name the user)")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() > 0 {
 		log.Printf("goro: unexpected argument %q", flags.Arg(0))
+		return 2
+	}
+	// A recovery run also provisions storage and creates the first admin, so
+	// the recovery flag has to be known before the app is wired.
+	resetPassword := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "reset-password" {
+			resetPassword = true
+		}
+	})
+	if resetPassword && *resetUser == "" {
+		log.Printf("goro: -reset-password needs the name of the user to reset")
 		return 2
 	}
 
@@ -127,7 +139,7 @@ func runWithArgs(args []string) int {
 		return 1
 	}
 	cfg.mode = mode
-	cfg.resetPassword = *resetPassword
+	cfg.resetPassword = resetPassword
 
 	app, err := newApp(cfg)
 	if err != nil {
@@ -136,8 +148,8 @@ func runWithArgs(args []string) int {
 	}
 	defer app.db.Close()
 
-	if *resetPassword {
-		if err := app.admin.ResetAdminPassword(cfg.adminPW); err != nil {
+	if resetPassword {
+		if err := app.admin.ResetUserPassword(*resetUser, cfg.adminPW); err != nil {
 			log.Printf("goro: %v", err)
 			return 1
 		}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -94,32 +95,35 @@ func userFrom(r *http.Request) (storage.User, bool) {
 	return u, ok
 }
 
-// ResetAdminPassword sets the admin password once, for recovery from a lost
-// password, and re-arms the forced change. Unlike BootstrapAdmin it is never
-// called automatically.
-func (a *Admin) ResetAdminPassword(password string) error {
+// ResetUserPassword sets one user's password once, for recovery from a lost
+// password, and re-arms the forced change. A disabled account is enabled again:
+// the new password is useless to an account that cannot sign in. Unlike
+// BootstrapAdmin it is never called automatically.
+func (a *Admin) ResetUserPassword(username, password string) error {
 	if password == "" {
 		return errors.New("a password is required")
 	}
-	users, err := a.db.ListUsers()
+	user, err := a.db.UserByUsername(username)
+	if errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("no such user: %q", username)
+	}
 	if err != nil {
 		return err
-	}
-	admin, found := findAdmin(users)
-	if !found {
-		return errors.New("no admin account to reset")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
-	// One transaction: the new hash, the re-armed forced change and the
-	// sign-out of every open session apply together. Recovery means the old
-	// password is gone, so every session goes with it.
-	if err := a.db.ResetPassword(admin.ID, string(hash), true); err != nil {
+	// One transaction: the new hash, the re-armed forced change, the enabled
+	// flag and the sign-out of every open session apply together.
+	if err := a.db.RecoverPassword(user.ID, string(hash)); err != nil {
 		return err
 	}
-	log.Printf("goro: admin password reset; a new password must be chosen at next sign-in")
+	enabled := ""
+	if user.Disabled {
+		enabled = " (account enabled)"
+	}
+	log.Printf("goro: reset the password for %s%s; a new password must be chosen at next sign-in", user.Username, enabled)
 	return nil
 }
 

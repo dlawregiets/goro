@@ -22,6 +22,10 @@ Sections marked as generated were built from commit subjects, not release prose.
   authentication and key creation both check `users.disabled`.
 - Enable and Disable write the state their button promised, so an admin working
   from an old users page can no longer flip an account the other way.
+- `-reset-admin-password` is now `-reset-password <user>`: recovery names the
+  account to reset instead of guessing at the first admin, works for any user,
+  and enables that account if it was disabled, since a reset password its owner
+  cannot sign in with would not recover anything.
 
 ## [0.11.0] - 2026-12-08
 
