@@ -158,8 +158,8 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 		t.Fatalf("carol after disable = %+v, %v", carol, err)
 	}
 	keys, err := f.db.ListAPIKeys(carol.ID)
-	if err != nil || len(keys) != 1 || keys[0].RevokedAt == nil {
-		t.Fatalf("keys after disable = %+v, %v", keys, err)
+	if err != nil || len(keys) != 0 {
+		t.Fatalf("keys after disable = %+v, %v; want none listed", keys, err)
 	}
 	if _, err := f.db.LookupAPIKey(plaintext); err == nil {
 		t.Fatal("key still usable after disable")
@@ -286,8 +286,8 @@ func TestKeysAreScopedToTheirOwner(t *testing.T) {
 	if revoke.StatusCode != http.StatusNotFound {
 		t.Fatalf("cross-user revoke status = %d, want 404", revoke.StatusCode)
 	}
-	if keys, _ := f.db.ListAPIKeys(bob.ID); len(keys) != 0 {
-		t.Fatalf("bob's keys = %v", keys)
+	if keys, err := f.db.ListAPIKeys(bob.ID); err != nil || len(keys) != 0 {
+		t.Fatalf("bob's keys = %v, %v", keys, err)
 	}
 
 	// The admin's key is still active.
@@ -308,8 +308,8 @@ func TestKeysAreScopedToTheirOwner(t *testing.T) {
 	if own.StatusCode != http.StatusSeeOther {
 		t.Fatalf("own revoke status = %d, want 303", own.StatusCode)
 	}
-	if keys, _ := f.db.ListAPIKeys(bob.ID); len(keys) != 1 || keys[0].RevokedAt == nil {
-		t.Fatalf("bob key not revoked: %v", keys)
+	if keys, err := f.db.ListAPIKeys(bob.ID); err != nil || len(keys) != 0 {
+		t.Fatalf("bob key still listed after revoke: %v, %v", keys, err)
 	}
 	listPage = f.body(t, f.get(t, "/keys", bobSession))
 	if strings.Contains(listPage, "bob-key") {

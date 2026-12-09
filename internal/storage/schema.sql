@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS api_keys (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
 	name       TEXT NOT NULL,
-	key_hash   TEXT NOT NULL UNIQUE,
+	-- NULL once the key is revoked: its digest is deleted, never kept.
+	key_hash   TEXT UNIQUE,
 	created_at TEXT NOT NULL,
 	revoked_at TEXT
 );

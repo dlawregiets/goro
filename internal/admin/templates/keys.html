@@ -26,8 +26,7 @@
 <table>
   <thead><tr><th>Name</th><th>Created</th><th></th></tr></thead>
   <tbody>
-  {{$active := false}}
-  {{range .Data.Keys}}{{if not .RevokedAt}}{{$active = true}}
+  {{range .Data.Keys}}
     <tr>
       <td>{{.Name}}</td>
       <td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td>
@@ -41,8 +40,7 @@
         </form>
       </td>
     </tr>
-  {{end}}{{end}}
-  {{if not $active}}
+  {{else}}
     <tr><td colspan="3" class="empty">No active API keys — create one above and paste it into your harness as the bearer token.</td></tr>
   {{end}}
   </tbody>

@@ -168,6 +168,77 @@ func TestMigrateAddsReasoningAndDevID(t *testing.T) {
 	}
 }
 
+// TestMigrateDropsRevokedKeyHashes covers a v8 database, whose api_keys.key_hash
+// was still NOT NULL: the column becomes nullable so a revoked key can lose its
+// digest, and rows revoked before the upgrade lose it in the same step.
+func TestMigrateDropsRevokedKeyHashes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v8.db")
+
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open old db: %v", err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE users (
+			id            INTEGER PRIMARY KEY AUTOINCREMENT,
+			username      TEXT NOT NULL UNIQUE,
+			password_hash TEXT NOT NULL,
+			role          TEXT NOT NULL
+		);
+		CREATE TABLE api_keys (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+			name       TEXT NOT NULL,
+			key_hash   TEXT NOT NULL UNIQUE,
+			created_at TEXT NOT NULL,
+			revoked_at TEXT
+		);
+		INSERT INTO users (username, password_hash, role) VALUES ('alice', 'hash', 'user');
+		INSERT INTO api_keys (user_id, name, key_hash, created_at)
+			VALUES (1, 'live', 'live-digest', '2020-01-01T00:00:00.000000000Z');
+		INSERT INTO api_keys (user_id, name, key_hash, created_at, revoked_at)
+			VALUES (1, 'gone', 'gone-digest', '2020-01-01T00:00:00.000000000Z',
+			        '2020-02-01T00:00:00.000000000Z');
+		PRAGMA user_version = 8;`); err != nil {
+		t.Fatalf("seed old schema: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	rows, err := db.sql.Query(`SELECT name, key_hash FROM api_keys`)
+	if err != nil {
+		t.Fatalf("select hashes: %v", err)
+	}
+	defer rows.Close()
+	hashes := map[string]sql.NullString{}
+	for rows.Next() {
+		var (
+			name string
+			hash sql.NullString
+		)
+		if err := rows.Scan(&name, &hash); err != nil {
+			t.Fatalf("scan hash: %v", err)
+		}
+		hashes[name] = hash
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read hashes: %v", err)
+	}
+	if got := hashes["live"]; !got.Valid || got.String != "live-digest" {
+		t.Fatalf("live key hash = %+v, want its digest kept", got)
+	}
+	if got := hashes["gone"]; got.Valid {
+		t.Fatalf("revoked key kept its digest %q, want NULL", got.String)
+	}
+}
+
 // TestMigrateKeepsLegacyZeroPricesUnknown covers the upgrade of a database
 // written before price snapshots carried `known`. Back then an all-zero row
 // meant "the upstream published no price", so the migration must keep that

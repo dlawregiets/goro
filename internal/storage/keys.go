@@ -17,7 +17,6 @@ type APIKey struct {
 	UserID    int64
 	Name      string
 	CreatedAt time.Time
-	RevokedAt *time.Time
 }
 
 // hashKey returns the SHA-256 hex digest used as the stored lookup value.
@@ -60,13 +59,12 @@ func (db *DB) LookupAPIKey(plaintext string) (APIKey, error) {
 	var (
 		k         APIKey
 		createdAt string
-		revokedAt sql.NullString
 	)
 	err := db.sql.QueryRow(
-		`SELECT k.id, k.user_id, k.name, k.created_at, k.revoked_at
+		`SELECT k.id, k.user_id, k.name, k.created_at
 		 FROM api_keys k JOIN users u ON u.id = k.user_id
 		 WHERE k.key_hash = ? AND k.revoked_at IS NULL AND u.disabled = 0`,
-		hashKey(plaintext)).Scan(&k.ID, &k.UserID, &k.Name, &createdAt, &revokedAt)
+		hashKey(plaintext)).Scan(&k.ID, &k.UserID, &k.Name, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return APIKey{}, ErrNotFound
 	}
@@ -76,22 +74,17 @@ func (db *DB) LookupAPIKey(plaintext string) (APIKey, error) {
 	if k.CreatedAt, err = parseTime(createdAt); err != nil {
 		return APIKey{}, err
 	}
-	if revokedAt.Valid {
-		t, err := parseTime(revokedAt.String)
-		if err != nil {
-			return APIKey{}, err
-		}
-		k.RevokedAt = &t
-	}
 	return k, nil
 }
 
-// ListAPIKeys returns a user's keys, or every key when userID is 0.
+// ListAPIKeys returns a user's active keys, or every active key when userID is
+// 0. A revoked key keeps its row for the usage history that points at it, but
+// it is no longer shown.
 func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
-	query := `SELECT id, user_id, name, created_at, revoked_at FROM api_keys`
+	query := `SELECT id, user_id, name, created_at FROM api_keys WHERE revoked_at IS NULL`
 	args := []any{}
 	if userID != 0 {
-		query += ` WHERE user_id = ?`
+		query += ` AND user_id = ?`
 		args = append(args, userID)
 	}
 	query += ` ORDER BY created_at DESC`
@@ -107,30 +100,23 @@ func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
 		var (
 			k         APIKey
 			createdAt string
-			revokedAt sql.NullString
 		)
-		if err := rows.Scan(&k.ID, &k.UserID, &k.Name, &createdAt, &revokedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.UserID, &k.Name, &createdAt); err != nil {
 			return nil, err
 		}
 		if k.CreatedAt, err = parseTime(createdAt); err != nil {
 			return nil, err
-		}
-		if revokedAt.Valid {
-			t, err := parseTime(revokedAt.String)
-			if err != nil {
-				return nil, err
-			}
-			k.RevokedAt = &t
 		}
 		keys = append(keys, k)
 	}
 	return keys, rows.Err()
 }
 
-// RevokeAPIKey marks a key unusable.
+// RevokeAPIKey marks a key unusable and deletes its digest, so a leaked hash
+// cannot come back to life.
 func (db *DB) RevokeAPIKey(id int64) error {
 	res, err := db.sql.Exec(
-		`UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`,
+		`UPDATE api_keys SET revoked_at = ?, key_hash = NULL WHERE id = ? AND revoked_at IS NULL`,
 		formatTime(time.Now().UTC()), id)
 	if err != nil {
 		return err

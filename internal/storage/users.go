@@ -144,7 +144,7 @@ func (db *DB) SetUserDisabled(id int64, disabled bool) error {
 			return nil
 		}
 		if _, err := tx.Exec(
-			`UPDATE api_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+			`UPDATE api_keys SET revoked_at = ?, key_hash = NULL WHERE user_id = ? AND revoked_at IS NULL`,
 			formatTime(time.Now().UTC()), id); err != nil {
 			return err
 		}
