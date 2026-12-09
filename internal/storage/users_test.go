@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -86,6 +87,15 @@ func TestDisableUserKeepsHistory(t *testing.T) {
 	got, err := db.UserByID(u.ID)
 	if err != nil || !got.Disabled {
 		t.Fatalf("disabled user = %+v, %v", got, err)
+	}
+	// Disabling deletes the key's digest as well as revoking it, so the hash
+	// cannot come back to life when the account is enabled again.
+	var storedHash sql.NullString
+	if err := db.sql.QueryRow(`SELECT key_hash FROM api_keys WHERE user_id = ?`, u.ID).Scan(&storedHash); err != nil {
+		t.Fatalf("select key_hash after disable: %v", err)
+	}
+	if storedHash.Valid {
+		t.Fatalf("disabled user's key kept its digest %q", storedHash.String)
 	}
 	if _, err := db.LookupAPIKey(plaintext); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("key after disable: err = %v, want ErrNotFound", err)
