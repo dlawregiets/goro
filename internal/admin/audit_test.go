@@ -574,8 +574,10 @@ func TestDisabledUserStaysInHistory(t *testing.T) {
 	}
 
 	audit := s.f.body(t, s.f.get(t, "/audit", s.session))
-	if !strings.Contains(audit, "bob") {
-		t.Fatalf("audit page lost the disabled user: %s", audit)
+	// The user filter lists every username, so only the table cell proves the
+	// request row survived.
+	if !strings.Contains(audit, "<td>bob</td>") {
+		t.Fatalf("audit page lost the disabled user's requests: %s", audit)
 	}
 	dashboard := s.f.body(t, s.f.get(t, "/", s.session))
 	if !strings.Contains(dashboard, "<svg") {
