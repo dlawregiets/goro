@@ -321,13 +321,15 @@ func (a *Admin) setSessionCookie(w http.ResponseWriter, r *http.Request, token s
 	})
 }
 
-// clearSessionCookie expires the session cookie.
+// clearSessionCookie expires the session cookie. Expires is the signal clients
+// that ignore Max-Age read, and they must lose the now-persistent cookie too.
 func (a *Admin) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
+		Expires:  time.Unix(1, 0),
 		HttpOnly: true,
 		Secure:   !a.plainHTTP,
 		SameSite: http.SameSiteLaxMode,

@@ -38,6 +38,13 @@ Sections marked as generated were built from commit subjects, not release prose.
   and enables that account if it was disabled, since a reset password its owner
   cannot sign in with would not recover anything.
 
+### Fixed
+
+- The management UI stays signed in across a browser restart. The session cookie
+  now carries an expiry instead of being a session cookie, which Firefox for
+  Android drops when it restarts. The server-side session still ends after 30
+  days, as before.
+
 ## [0.11.0] - 2026-12-08
 
 ### Added

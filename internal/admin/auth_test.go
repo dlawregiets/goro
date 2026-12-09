@@ -521,7 +521,7 @@ func TestStaleSessionCookieIsCleared(t *testing.T) {
 
 	var cleared bool
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie && c.MaxAge < 0 {
+		if c.Name == sessionCookie && c.MaxAge < 0 && !c.Expires.IsZero() {
 			cleared = true
 		}
 	}

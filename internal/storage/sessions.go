@@ -7,7 +7,7 @@ import (
 )
 
 // SessionLifetime is how long a UI session stays valid.
-const SessionLifetime = 7 * 24 * time.Hour
+const SessionLifetime = 30 * 24 * time.Hour
 
 // CreateSession starts a UI session and returns its opaque token.
 func (db *DB) CreateSession(userID int64) (string, error) {
