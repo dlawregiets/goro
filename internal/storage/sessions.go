@@ -6,13 +6,13 @@ import (
 	"time"
 )
 
-// sessionLifetime is how long a UI session stays valid.
-const sessionLifetime = 30 * 24 * time.Hour
+// SessionLifetime is how long a UI session stays valid.
+const SessionLifetime = 30 * 24 * time.Hour
 
 // CreateSession starts a UI session and returns its opaque token.
 func (db *DB) CreateSession(userID int64) (string, error) {
 	// Sweep expired rows here: nothing else ever deletes them.
-	cutoff := formatTime(time.Now().UTC().Add(-sessionLifetime))
+	cutoff := formatTime(time.Now().UTC().Add(-SessionLifetime))
 	if _, err := db.sql.Exec(`DELETE FROM sessions WHERE created_at <= ?`, cutoff); err != nil {
 		return "", err
 	}
@@ -35,7 +35,7 @@ func (db *DB) CreateSession(userID int64) (string, error) {
 // SessionUser resolves a session token to its user, rejecting expired sessions
 // and disabled accounts.
 func (db *DB) SessionUser(token string) (User, error) {
-	cutoff := formatTime(time.Now().UTC().Add(-sessionLifetime))
+	cutoff := formatTime(time.Now().UTC().Add(-SessionLifetime))
 	return scanUser(db.sql.QueryRow(
 		`SELECT u.id, u.username, u.password_hash, u.role, u.must_change_password, u.allowed_models, u.disabled
 		 FROM sessions s JOIN users u ON u.id = s.user_id

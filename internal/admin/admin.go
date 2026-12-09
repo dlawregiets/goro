@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/crypto"
@@ -302,25 +303,33 @@ func (a *Admin) requireAdmin(next http.Handler) http.Handler {
 	}))
 }
 
-// setSessionCookie issues the session cookie.
+// setSessionCookie issues the session cookie. It carries MaxAge because a cookie
+// without one is a session cookie, which Firefox drops when it restarts; the
+// server-side session lives for storage.SessionLifetime, so match that. Expires
+// repeats the same deadline for clients that ignore Max-Age; RFC 6265 lets
+// Max-Age win where both are understood.
 func (a *Admin) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    token,
 		Path:     "/",
+		MaxAge:   int(storage.SessionLifetime / time.Second),
+		Expires:  time.Now().Add(storage.SessionLifetime),
 		HttpOnly: true,
 		Secure:   !a.plainHTTP,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
 
-// clearSessionCookie expires the session cookie.
+// clearSessionCookie expires the session cookie. Expires is the signal clients
+// that ignore Max-Age read, and they must lose the now-persistent cookie too.
 func (a *Admin) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
+		Expires:  time.Unix(1, 0),
 		HttpOnly: true,
 		Secure:   !a.plainHTTP,
 		SameSite: http.SameSiteLaxMode,
