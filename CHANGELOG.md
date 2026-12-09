@@ -15,6 +15,9 @@ Sections marked as generated were built from commit subjects, not release prose.
   account instead of deleting it: disabling revokes its keys and signs it out,
   while its requests stay in the audit log, dashboard, and graphs. A disabled
   account can be enabled again, but its old keys stay revoked.
+- Actions that ask "are you sure?" — revoking a key, removing a model, deleting
+  a provider, resetting a password, enabling or disabling a user — now ask in a
+  modal dialog that matches the page instead of the browser's plain confirm box.
 
 ## [0.11.0] - 2026-12-08
 

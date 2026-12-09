@@ -43,7 +43,9 @@
           <button class="secondary" type="submit">{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
         </form>
         <form class="inline" method="post" action="/admin/models/{{.ID}}/delete"
-              onsubmit="return confirm('Remove {{.Alias}}? Clients using it will get model_not_found.')">
+              data-confirm-title="Remove {{.Alias}}?"
+              data-confirm="Clients using it will get model_not_found."
+              data-confirm-ok="remove">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="danger" type="submit">Remove</button>
         </form>

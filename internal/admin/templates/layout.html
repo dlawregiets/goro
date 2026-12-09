@@ -137,6 +137,15 @@ button.danger { border-color:#4a2320; background:#241413; color:var(--bad); }
 button:focus-visible { outline:1px solid var(--acc2); outline-offset:1px; }
 .actions { display:flex; gap:6px; align-items:center; justify-content:flex-end; flex-wrap:wrap; }
 .actions button, .actions a.btn { padding:4px 8px; font-size:11.5px; }
+/* Destructive actions open this modal instead of the browser's confirm(), so the
+   prompt keeps the page's look. Forms opt in with data-confirm. */
+dialog.confirm { padding:0; border:1px solid var(--line); border-radius:var(--r);
+  background:var(--panel); color:var(--fg); width:min(420px, calc(100vw - 28px)); }
+dialog.confirm:not([open]) { display:none; }
+dialog.confirm::backdrop { background:rgba(3,5,8,.62); }
+dialog.confirm form { margin:0; padding:15px 17px; }
+dialog.confirm h3 { margin:0 0 6px; font-size:13.5px; font-weight:600; }
+dialog.confirm p { margin:0 0 16px; font-size:12.5px; color:var(--dim); }
 .stat { display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:1px; background:var(--line);
   border:1px solid var(--line); border-radius:var(--r); overflow:hidden; margin-bottom:16px; }
 .stat > div { background:var(--panel); padding:10px 13px; }
@@ -236,6 +245,16 @@ label.check { padding:2px 0; cursor:pointer; }
 
 {{define "footer"}}
 </main>
+<dialog id="confirm-dialog" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+  <form method="dialog">
+    <h3 id="confirm-title"></h3>
+    <p id="confirm-body"></p>
+    <div class="actions">
+      <button class="secondary" value="cancel" autofocus>cancel</button>
+      <button id="confirm-ok" class="danger" value="ok">confirm</button>
+    </div>
+  </form>
+</dialog>
 <template id="header-row">
   <div class="hrow"><input type="text" name="header_name" placeholder="x-cmd-zdr" aria-label="Header name"><input type="text" name="header_value" placeholder="1" aria-label="Header value"><button type="button" class="danger" onclick="this.parentNode.remove()">remove</button></div>
 </template>
@@ -263,6 +282,40 @@ function filterUpstreamModels() {
 function addHeaderRow(button) {
   button.closest('form').querySelector('.header-rows').append(document.getElementById('header-row').content.cloneNode(true));
 }
+// A form with data-confirm waits in the modal above for a yes. The first submit
+// is cancelled here; on yes the form is submitted again and passes through, so
+// htmx and native validation still run. Without <dialog> the forms submit as-is.
+(function () {
+  var dlg = document.getElementById('confirm-dialog');
+  if (!dlg || !dlg.showModal) { return; }
+  var heading = document.getElementById('confirm-title');
+  var body = document.getElementById('confirm-body');
+  var ok = document.getElementById('confirm-ok');
+  var pending = null;
+  document.addEventListener('submit', function (evt) {
+    var form = evt.target;
+    var text = form.getAttribute('data-confirm');
+    if (!text) { return; }
+    if (pending === form) { pending = null; return; }
+    evt.preventDefault();
+    evt.stopPropagation();
+    heading.textContent = form.getAttribute('data-confirm-title') || 'Are you sure?';
+    body.textContent = text;
+    ok.textContent = form.getAttribute('data-confirm-ok') || 'confirm';
+    // Match the tone of the button that opened this: red only for a danger one.
+    var button = form.querySelector('button[type=submit]');
+    ok.className = button && button.classList.contains('danger') ? 'danger' : 'primary';
+    pending = form;
+    // A reused dialog keeps the last returnValue, so reset it: Esc must not
+    // repeat an earlier yes.
+    dlg.returnValue = 'cancel';
+    dlg.showModal();
+  }, true);
+  dlg.addEventListener('close', function () {
+    if (!pending || dlg.returnValue !== 'ok') { pending = null; return; }
+    pending.requestSubmit();
+  });
+})();
 </script>
 </body>
 </html>

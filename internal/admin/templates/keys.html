@@ -33,7 +33,9 @@
       <td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td>
       <td>
         <form class="inline" hx-post="/keys/{{.ID}}/revoke" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys/{{.ID}}/revoke"
-              onsubmit="return confirm('Revoke &quot;{{.Name}}&quot;? Any harness using it stops working immediately.')">
+              data-confirm-title="Revoke &quot;{{.Name}}&quot;?"
+              data-confirm="Any harness using it stops working immediately."
+              data-confirm-ok="revoke">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <button class="danger" type="submit">Revoke</button>
         </form>

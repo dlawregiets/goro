@@ -256,6 +256,45 @@ func TestCreateUserRequiresMinimumPassword(t *testing.T) {
 	}
 }
 
+// TestConfirmModalWording pins the text the enable/disable modal shows: the
+// admin must see what disabling costs, and the modal must be on the page.
+func TestConfirmModalWording(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	bob := f.addUser(t, "bob", "pw", "user")
+	session := f.login(t, "admin", "admin-pw")
+
+	page := func() string { return f.body(t, f.get(t, "/admin/users", session)) }
+
+	body := page()
+	for _, want := range []string{
+		`id="confirm-dialog"`,
+		`data-confirm-title="Disable bob?"`,
+		`data-confirm="Their keys will be revoked and their usage history kept."`,
+		`data-confirm-ok="disable"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("enabled user page is missing %s", want)
+		}
+	}
+	if strings.Contains(body, "return confirm(") {
+		t.Fatal("page still calls window.confirm()")
+	}
+
+	if err := f.db.SetUserDisabled(bob.ID, true); err != nil {
+		t.Fatalf("SetUserDisabled: %v", err)
+	}
+	body = page()
+	for _, want := range []string{
+		`data-confirm-title="Enable bob?"`,
+		`data-confirm-ok="enable"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("disabled user page is missing %s", want)
+		}
+	}
+}
+
 // TestDuplicateUserStillSaysTaken keeps the common case readable: a real name
 // clash must still name the clash, not a generic failure.
 func TestDuplicateUserStillSaysTaken(t *testing.T) {
