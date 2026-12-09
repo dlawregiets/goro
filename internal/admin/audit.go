@@ -240,10 +240,9 @@ type usageRange struct {
 
 // usageRanges are the windows the stats page offers.
 var usageRanges = []usageRange{
-	{"1h", "1 hour", "hour", 1, true},
-	{"3h", "3 hours", "hour", 3, true},
+	{"6h", "6 hours", "hour", 6, true},
+	{"12h", "12 hours", "hour", 12, true},
 	{"1d", "1 day", "day", 1, false},
-	{"3d", "3 days", "day", 3, false},
 	{"7d", "7 days", "day", 7, false},
 	{"14d", "14 days", "day", 14, false},
 }

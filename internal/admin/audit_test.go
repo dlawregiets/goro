@@ -157,9 +157,9 @@ func TestStatsFilterRanges(t *testing.T) {
 	f.seedRequests(t, admin, m, 2, nil)
 	session := f.login(t, "admin", "pw")
 
-	page := f.body(t, f.get(t, "/stats?range=3h", session))
-	if !strings.Contains(page, "Last 3 hours") {
-		t.Fatalf("stats lacks the 3-hour window: %s", page)
+	page := f.body(t, f.get(t, "/stats?range=6h", session))
+	if !strings.Contains(page, "Last 6 hours") {
+		t.Fatalf("stats lacks the 6-hour window: %s", page)
 	}
 	for _, want := range []string{"Requests per hour", "Tokens per hour", "Cache rate per hour"} {
 		if !strings.Contains(page, want) {
