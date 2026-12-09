@@ -35,6 +35,45 @@ func (f *fixture) body(t *testing.T, resp *http.Response) string {
 	return string(b)
 }
 
+// TestAdminCannotDisableItself pins the one lockout the panel could cause: the
+// signed-in admin gets no toggle on its own row, and a hand-made POST is refused
+// before the account is touched.
+func TestAdminCannotDisableItself(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/admin/users", session)
+
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+
+	resp := f.post(t, "/admin/users/"+itoa(admin.ID)+"/toggle", url.Values{"csrf_token": {token}}, session)
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("self toggle status = %d, want 400; body %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, "You cannot change your own account status.") {
+		t.Fatalf("self toggle lost its message: %s", body)
+	}
+	after, err := f.db.UserByID(admin.ID)
+	if err != nil {
+		t.Fatalf("UserByID: %v", err)
+	}
+	if after.Disabled {
+		t.Fatal("admin disabled its own account")
+	}
+
+	page := f.body(t, f.get(t, "/admin/users", session))
+	if strings.Contains(page, "/admin/users/"+itoa(admin.ID)+"/toggle") {
+		t.Fatal("users page offers a toggle for the signed-in admin")
+	}
+	if !strings.Contains(page, "current user") {
+		t.Fatal("signed-in admin row is not marked as the current user")
+	}
+}
+
 func TestUsersPageRequiresAdmin(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
