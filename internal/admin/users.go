@@ -84,8 +84,9 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/users", "user-added"), http.StatusSeeOther)
 }
 
-// deleteUser removes an account.
-func (a *Admin) deleteUser(w http.ResponseWriter, r *http.Request) {
+// toggleUser disables an account or enables it again. Disabling revokes its
+// keys and signs it out, but keeps its requests for the audit log and graphs.
+func (a *Admin) toggleUser(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
@@ -93,19 +94,33 @@ func (a *Admin) deleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	user, _ := userFrom(r)
 	if id == user.ID {
-		a.renderUsers(w, http.StatusBadRequest, r, "You cannot delete your own account.")
+		a.renderUsers(w, http.StatusBadRequest, r, "You cannot change your own account status.")
 		return
 	}
-	if err := a.db.DeleteUser(id); err != nil {
+	target, err := a.db.UserByID(id)
+	if errors.Is(err, storage.ErrNotFound) {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+		return
+	}
+	if err != nil {
+		log.Printf("goro: load user %d: %v", id, err)
+		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot load that user.")
+		return
+	}
+	if err := a.db.SetUserDisabled(id, !target.Disabled); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
 			return
 		}
-		log.Printf("goro: delete user %d: %v", id, err)
-		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot delete that user.")
+		log.Printf("goro: toggle user %d: %v", id, err)
+		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot change that user.")
 		return
 	}
-	http.Redirect(w, r, okWith("/admin/users", "user-deleted"), http.StatusSeeOther)
+	flash := "user-disabled"
+	if target.Disabled {
+		flash = "user-enabled"
+	}
+	http.Redirect(w, r, okWith("/admin/users", flash), http.StatusSeeOther)
 }
 
 // userModelsPage shows which models one user may use.

@@ -32,12 +32,14 @@ func (db *DB) CreateSession(userID int64) (string, error) {
 	return token, nil
 }
 
-// SessionUser resolves a session token to its user, rejecting expired sessions.
+// SessionUser resolves a session token to its user, rejecting expired sessions
+// and disabled accounts.
 func (db *DB) SessionUser(token string) (User, error) {
 	cutoff := formatTime(time.Now().UTC().Add(-sessionLifetime))
 	return scanUser(db.sql.QueryRow(
-		`SELECT u.id, u.username, u.password_hash, u.role, u.must_change_password, u.allowed_models
-		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.created_at > ?`,
+		`SELECT u.id, u.username, u.password_hash, u.role, u.must_change_password, u.allowed_models, u.disabled
+		 FROM sessions s JOIN users u ON u.id = s.user_id
+		 WHERE s.token = ? AND s.created_at > ? AND u.disabled = 0`,
 		hashKey(token), cutoff))
 }
 

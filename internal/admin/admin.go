@@ -102,7 +102,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("GET /admin/users/{id}/models", a.requireAdmin(http.HandlerFunc(a.userModelsPage)))
 	mux.Handle("POST /admin/users/{id}/models", a.requireAdmin(http.HandlerFunc(a.saveUserModels)))
 	mux.Handle("POST /admin/users/{id}/password", a.requireAdmin(http.HandlerFunc(a.resetUserPassword)))
-	mux.Handle("POST /admin/users/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteUser)))
+	mux.Handle("POST /admin/users/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleUser)))
 
 	mux.Handle("GET /admin/providers", a.requireAdmin(http.HandlerFunc(a.providersPage)))
 	mux.Handle("POST /admin/providers", a.requireAdmin(http.HandlerFunc(a.createProvider)))
@@ -351,7 +351,8 @@ var flashes = map[string]string{
 	"allowlist-saved":  "Provider allowlist saved.",
 	"headers-saved":    "Model headers saved.",
 	"user-added":       "User added.",
-	"user-deleted":     "User deleted.",
+	"user-disabled":    "User disabled. Their keys were revoked; their history is kept.",
+	"user-enabled":     "User enabled.",
 	"models-saved":     "Model access saved.",
 	"password-reset":   "Password reset. The user must choose a new one at next sign-in.",
 	"key-revoked":      "Key revoked.",

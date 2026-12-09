@@ -142,8 +142,8 @@ func TestMigrateInvalidatesPlaintextSessions(t *testing.T) {
 	if err := upgraded.sql.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatalf("read version: %v", err)
 	}
-	if version != 7 {
-		t.Fatalf("user_version = %d, want 7", version)
+	if version != currentSchemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, currentSchemaVersion)
 	}
 }
 

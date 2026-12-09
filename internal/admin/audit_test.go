@@ -562,3 +562,23 @@ func TestAuditFilterEscapes(t *testing.T) {
 		t.Fatalf("the alias is not on the page at all: %s", page)
 	}
 }
+
+// TestDisabledUserStaysInHistory covers the reason accounts are disabled
+// instead of deleted: their traffic still names them in the audit log and
+// still counts in the graphs.
+func TestDisabledUserStaysInHistory(t *testing.T) {
+	s := newAuditSetup(t)
+	s.seed(t, s.bob, s.a, 1)
+	if err := s.f.db.SetUserDisabled(s.bob.ID, true); err != nil {
+		t.Fatalf("SetUserDisabled: %v", err)
+	}
+
+	audit := s.f.body(t, s.f.get(t, "/audit", s.session))
+	if !strings.Contains(audit, "bob") {
+		t.Fatalf("audit page lost the disabled user: %s", audit)
+	}
+	dashboard := s.f.body(t, s.f.get(t, "/", s.session))
+	if !strings.Contains(dashboard, "<svg") {
+		t.Fatalf("dashboard dropped the disabled user's traffic: %s", dashboard)
+	}
+}

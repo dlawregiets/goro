@@ -233,7 +233,7 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		hash = dummyPasswordHash
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || user.Disabled {
 		a.guard.leave(guardKey, false)
 		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return
@@ -260,17 +260,16 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 }
 
 // recheckSession drops a freshly minted session when the password hash changed
-// since the login authenticated against it. A password change whose transaction
-// commits between the auth lookup and the session insert revokes every session
-// that existed — not this one — and a stolen old password timed into a change
-// would otherwise outlive the change.
+// or the account was disabled since login authenticated against it. Such a
+// write commits between the auth lookup and the session insert, revoking every
+// session that existed — not this one — unless it is dropped here.
 func (a *Admin) recheckSession(userID int64, authenticatedHash, token string) bool {
 	fresh, err := a.db.UserByID(userID)
 	if err != nil {
 		// The account vanished mid-login; the session join rejects it anyway.
 		return true
 	}
-	if fresh.PasswordHash == authenticatedHash {
+	if fresh.PasswordHash == authenticatedHash && !fresh.Disabled {
 		return true
 	}
 	_ = a.db.DeleteSession(token)
@@ -296,7 +295,7 @@ func crossSiteLogin(r *http.Request) bool {
 	// public one (nginx rewrites it by default). The proxy reports the public
 	// host in X-Forwarded-Host, which a browser cannot set on a cross-site form
 	// post, so trusting it costs nothing against login CSRF.
-	for _, host := range strings.Split(r.Header.Get("X-Forwarded-Host"), ",") {
+	for host := range strings.SplitSeq(r.Header.Get("X-Forwarded-Host"), ",") {
 		if strings.EqualFold(strings.TrimSpace(host), u.Host) {
 			return false
 		}

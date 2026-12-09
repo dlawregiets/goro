@@ -24,7 +24,7 @@
   <tbody>
   {{range .Data.Users}}
     <tr>
-      <td>{{.Username}}</td>
+      <td>{{.Username}}{{if .Disabled}} <span class="muted">disabled</span>{{end}}</td>
       <td>{{.Role}}</td>
       <td>
         <a href="/admin/users/{{.ID}}/models">models</a>
@@ -35,10 +35,10 @@
           <button class="secondary" type="submit">Reset</button>
         </form>
         {{if ne .Username $.User.Username}}
-        <form class="inline" method="post" action="/admin/users/{{.ID}}/delete"
-              onsubmit="return confirm('Delete {{.Username}}? Their keys and usage history are removed too.')">
+        <form class="inline" method="post" action="/admin/users/{{.ID}}/toggle"
+              onsubmit="return confirm('{{if .Disabled}}Enable {{.Username}}?{{else}}Disable {{.Username}}? Their keys will be revoked and their usage history kept.{{end}}')">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <button class="danger" type="submit">Delete</button>
+          <button class="{{if .Disabled}}secondary{{else}}danger{{end}}" type="submit">{{if .Disabled}}Enable{{else}}Disable{{end}}</button>
         </form>
         {{else}}<span class="muted">current user</span>{{end}}
       </td>

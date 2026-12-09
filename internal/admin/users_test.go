@@ -71,7 +71,7 @@ func TestUsersPageRequiresAdmin(t *testing.T) {
 	}
 }
 
-func TestAdminCreatesAndDeletesUsers(t *testing.T) {
+func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
 	adminSession := f.login(t, "admin", "pw")
@@ -102,13 +102,56 @@ func TestAdminCreatesAndDeletesUsers(t *testing.T) {
 		t.Fatalf("duplicate status = %d, want 400", resp2.StatusCode)
 	}
 
-	resp3 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/delete", url.Values{"csrf_token": {token}}, adminSession)
+	// A browser session and an API key must both stop working at disable time.
+	bobSession := f.login(t, "carol", "carol-pw")
+	_, plaintext, err := f.db.CreateAPIKey(carol.ID, "carol-laptop")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+
+	resp3 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/toggle", url.Values{"csrf_token": {token}}, adminSession)
 	defer resp3.Body.Close()
 	if resp3.StatusCode != http.StatusSeeOther {
-		t.Fatalf("delete status = %d, want 303", resp3.StatusCode)
+		t.Fatalf("disable status = %d, want 303", resp3.StatusCode)
 	}
-	if _, err := f.db.UserByUsername("carol"); err == nil {
-		t.Fatal("user still exists after delete")
+	carol, err = f.db.UserByUsername("carol")
+	if err != nil || !carol.Disabled {
+		t.Fatalf("carol after disable = %+v, %v", carol, err)
+	}
+	keys, err := f.db.ListAPIKeys(carol.ID)
+	if err != nil || len(keys) != 1 || keys[0].RevokedAt == nil {
+		t.Fatalf("keys after disable = %+v, %v", keys, err)
+	}
+	if _, err := f.db.LookupAPIKey(plaintext); err == nil {
+		t.Fatal("key still usable after disable")
+	}
+	page := f.get(t, "/", bobSession)
+	defer page.Body.Close()
+	if page.StatusCode != http.StatusSeeOther || page.Header.Get("Location") != "/login" {
+		t.Fatalf("disabled user session status = %d, Location = %q", page.StatusCode, page.Header.Get("Location"))
+	}
+	login, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"carol"}, "password": {"carol-pw"}})
+	if err != nil {
+		t.Fatalf("login as disabled user: %v", err)
+	}
+	defer login.Body.Close()
+	if login.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("disabled login status = %d, want 401", login.StatusCode)
+	}
+
+	// Enabling restores sign-in, not the revoked key.
+	resp4 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/toggle", url.Values{"csrf_token": {token}}, adminSession)
+	defer resp4.Body.Close()
+	if resp4.StatusCode != http.StatusSeeOther {
+		t.Fatalf("enable status = %d, want 303", resp4.StatusCode)
+	}
+	carol, err = f.db.UserByUsername("carol")
+	if err != nil || carol.Disabled {
+		t.Fatalf("carol after enable = %+v, %v", carol, err)
+	}
+	f.login(t, "carol", "carol-pw")
+	if _, err := f.db.LookupAPIKey(plaintext); err == nil {
+		t.Fatal("key came back after enable")
 	}
 }
 
@@ -177,6 +220,10 @@ func TestKeysAreScopedToTheirOwner(t *testing.T) {
 	}
 	if keys, _ := f.db.ListAPIKeys(bob.ID); len(keys) != 1 || keys[0].RevokedAt == nil {
 		t.Fatalf("bob key not revoked: %v", keys)
+	}
+	listPage = f.body(t, f.get(t, "/keys", bobSession))
+	if strings.Contains(listPage, "bob-key") {
+		t.Fatal("revoked key still shown in the list")
 	}
 	_ = created
 }

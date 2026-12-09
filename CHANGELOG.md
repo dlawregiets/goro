@@ -9,6 +9,13 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+### Changed
+
+- Revoked API keys are hidden from the keys page. Admin users can disable an
+  account instead of deleting it: disabling revokes its keys and signs it out,
+  while its requests stay in the audit log, dashboard, and graphs. A disabled
+  account can be enabled again, but its old keys stay revoked.
+
 ## [0.11.0] - 2026-12-08
 
 ### Added
