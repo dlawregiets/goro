@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -64,7 +65,7 @@ func TestAPIKeyLifecycle(t *testing.T) {
 	if !strings.HasPrefix(plain, "goro-") {
 		t.Fatalf("plaintext %q lacks goro- prefix", plain)
 	}
-	if k.UserID != user.ID || k.Name != "laptop" || k.CreatedAt.IsZero() || k.RevokedAt != nil {
+	if k.UserID != user.ID || k.Name != "laptop" || k.CreatedAt.IsZero() {
 		t.Fatalf("CreateAPIKey returned %+v", k)
 	}
 
@@ -83,6 +84,9 @@ func TestAPIKeyLifecycle(t *testing.T) {
 	if got.ID != k.ID {
 		t.Fatalf("LookupAPIKey ID = %d, want %d", got.ID, k.ID)
 	}
+	if keys, err := db.ListAPIKeys(user.ID); err != nil || len(keys) != 1 || keys[0].ID != k.ID {
+		t.Fatalf("ListAPIKeys = %+v, %v; want the live key", keys, err)
+	}
 
 	if err := db.RevokeAPIKey(k.ID); err != nil {
 		t.Fatalf("RevokeAPIKey: %v", err)
@@ -94,14 +98,18 @@ func TestAPIKeyLifecycle(t *testing.T) {
 		t.Fatalf("bogus key: err = %v, want ErrNotFound", err)
 	}
 
-	keys, err := db.ListAPIKeys(user.ID)
-	if err != nil {
-		t.Fatalf("ListAPIKeys: %v", err)
+	// The row stays for the usage history, but its digest is gone and the key
+	// is hidden from every listing.
+	var storedHash sql.NullString
+	if err := db.sql.QueryRow(`SELECT key_hash FROM api_keys WHERE id = ?`, k.ID).Scan(&storedHash); err != nil {
+		t.Fatalf("select key_hash after revoke: %v", err)
 	}
-	if len(keys) != 1 || keys[0].RevokedAt == nil {
-		t.Fatalf("ListAPIKeys = %+v", keys)
+	if storedHash.Valid {
+		t.Fatalf("revoked key kept its digest %q", storedHash.String)
 	}
-	if all, err := db.ListAPIKeys(0); err != nil || len(all) != 1 {
-		t.Fatalf("ListAPIKeys(0) = %v, %v", all, err)
+	for _, userID := range []int64{user.ID, 0} {
+		if keys, err := db.ListAPIKeys(userID); err != nil || len(keys) != 0 {
+			t.Fatalf("ListAPIKeys(%d) after revoke = %v, %v; want none", userID, keys, err)
+		}
 	}
 }

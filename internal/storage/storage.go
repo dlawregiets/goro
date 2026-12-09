@@ -162,7 +162,7 @@ var migrations = []struct {
 // rewrite, not only a column in migrations above — must bump this and add the
 // step that carries an existing database along, or an api process will accept a
 // file that is missing what this build expects.
-const currentSchemaVersion = 8
+const currentSchemaVersion = 9
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
 // to be part of the SQL text; it is built once from the constant above.
@@ -201,12 +201,59 @@ func migrate(conn *sql.DB) error {
 			return err
 		}
 	}
+	// Schema v9: a revoked key must not keep its digest. SQLite cannot relax a
+	// NOT NULL in place, so the table is rebuilt once and rows revoked before
+	// this version lose their hash in the copy.
+	if version < 9 {
+		var notNull int
+		if err := conn.QueryRow(
+			`SELECT "notnull" FROM pragma_table_info('api_keys') WHERE name = 'key_hash'`).
+			Scan(&notNull); err != nil {
+			return fmt.Errorf("read api_keys.key_hash constraint: %w", err)
+		}
+		if notNull != 0 {
+			if err := rebuildAPIKeys(conn); err != nil {
+				return err
+			}
+		}
+	}
 	if version < currentSchemaVersion {
 		if _, err := conn.Exec(setSchemaVersion); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// rebuildAPIKeys recreates api_keys with a nullable key_hash, keeping ids (the
+// usage history points at them) and dropping the digest of every revoked row.
+// The copy runs in one transaction: SQLite DDL is transactional, so a failure
+// leaves the old table untouched.
+func rebuildAPIKeys(conn *sql.DB) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`
+		CREATE TABLE api_keys_v9 (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+			name       TEXT NOT NULL,
+			key_hash   TEXT UNIQUE,
+			created_at TEXT NOT NULL,
+			revoked_at TEXT
+		);
+		INSERT INTO api_keys_v9 (id, user_id, name, key_hash, created_at, revoked_at)
+			SELECT id, user_id, name,
+			       CASE WHEN revoked_at IS NULL THEN key_hash END,
+			       created_at, revoked_at
+			FROM api_keys;
+		DROP TABLE api_keys;
+		ALTER TABLE api_keys_v9 RENAME TO api_keys;`); err != nil {
+		return fmt.Errorf("rebuild api_keys: %w", err)
+	}
+	return tx.Commit()
 }
 
 // checkSchema reports whether the database already holds everything migrate
