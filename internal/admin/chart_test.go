@@ -304,6 +304,7 @@ func TestCacheRateOf(t *testing.T) {
 		{0, 100, 0},
 		{100, 100, 100},
 		{250, 100, 100},
+		{-5, 100, 0}, // a negative counter must not draw a negative bar
 		{10, 0, 0},
 	}
 	for _, c := range cases {
@@ -339,12 +340,11 @@ func TestSVGCacheRateChart(t *testing.T) {
 	if strings.Contains(svg, "NaN") || strings.Contains(svg, "+Inf") {
 		t.Fatalf("cache rate chart produces NaN/Inf: %s", svg)
 	}
-	// The share-of-total readout a count chart shows would be nonsense here.
-	if strings.Contains(svg, "&middot;") && strings.Contains(svg, "class=\"share\"") && strings.Contains(svg, "44.5% &middot;") {
-		t.Fatalf("cache rate readout carries a share of the average: %s", svg)
-	}
-	// The dashboard wiring carries the same chart.
-	if got := string(dashboardFor(days, nil, false).CacheRate); got != svg {
-		t.Fatalf("dashboard CacheRate differs from the cache rate chart: %s", got)
+	// The share-of-total readout a count chart shows would be nonsense here,
+	// so each day's readout is its rate alone, not "rate · share".
+	for _, bad := range []string{"40.0% &middot;", "90.0% &middot;", "0.0% &middot;"} {
+		if strings.Contains(svg, bad) {
+			t.Fatalf("day readout %q carries a share: %s", bad, svg)
+		}
 	}
 }

@@ -277,14 +277,14 @@ type dayTotals struct {
 func uncached(in, cached int) int { return max(in-cached, 0) }
 
 // cacheRateOf returns the percentage of input tokens served from cache.
-// No input reads as zero, and a report of more cached than input (a broken
-// upstream counter) clamps to 100%. Passing window sums gives the weighted
-// average rate over the window.
+// No input reads as zero, and a counter that reports more cached than input or
+// a negative count (both a broken upstream) clamps to 0..100%. Passing window
+// sums gives the weighted average rate over the window.
 func cacheRateOf(cached, in int) float64 {
 	if in <= 0 {
 		return 0
 	}
-	return min(100, float64(cached)/float64(in)*100)
+	return max(0, min(100, float64(cached)/float64(in)*100))
 }
 
 // totals sums a usage window.
