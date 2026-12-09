@@ -15,17 +15,27 @@
   {{if .Data.IsAdmin}}Nothing exposed yet? Add a <a href="/admin/providers">provider</a> and pick its models.{{else}}Ask an admin which models you can use.{{end}}</p>
 </div>
 {{else}}
-<h2>Requests per day</h2>
-<div class="card chart">{{.Data.Requests}}</div>
+<div class="charts">
+  <div>
+    <h2>Requests per day</h2>
+    <div class="card chart">{{.Data.Requests}}</div>
+  </div>
 
-<h2>Tokens per day</h2>
-<div class="card chart">{{.Data.Tokens}}</div>
+  <div>
+    <h2>Tokens per day</h2>
+    <div class="card chart">{{.Data.Tokens}}</div>
+  </div>
 
-<h2>Cost per day</h2>
-<div class="card chart">{{.Data.Cost}}</div>
+  <div>
+    <h2>Cost per day</h2>
+    <div class="card chart">{{.Data.Cost}}</div>
+  </div>
 
-<h2>Cache rate per day</h2>
-<div class="card chart">{{.Data.CacheRate}}</div>
+  <div>
+    <h2>Cache rate per day</h2>
+    <div class="card chart">{{.Data.CacheRate}}</div>
+  </div>
+</div>
 
 <h2>Tokens by model</h2>
 <div class="table-wrap">

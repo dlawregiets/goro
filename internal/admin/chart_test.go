@@ -173,6 +173,11 @@ func TestChartCSSSelectsAndDims(t *testing.T) {
 		".chart .col:hover .share, .chart .col:focus .share { opacity:1; }",
 		".chart svg:has(.col:is(:hover, :focus)) .col:not(:hover, :focus) { opacity:.3; }",
 		".chart .total {",
+		// Two charts per row on desktop, one on phones: fit-content cards are
+		// just over half the content width, so only a grid cell pairing works.
+		".charts {",
+		"@media (min-width:721px)",
+		"repeat(2, minmax(0, 1fr))",
 	} {
 		if !strings.Contains(css, want) {
 			t.Fatalf("stylesheet lacks %q", want)
