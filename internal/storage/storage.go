@@ -152,6 +152,8 @@ var migrations = []struct {
 		`ALTER TABLE models ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0`, ""},
 	{"models", "reasoning_effort",
 		`ALTER TABLE models ADD COLUMN reasoning_effort TEXT`, ""},
+	{"users", "disabled",
+		`ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`, ""},
 }
 
 // currentSchemaVersion is the newest PRAGMA user_version this build writes, and
@@ -160,7 +162,7 @@ var migrations = []struct {
 // rewrite, not only a column in migrations above — must bump this and add the
 // step that carries an existing database along, or an api process will accept a
 // file that is missing what this build expects.
-const currentSchemaVersion = 7
+const currentSchemaVersion = 8
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
 // to be part of the SQL text; it is built once from the constant above.

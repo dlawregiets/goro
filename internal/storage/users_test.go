@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func newTestDB(t *testing.T) *DB {
@@ -57,11 +58,52 @@ func TestUserCRUD(t *testing.T) {
 		t.Fatalf("ListUsers len = %d, want 2", len(users))
 	}
 
-	if err := db.DeleteUser(user.ID); err != nil {
-		t.Fatalf("DeleteUser: %v", err)
+}
+
+// TestDisableUserKeepsHistory covers the replacement for deletion: the account,
+// its keys and its requests stay on disk, but neither sign-in path works.
+func TestDisableUserKeepsHistory(t *testing.T) {
+	db := newTestDB(t)
+	u, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
 	}
-	if _, err := db.UserByUsername("alice"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("after delete: err = %v, want ErrNotFound", err)
+	_, plaintext, err := db.CreateAPIKey(u.ID, "laptop")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	session, err := db.CreateSession(u.ID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if err := db.InsertRequest(Request{TS: time.Now().UTC(), UserID: u.ID, APIKeyID: 1, Status: 200}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
+
+	if err := db.SetUserDisabled(u.ID, true); err != nil {
+		t.Fatalf("SetUserDisabled: %v", err)
+	}
+	got, err := db.UserByID(u.ID)
+	if err != nil || !got.Disabled {
+		t.Fatalf("disabled user = %+v, %v", got, err)
+	}
+	if _, err := db.LookupAPIKey(plaintext); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("key after disable: err = %v, want ErrNotFound", err)
+	}
+	if _, err := db.SessionUser(session); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("session after disable: err = %v, want ErrNotFound", err)
+	}
+	rows, err := db.ListRequests(u.ID, "", time.Time{}, 0, 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("requests after disable = %+v, %v", rows, err)
+	}
+
+	// Re-enabling does not bring the revoked key back.
+	if err := db.SetUserDisabled(u.ID, false); err != nil {
+		t.Fatalf("SetUserDisabled false: %v", err)
+	}
+	if _, err := db.LookupAPIKey(plaintext); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("key after enable: err = %v, want ErrNotFound", err)
 	}
 }
 

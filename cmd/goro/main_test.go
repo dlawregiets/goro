@@ -485,8 +485,8 @@ func TestAdminPasswordIsTrimmed(t *testing.T) {
 	}
 }
 
-// TestRunResetAdminPassword covers the recovery command end to end.
-func TestRunResetAdminPassword(t *testing.T) {
+// TestRunResetPassword covers the recovery command end to end.
+func TestRunResetPassword(t *testing.T) {
 	dir := t.TempDir()
 	key := strings.Repeat("ab", 32)
 	dbPath := filepath.Join(dir, "goro.db")
@@ -495,14 +495,24 @@ func TestRunResetAdminPassword(t *testing.T) {
 	t.Setenv("GORO_DB", dbPath)
 	t.Setenv("GORO_ADMIN_PASSWORD", "recovered-password")
 
-	// On an empty database the reset bootstraps the admin, so the command works
-	// as a first-start shortcut too.
-	if code := runWithArgs([]string{"-reset-admin-password"}); code != 0 {
+	// On an empty database the reset bootstraps the admin first, so the command
+	// works as a first-start shortcut too.
+	if code := runWithArgs([]string{"-reset-password", "admin"}); code != 0 {
 		t.Fatalf("reset on an empty database: exit code = %d, want 0", code)
 	}
 
-	if code := runWithArgs([]string{"-reset-admin-password"}); code != 0 {
+	if code := runWithArgs([]string{"-reset-password", "admin"}); code != 0 {
 		t.Fatalf("reset exit code = %d, want 0", code)
+	}
+
+	// An unknown name is an error, not a silent no-op.
+	if code := runWithArgs([]string{"-reset-password", "nobody"}); code != 1 {
+		t.Fatalf("reset of an unknown user: exit code = %d, want 1", code)
+	}
+
+	// A recovery run without a name is a usage error.
+	if code := runWithArgs([]string{"-reset-password="}); code != 2 {
+		t.Fatalf("reset without a name: exit code = %d, want 2", code)
 	}
 
 	db, err := storage.Open(dbPath)
@@ -518,7 +528,7 @@ func TestRunResetAdminPassword(t *testing.T) {
 	if err := ui.BootstrapAdmin("ignored-on-restart"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	if err := ui.ResetAdminPassword(""); err == nil {
+	if err := ui.ResetUserPassword("admin", ""); err == nil {
 		t.Fatal("empty password accepted")
 	}
 	adminUser, err := db.UserByUsername("admin")
@@ -561,11 +571,11 @@ func TestLoadOrCreateCertRegeneratesWhenKeyIsMissing(t *testing.T) {
 	}
 }
 
-// TestRunResetAdminPasswordInAPIMode covers recovery in api mode: on a fresh
+// TestRunResetPasswordInAPIMode covers recovery in api mode: on a fresh
 // database it bootstraps the account it resets (as serve mode does), and against
 // an outdated one it provisions rather than being refused, because the operator
 // asked to recover, not to serve.
-func TestRunResetAdminPasswordInAPIMode(t *testing.T) {
+func TestRunResetPasswordInAPIMode(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "goro.db")
 
@@ -573,7 +583,7 @@ func TestRunResetAdminPasswordInAPIMode(t *testing.T) {
 	t.Setenv("GORO_DB", dbPath)
 	t.Setenv("GORO_ADMIN_PASSWORD", "recovered-password")
 
-	if code := runWithArgs([]string{"api", "-reset-admin-password"}); code != 0 {
+	if code := runWithArgs([]string{"api", "-reset-password", "admin"}); code != 0 {
 		t.Fatalf("api reset on a fresh database: exit code = %d, want 0", code)
 	}
 
@@ -590,7 +600,7 @@ func TestRunResetAdminPasswordInAPIMode(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 
-	if code := runWithArgs([]string{"api", "-reset-admin-password"}); code != 0 {
+	if code := runWithArgs([]string{"api", "-reset-password", "admin"}); code != 0 {
 		t.Fatalf("api reset on an outdated database: exit code = %d, want 0", code)
 	}
 }

@@ -24,21 +24,26 @@
   <tbody>
   {{range .Data.Users}}
     <tr>
-      <td>{{.Username}}</td>
+      <td>{{.Username}}{{if .Disabled}} <span class="muted">disabled</span>{{end}}</td>
       <td>{{.Role}}</td>
       <td>
         <a href="/admin/users/{{.ID}}/models">models</a>
         <form class="inline" method="post" action="/admin/users/{{.ID}}/password"
-              onsubmit="return confirm('Set a temporary password for {{.Username}}? They must change it at next sign-in.')">
+              data-confirm-title="Set a temporary password for {{.Username}}?"
+              data-confirm="They must change it at next sign-in."
+              data-confirm-ok="reset">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <input name="password" type="password" placeholder="new password" minlength="8" size="14" required>
           <button class="secondary" type="submit">Reset</button>
         </form>
         {{if ne .Username $.User.Username}}
-        <form class="inline" method="post" action="/admin/users/{{.ID}}/delete"
-              onsubmit="return confirm('Delete {{.Username}}? Their keys and usage history are removed too.')">
+        <form class="inline" method="post" action="/admin/users/{{.ID}}/toggle"
+              data-confirm-title="{{if .Disabled}}Enable {{.Username}}?{{else}}Disable {{.Username}}?{{end}}"
+              data-confirm="{{if .Disabled}}Their keys stay revoked; they can sign in again.{{else}}Their keys will be revoked and their usage history kept.{{end}}"
+              data-confirm-ok="{{if .Disabled}}enable{{else}}disable{{end}}">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <button class="danger" type="submit">Delete</button>
+          <input type="hidden" name="disabled" value="{{if .Disabled}}0{{else}}1{{end}}">
+          <button class="{{if .Disabled}}secondary{{else}}danger{{end}}" type="submit">{{if .Disabled}}Enable{{else}}Disable{{end}}</button>
         </form>
         {{else}}<span class="muted">current user</span>{{end}}
       </td>

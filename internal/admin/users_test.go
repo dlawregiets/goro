@@ -35,6 +35,45 @@ func (f *fixture) body(t *testing.T, resp *http.Response) string {
 	return string(b)
 }
 
+// TestAdminCannotDisableItself pins the one lockout the panel could cause: the
+// signed-in admin gets no toggle on its own row, and a hand-made POST is refused
+// before the account is touched.
+func TestAdminCannotDisableItself(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/admin/users", session)
+
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+
+	resp := f.post(t, "/admin/users/"+itoa(admin.ID)+"/toggle", url.Values{"csrf_token": {token}, "disabled": {"1"}}, session)
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("self toggle status = %d, want 400; body %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, "You cannot change your own account status.") {
+		t.Fatalf("self toggle lost its message: %s", body)
+	}
+	after, err := f.db.UserByID(admin.ID)
+	if err != nil {
+		t.Fatalf("UserByID: %v", err)
+	}
+	if after.Disabled {
+		t.Fatal("admin disabled its own account")
+	}
+
+	page := f.body(t, f.get(t, "/admin/users", session))
+	if strings.Contains(page, "/admin/users/"+itoa(admin.ID)+"/toggle") {
+		t.Fatal("users page offers a toggle for the signed-in admin")
+	}
+	if !strings.Contains(page, "current user") {
+		t.Fatal("signed-in admin row is not marked as the current user")
+	}
+}
+
 func TestUsersPageRequiresAdmin(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
@@ -71,7 +110,7 @@ func TestUsersPageRequiresAdmin(t *testing.T) {
 	}
 }
 
-func TestAdminCreatesAndDeletesUsers(t *testing.T) {
+func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "pw")
 	adminSession := f.login(t, "admin", "pw")
@@ -102,13 +141,107 @@ func TestAdminCreatesAndDeletesUsers(t *testing.T) {
 		t.Fatalf("duplicate status = %d, want 400", resp2.StatusCode)
 	}
 
-	resp3 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/delete", url.Values{"csrf_token": {token}}, adminSession)
+	// A browser session and an API key must both stop working at disable time.
+	bobSession := f.login(t, "carol", "carol-pw")
+	_, plaintext, err := f.db.CreateAPIKey(carol.ID, "carol-laptop")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+
+	resp3 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/toggle", url.Values{"csrf_token": {token}, "disabled": {"1"}}, adminSession)
 	defer resp3.Body.Close()
 	if resp3.StatusCode != http.StatusSeeOther {
-		t.Fatalf("delete status = %d, want 303", resp3.StatusCode)
+		t.Fatalf("disable status = %d, want 303", resp3.StatusCode)
 	}
-	if _, err := f.db.UserByUsername("carol"); err == nil {
-		t.Fatal("user still exists after delete")
+	carol, err = f.db.UserByUsername("carol")
+	if err != nil || !carol.Disabled {
+		t.Fatalf("carol after disable = %+v, %v", carol, err)
+	}
+	keys, err := f.db.ListAPIKeys(carol.ID)
+	if err != nil || len(keys) != 1 || keys[0].RevokedAt == nil {
+		t.Fatalf("keys after disable = %+v, %v", keys, err)
+	}
+	if _, err := f.db.LookupAPIKey(plaintext); err == nil {
+		t.Fatal("key still usable after disable")
+	}
+	page := f.get(t, "/", bobSession)
+	defer page.Body.Close()
+	if page.StatusCode != http.StatusSeeOther || page.Header.Get("Location") != "/login" {
+		t.Fatalf("disabled user session status = %d, Location = %q", page.StatusCode, page.Header.Get("Location"))
+	}
+	login, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"carol"}, "password": {"carol-pw"}})
+	if err != nil {
+		t.Fatalf("login as disabled user: %v", err)
+	}
+	defer login.Body.Close()
+	if login.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("disabled login status = %d, want 401", login.StatusCode)
+	}
+
+	// Enabling restores sign-in, not the revoked key.
+	resp4 := f.post(t, "/admin/users/"+itoa(carol.ID)+"/toggle", url.Values{"csrf_token": {token}, "disabled": {"0"}}, adminSession)
+	defer resp4.Body.Close()
+	if resp4.StatusCode != http.StatusSeeOther {
+		t.Fatalf("enable status = %d, want 303", resp4.StatusCode)
+	}
+	carol, err = f.db.UserByUsername("carol")
+	if err != nil || carol.Disabled {
+		t.Fatalf("carol after enable = %+v, %v", carol, err)
+	}
+	f.login(t, "carol", "carol-pw")
+	if _, err := f.db.LookupAPIKey(plaintext); err == nil {
+		t.Fatal("key came back after enable")
+	}
+}
+
+// TestToggleUsesTheRequestedState covers the stale-page case: the form says
+// which way to go, so repeating a click cannot flip the account back.
+func TestToggleUsesTheRequestedState(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/admin/users", session)
+	bob := f.addUser(t, "bob", "pw", "user")
+
+	toggle := func(value string) {
+		t.Helper()
+		resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/toggle",
+			url.Values{"csrf_token": {token}, "disabled": {value}}, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("toggle %q status = %d, want 303", value, resp.StatusCode)
+		}
+	}
+	disabled := func() bool {
+		t.Helper()
+		got, err := f.db.UserByID(bob.ID)
+		if err != nil {
+			t.Fatalf("UserByID: %v", err)
+		}
+		return got.Disabled
+	}
+
+	// Disabling twice keeps the account disabled; the second click is the stale
+	// button an admin still sees on an open page.
+	toggle("1")
+	toggle("1")
+	if !disabled() {
+		t.Fatal("repeated disable enabled the account")
+	}
+	toggle("0")
+	toggle("0")
+	if disabled() {
+		t.Fatal("repeated enable disabled the account")
+	}
+
+	// A missing or unknown state is a bad request, not a silent enable.
+	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/toggle", url.Values{"csrf_token": {token}}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("toggle without a state: status = %d, want 400", resp.StatusCode)
+	}
+	if disabled() {
+		t.Fatal("a request without a state changed the account")
 	}
 }
 
@@ -178,6 +311,10 @@ func TestKeysAreScopedToTheirOwner(t *testing.T) {
 	if keys, _ := f.db.ListAPIKeys(bob.ID); len(keys) != 1 || keys[0].RevokedAt == nil {
 		t.Fatalf("bob key not revoked: %v", keys)
 	}
+	listPage = f.body(t, f.get(t, "/keys", bobSession))
+	if strings.Contains(listPage, "bob-key") {
+		t.Fatal("revoked key still shown in the list")
+	}
 	_ = created
 }
 
@@ -206,6 +343,45 @@ func TestCreateUserRequiresMinimumPassword(t *testing.T) {
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusSeeOther {
 		t.Fatalf("valid password: status = %d, want 303", resp2.StatusCode)
+	}
+}
+
+// TestConfirmModalWording pins the text the enable/disable modal shows: the
+// admin must see what disabling costs, and the modal must be on the page.
+func TestConfirmModalWording(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	bob := f.addUser(t, "bob", "pw", "user")
+	session := f.login(t, "admin", "admin-pw")
+
+	page := func() string { return f.body(t, f.get(t, "/admin/users", session)) }
+
+	body := page()
+	for _, want := range []string{
+		`id="confirm-dialog"`,
+		`data-confirm-title="Disable bob?"`,
+		`data-confirm="Their keys will be revoked and their usage history kept."`,
+		`data-confirm-ok="disable"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("enabled user page is missing %s", want)
+		}
+	}
+	if strings.Contains(body, "return confirm(") {
+		t.Fatal("page still calls window.confirm()")
+	}
+
+	if err := f.db.SetUserDisabled(bob.ID, true); err != nil {
+		t.Fatalf("SetUserDisabled: %v", err)
+	}
+	body = page()
+	for _, want := range []string{
+		`data-confirm-title="Enable bob?"`,
+		`data-confirm-ok="enable"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("disabled user page is missing %s", want)
+		}
 	}
 }
 

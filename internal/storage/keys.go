@@ -26,7 +26,9 @@ func hashKey(plaintext string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CreateAPIKey issues a key and returns its plaintext once.
+// CreateAPIKey issues a key and returns its plaintext once. It refuses a
+// disabled owner, so a request that raced the disable sweep cannot mint a key
+// that outlives the account's revocation.
 func (db *DB) CreateAPIKey(userID int64, name string) (APIKey, string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -36,10 +38,14 @@ func (db *DB) CreateAPIKey(userID int64, name string) (APIKey, string, error) {
 	now := time.Now().UTC()
 
 	res, err := db.sql.Exec(
-		`INSERT INTO api_keys (user_id, name, key_hash, created_at) VALUES (?, ?, ?, ?)`,
-		userID, name, hashKey(plaintext), formatTime(now))
+		`INSERT INTO api_keys (user_id, name, key_hash, created_at)
+		 SELECT ?, ?, ?, ? FROM users WHERE id = ? AND disabled = 0`,
+		userID, name, hashKey(plaintext), formatTime(now), userID)
 	if err != nil {
 		return APIKey{}, "", fmt.Errorf("create api key: %w", err)
+	}
+	if err := requireAffected(res); err != nil {
+		return APIKey{}, "", err
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -48,7 +54,8 @@ func (db *DB) CreateAPIKey(userID int64, name string) (APIKey, string, error) {
 	return APIKey{ID: id, UserID: userID, Name: name, CreatedAt: now}, plaintext, nil
 }
 
-// LookupAPIKey resolves a plaintext key to its record, rejecting revoked keys.
+// LookupAPIKey resolves a plaintext key to its record, rejecting revoked keys
+// and keys whose owner is disabled.
 func (db *DB) LookupAPIKey(plaintext string) (APIKey, error) {
 	var (
 		k         APIKey
@@ -56,8 +63,9 @@ func (db *DB) LookupAPIKey(plaintext string) (APIKey, error) {
 		revokedAt sql.NullString
 	)
 	err := db.sql.QueryRow(
-		`SELECT id, user_id, name, created_at, revoked_at FROM api_keys
-		 WHERE key_hash = ? AND revoked_at IS NULL`,
+		`SELECT k.id, k.user_id, k.name, k.created_at, k.revoked_at
+		 FROM api_keys k JOIN users u ON u.id = k.user_id
+		 WHERE k.key_hash = ? AND k.revoked_at IS NULL AND u.disabled = 0`,
 		hashKey(plaintext)).Scan(&k.ID, &k.UserID, &k.Name, &createdAt, &revokedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return APIKey{}, ErrNotFound

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // User is a Goro account.
@@ -13,6 +14,8 @@ type User struct {
 	Username     string
 	PasswordHash string
 	Role         string
+	// Disabled keeps the account and its request history, but blocks sign-in.
+	Disabled bool
 	// MustChangePassword forces the user to pick a new password before using
 	// anything else. Set for bootstrapped and admin-reset accounts.
 	MustChangePassword bool
@@ -46,7 +49,7 @@ func (db *DB) SetMustChangePassword(id int64, mustChange bool) error {
 }
 
 // userColumns is the column list scanUser expects, in order.
-const userColumns = `id, username, password_hash, role, must_change_password, allowed_models`
+const userColumns = `id, username, password_hash, role, must_change_password, allowed_models, disabled`
 
 // scanUser reads one user row.
 func scanUser(s rowScanner) (User, error) {
@@ -54,7 +57,7 @@ func scanUser(s rowScanner) (User, error) {
 		u       User
 		allowed sql.NullString
 	)
-	err := s.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.MustChangePassword, &allowed)
+	err := s.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.MustChangePassword, &allowed, &u.Disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -125,20 +128,29 @@ func (db *DB) ListUsers() ([]User, error) {
 	return users, rows.Err()
 }
 
-// DeleteUser removes a user and, by cascade, their keys, sessions and requests.
-func (db *DB) DeleteUser(id int64) error {
-	res, err := db.sql.Exec(`DELETE FROM users WHERE id = ?`, id)
-	if err != nil {
+// SetUserDisabled blocks an account without erasing its audit history.
+// Disabling also revokes its keys and signs it out in the same transaction;
+// re-enabling does not restore either.
+func (db *DB) SetUserDisabled(id int64, disabled bool) error {
+	return db.withTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE users SET disabled = ? WHERE id = ?`, disabled, id)
+		if err != nil {
+			return err
+		}
+		if err := requireAffected(res); err != nil {
+			return err
+		}
+		if !disabled {
+			return nil
+		}
+		if _, err := tx.Exec(
+			`UPDATE api_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+			formatTime(time.Now().UTC()), id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
 		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 // withTx runs fn inside one transaction, rolling back on any error so callers
@@ -184,6 +196,26 @@ func (db *DB) ResetPassword(userID int64, newHash string, mustChange bool) error
 		res, err := tx.Exec(
 			`UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?`,
 			newHash, mustChange, userID)
+		if err != nil {
+			return err
+		}
+		if err := requireAffected(res); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
+		return err
+	})
+}
+
+// RecoverPassword resets a user's password from the command line, outside the
+// UI: the new hash, the forced change and the sign-out apply together, and a
+// disabled account is enabled again, because a reset the account cannot sign in
+// with would defeat the point of recovering it.
+func (db *DB) RecoverPassword(userID int64, newHash string) error {
+	return db.withTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE users SET password_hash = ?, must_change_password = 1, disabled = 0 WHERE id = ?`,
+			newHash, userID)
 		if err != nil {
 			return err
 		}

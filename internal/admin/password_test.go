@@ -106,21 +106,21 @@ func TestLoginPageExplainsFirstStart(t *testing.T) {
 	}
 }
 
-// TestResetAdminPassword covers the recovery path when the admin password is
-// lost: an explicit one-shot reset, not a reset on every start.
-func TestResetAdminPassword(t *testing.T) {
+// TestResetUserPassword covers the recovery path when a password is lost: an
+// explicit one-shot reset of a named account, not a reset on every start.
+func TestResetUserPassword(t *testing.T) {
 	f := newFixture(t)
 
 	// Nothing to reset on an empty database.
-	if err := f.admin.ResetAdminPassword("recovered-password"); err == nil {
-		t.Fatal("ResetAdminPassword succeeded with no admin account")
+	if err := f.admin.ResetUserPassword("admin", "recovered-password"); err == nil {
+		t.Fatal("ResetUserPassword succeeded with no user in the database")
 	}
 
 	if err := f.admin.BootstrapAdmin("starter-password"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
-	if err := f.admin.ResetAdminPassword("recovered-password"); err != nil {
-		t.Fatalf("ResetAdminPassword: %v", err)
+	if err := f.admin.ResetUserPassword("admin", "recovered-password"); err != nil {
+		t.Fatalf("ResetUserPassword: %v", err)
 	}
 
 	// The recovered password works and still forces a change.
@@ -138,8 +138,59 @@ func TestResetAdminPassword(t *testing.T) {
 	if err := f.admin.BootstrapAdmin("another-password"); err != nil {
 		t.Fatalf("BootstrapAdmin after reset: %v", err)
 	}
-	if err := f.admin.ResetAdminPassword(""); err == nil {
-		t.Fatal("ResetAdminPassword accepted an empty password")
+	if err := f.admin.ResetUserPassword("admin", ""); err == nil {
+		t.Fatal("ResetUserPassword accepted an empty password")
+	}
+
+	// An unknown name fails and leaves the recovered password in place.
+	if err := f.admin.ResetUserPassword("nobody", "someone-elses-password"); err == nil {
+		t.Fatal("ResetUserPassword succeeded for an unknown user")
+	}
+	f.login(t, "admin", "recovered-password")
+}
+
+// TestResetUserPasswordEnables covers the lockout the recovery exists for: a
+// disabled account cannot sign in, so recovering it enables it too.
+func TestResetUserPasswordEnables(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	bob := f.addUser(t, "bob", "bob-pw", "user")
+	if err := f.db.SetUserDisabled(bob.ID, true); err != nil {
+		t.Fatalf("SetUserDisabled: %v", err)
+	}
+
+	if err := f.admin.ResetUserPassword("bob", "bob-recovered-pw"); err != nil {
+		t.Fatalf("ResetUserPassword: %v", err)
+	}
+	got, err := f.db.UserByID(bob.ID)
+	if err != nil || got.Disabled {
+		t.Fatalf("bob after recovery = %+v, %v; want enabled", got, err)
+	}
+	f.loginAfterChange(t, "bob", "bob-recovered-pw", "bob-own-pw")
+}
+
+// TestAdminResetKeepsDisabledUserDisabled keeps the two resets apart: the UI
+// reset changes a password, while only recovery also lifts a disable.
+func TestAdminResetKeepsDisabledUserDisabled(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	bob := f.addUser(t, "bob", "bob-pw", "user")
+	if err := f.db.SetUserDisabled(bob.ID, true); err != nil {
+		t.Fatalf("SetUserDisabled: %v", err)
+	}
+
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/admin/users", session)
+	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/password", url.Values{
+		"csrf_token": {token}, "password": {"bob-temp-pw"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("reset status = %d, want 303", resp.StatusCode)
+	}
+	got, err := f.db.UserByID(bob.ID)
+	if err != nil || !got.Disabled {
+		t.Fatalf("bob after a UI reset = %+v, %v; want still disabled", got, err)
 	}
 }
 

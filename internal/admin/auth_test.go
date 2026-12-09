@@ -457,7 +457,7 @@ func (f *fixture) mustChange(t *testing.T, username string) bool {
 	return u.MustChangePassword
 }
 
-// TestBootstrapAdminNeverInventsASecondAdmin covers an operator who deleted the
+// TestBootstrapAdminNeverInventsASecondAdmin covers an operator who disabled the
 // admin: a restart must not quietly recreate one with the env password.
 func TestBootstrapAdminNeverInventsASecondAdmin(t *testing.T) {
 	f := newFixture(t)
@@ -468,16 +468,20 @@ func TestBootstrapAdminNeverInventsASecondAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
 	}
-	if err := f.db.DeleteUser(admin.ID); err != nil {
-		t.Fatalf("DeleteUser: %v", err)
+	if err := f.db.SetUserDisabled(admin.ID, true); err != nil {
+		t.Fatalf("SetUserDisabled: %v", err)
 	}
 	f.addUser(t, "bob", "bob-password", "user")
 
 	if err := f.admin.BootstrapAdmin("second-password"); err != nil {
-		t.Fatalf("BootstrapAdmin after delete: %v", err)
+		t.Fatalf("BootstrapAdmin after disable: %v", err)
 	}
-	if _, err := f.db.UserByUsername("admin"); err == nil {
-		t.Fatal("a non-empty database must never get a second bootstrapped admin")
+	again, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername after disable: %v", err)
+	}
+	if !again.Disabled || again.PasswordHash != admin.PasswordHash {
+		t.Fatal("a non-empty database must not overwrite the disabled admin")
 	}
 }
 

@@ -9,6 +9,24 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+### Changed
+
+- Revoked API keys are hidden from the keys page. Admin users can disable an
+  account instead of deleting it: disabling revokes its keys and signs it out,
+  while its requests stay in the audit log, dashboard, and graphs. A disabled
+  account can be enabled again, but its old keys stay revoked.
+- Actions that ask "are you sure?" — revoking a key, removing a model, deleting
+  a provider, resetting a password, enabling or disabling a user — now ask in a
+  modal dialog that matches the page instead of the browser's plain confirm box.
+- An API key issued while an account was being disabled no longer works: key
+  authentication and key creation both check `users.disabled`.
+- Enable and Disable write the state their button promised, so an admin working
+  from an old users page can no longer flip an account the other way.
+- `-reset-admin-password` is now `-reset-password <user>`: recovery names the
+  account to reset instead of guessing at the first admin, works for any user,
+  and enables that account if it was disabled, since a reset password its owner
+  cannot sign in with would not recover anything.
+
 ## [0.11.0] - 2026-12-08
 
 ### Added

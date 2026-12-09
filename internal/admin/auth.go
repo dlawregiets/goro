@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -94,32 +95,35 @@ func userFrom(r *http.Request) (storage.User, bool) {
 	return u, ok
 }
 
-// ResetAdminPassword sets the admin password once, for recovery from a lost
-// password, and re-arms the forced change. Unlike BootstrapAdmin it is never
-// called automatically.
-func (a *Admin) ResetAdminPassword(password string) error {
+// ResetUserPassword sets one user's password once, for recovery from a lost
+// password, and re-arms the forced change. A disabled account is enabled again:
+// the new password is useless to an account that cannot sign in. Unlike
+// BootstrapAdmin it is never called automatically.
+func (a *Admin) ResetUserPassword(username, password string) error {
 	if password == "" {
 		return errors.New("a password is required")
 	}
-	users, err := a.db.ListUsers()
+	user, err := a.db.UserByUsername(username)
+	if errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("no such user: %q", username)
+	}
 	if err != nil {
 		return err
-	}
-	admin, found := findAdmin(users)
-	if !found {
-		return errors.New("no admin account to reset")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
-	// One transaction: the new hash, the re-armed forced change and the
-	// sign-out of every open session apply together. Recovery means the old
-	// password is gone, so every session goes with it.
-	if err := a.db.ResetPassword(admin.ID, string(hash), true); err != nil {
+	// One transaction: the new hash, the re-armed forced change, the enabled
+	// flag and the sign-out of every open session apply together.
+	if err := a.db.RecoverPassword(user.ID, string(hash)); err != nil {
 		return err
 	}
-	log.Printf("goro: admin password reset; a new password must be chosen at next sign-in")
+	enabled := ""
+	if user.Disabled {
+		enabled = " (account enabled)"
+	}
+	log.Printf("goro: reset the password for %s%s; a new password must be chosen at next sign-in", user.Username, enabled)
 	return nil
 }
 
@@ -233,7 +237,7 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		hash = dummyPasswordHash
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || user.Disabled {
 		a.guard.leave(guardKey, false)
 		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return
@@ -260,17 +264,16 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 }
 
 // recheckSession drops a freshly minted session when the password hash changed
-// since the login authenticated against it. A password change whose transaction
-// commits between the auth lookup and the session insert revokes every session
-// that existed — not this one — and a stolen old password timed into a change
-// would otherwise outlive the change.
+// or the account was disabled since login authenticated against it. Such a
+// write commits between the auth lookup and the session insert, revoking every
+// session that existed — not this one — unless it is dropped here.
 func (a *Admin) recheckSession(userID int64, authenticatedHash, token string) bool {
 	fresh, err := a.db.UserByID(userID)
 	if err != nil {
 		// The account vanished mid-login; the session join rejects it anyway.
 		return true
 	}
-	if fresh.PasswordHash == authenticatedHash {
+	if fresh.PasswordHash == authenticatedHash && !fresh.Disabled {
 		return true
 	}
 	_ = a.db.DeleteSession(token)
@@ -296,7 +299,7 @@ func crossSiteLogin(r *http.Request) bool {
 	// public one (nginx rewrites it by default). The proxy reports the public
 	// host in X-Forwarded-Host, which a browser cannot set on a cross-site form
 	// post, so trusting it costs nothing against login CSRF.
-	for _, host := range strings.Split(r.Header.Get("X-Forwarded-Host"), ",") {
+	for host := range strings.SplitSeq(r.Header.Get("X-Forwarded-Host"), ",") {
 		if strings.EqualFold(strings.TrimSpace(host), u.Host) {
 			return false
 		}

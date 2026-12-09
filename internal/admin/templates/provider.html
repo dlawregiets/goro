@@ -21,7 +21,9 @@
     <button class="secondary" type="submit">{{if .Data.Enabled}}Disable{{else}}Enable{{end}}</button>
   </form>
   <form class="inline" method="post" action="/admin/providers/{{.Data.ID}}/delete"
-        onsubmit="return confirm('Delete {{.Data.Name}}? Its exposed models and their price history go too.')">
+        data-confirm-title="Delete {{.Data.Name}}?"
+        data-confirm="Its exposed models and their price history go too."
+        data-confirm-ok="delete">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <button class="danger" type="submit">delete</button>
   </form>
