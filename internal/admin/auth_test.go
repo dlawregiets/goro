@@ -485,6 +485,20 @@ func TestBootstrapAdminNeverInventsASecondAdmin(t *testing.T) {
 	}
 }
 
+// TestSessionCookieOutlivesTheBrowser covers a dropped browser session: the
+// cookie must be persistent (MaxAge > 0), or Firefox for Android discards it on
+// restart while the server-side session is still valid for 30 days.
+func TestSessionCookieOutlivesTheBrowser(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+
+	session := f.login(t, "admin", "admin-pw")
+	want := int(storage.SessionLifetime / time.Second)
+	if session.MaxAge != want {
+		t.Fatalf("session cookie MaxAge = %d, want %d (a zero MaxAge is a session cookie)", session.MaxAge, want)
+	}
+}
+
 // TestStaleSessionCookieIsCleared covers a browser holding a session from a
 // database that no longer exists: it must be told to drop the cookie instead of
 // looping between / and /login.

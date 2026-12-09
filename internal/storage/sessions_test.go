@@ -23,7 +23,7 @@ func TestSessionExpiry(t *testing.T) {
 		t.Fatalf("fresh session rejected: %v", err)
 	}
 
-	stale := formatTime(time.Now().UTC().Add(-sessionLifetime - time.Hour))
+	stale := formatTime(time.Now().UTC().Add(-SessionLifetime - time.Hour))
 	if _, err := db.sql.Exec(`UPDATE sessions SET created_at = ? WHERE token = ?`, stale, hashKey(token)); err != nil {
 		t.Fatalf("age the session: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestCreateSessionPurgesExpired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	stale := formatTime(time.Now().UTC().Add(-sessionLifetime - time.Hour))
+	stale := formatTime(time.Now().UTC().Add(-SessionLifetime - time.Hour))
 	if _, err := db.sql.Exec(`UPDATE sessions SET created_at = ? WHERE token = ?`, stale, hashKey(old)); err != nil {
 		t.Fatalf("age the session: %v", err)
 	}

@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/crypto"
@@ -302,12 +303,15 @@ func (a *Admin) requireAdmin(next http.Handler) http.Handler {
 	}))
 }
 
-// setSessionCookie issues the session cookie.
+// setSessionCookie issues the session cookie. It carries MaxAge because a cookie
+// without one is a session cookie, which Firefox drops when it restarts; the
+// server-side session lives for storage.SessionLifetime, so match that.
 func (a *Admin) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    token,
 		Path:     "/",
+		MaxAge:   int(storage.SessionLifetime / time.Second),
 		HttpOnly: true,
 		Secure:   !a.plainHTTP,
 		SameSite: http.SameSiteLaxMode,
