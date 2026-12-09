@@ -9,6 +9,15 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard and a provider's page show a fourth graph, cache rate per day:
+  the share of input tokens the upstream served from its cache. Its headline is
+  the window's weighted average (total cached over total input), because adding
+  up daily percentages would not mean anything and a busy day should count more
+  than a quiet one. The graphs sit two per row on desktop and one per row on a
+  phone.
+
 ### Changed
 
 - Revoked API keys are hidden from the keys page, and revoking one deletes its
