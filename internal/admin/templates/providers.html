@@ -5,11 +5,13 @@
 <div class="card">
   <form class="row" method="post" action="/admin/providers">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <div><label for="dev_id">From models.dev</label>
-      <input id="dev_id" name="dev_id" type="text" list="devproviders" placeholder="deepseek" required>
+    <div class="combo"><label for="dev_id">From models.dev</label>
+      <input id="dev_id" name="dev_id" type="text" list="devproviders" placeholder="deepseek" required
+        autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="dev-providers" aria-expanded="false">
       <datalist id="devproviders">
         {{range .Data.Dev}}<option value="{{.ID}}">{{.Name}} · {{.API}}</option>{{end}}
       </datalist>
+      <div id="dev-providers" class="suggest" role="listbox" aria-label="models.dev providers" hidden></div>
     </div>
     <div><label for="dev_api_key">API key</label><input id="dev_api_key" name="api_key" type="password" required></div>
     <div><label for="dev_opencode_session">Session header</label>

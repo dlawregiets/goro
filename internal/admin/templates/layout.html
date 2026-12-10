@@ -124,6 +124,15 @@ input[type=text], input[type=password], input[type=url], input[type=number], sel
   padding:6px 8px; border:1px solid var(--line); border-radius:3px;
   background:#0b0e12; color:var(--fg); min-width:0; }
 input:focus-visible, select:focus-visible { outline:1px solid var(--acc2); border-color:var(--acc2); }
+/* Type-ahead over the models.dev picker: the input stays free text, and the
+   suggestions float under it so a long snapshot does not stretch the form. */
+.combo { position:relative; }
+.suggest { position:absolute; top:100%; left:0; right:0; z-index:30; margin-top:2px;
+  max-height:230px; overflow-y:auto; background:var(--panel2); border:1px solid var(--line);
+  border-radius:3px; box-shadow:0 8px 24px rgba(3,5,8,.6); }
+.suggest > [role=option] { padding:6px 9px; font-size:12px; cursor:pointer; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; }
+.suggest > [role=option]:hover, .suggest > [role=option].active { background:#1b212b; color:var(--acc2); }
 .row .wide { flex:1 1 100%; }
 .row .hint { margin:4px 0 0; font-size:11px; }
 .hrow { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
@@ -293,6 +302,88 @@ function filterUpstreamModels() {
   count.textContent = 'showing ' + shown + ' of ' + rows.length;
   empty.hidden = shown !== 0;
 }
+// Type-ahead for the models.dev picker, built from the datalist that renders
+// without JavaScript: narrow to the entries holding the typed text, then a
+// click or Enter fills the ID. Typing an unlisted ID still submits.
+(function () {
+  var box = document.getElementById('dev_id');
+  var data = document.getElementById('devproviders');
+  var list = document.getElementById('dev-providers');
+  if (!box || !data || !list) { return; }
+  box.removeAttribute('list');
+  var opts = Array.prototype.slice.call(data.options).map(function (option, i) {
+    var opt = document.createElement('div');
+    opt.id = 'dev-provider-' + i;
+    opt.setAttribute('role', 'option');
+    opt.setAttribute('data-id', option.value);
+    opt.textContent = option.textContent;
+    list.appendChild(opt);
+    return opt;
+  });
+  var shown = opts;
+  var active = -1;
+  function activate(i) {
+    opts.forEach(function (opt) {
+      opt.classList.remove('active');
+      opt.setAttribute('aria-selected', 'false');
+    });
+    active = i;
+    if (i < 0) { box.removeAttribute('aria-activedescendant'); return; }
+    shown[i].classList.add('active');
+    shown[i].setAttribute('aria-selected', 'true');
+    box.setAttribute('aria-activedescendant', shown[i].id);
+    shown[i].scrollIntoView({block: 'nearest'});
+  }
+  function close() {
+    list.hidden = true;
+    box.setAttribute('aria-expanded', 'false');
+    activate(-1);
+  }
+  function fill(opt) {
+    box.value = opt.getAttribute('data-id');
+    close();
+    box.focus();
+  }
+  function filter() {
+    var query = box.value.trim().toLowerCase();
+    shown = opts.filter(function (opt) {
+      var hit = opt.textContent.toLowerCase().indexOf(query) !== -1 ||
+        opt.getAttribute('data-id').toLowerCase().indexOf(query) !== -1;
+      opt.hidden = !hit;
+      return hit;
+    });
+    activate(-1);
+    list.hidden = shown.length === 0;
+    box.setAttribute('aria-expanded', String(!list.hidden));
+  }
+  opts.forEach(function (opt) {
+    // Pick on mousedown, before the blur on the way to a click closes the list.
+    opt.addEventListener('mousedown', function (evt) {
+      evt.preventDefault();
+      fill(opt);
+    });
+  });
+  box.addEventListener('input', filter);
+  box.addEventListener('focus', filter);
+  box.addEventListener('blur', close);
+  box.addEventListener('keydown', function (evt) {
+    if (evt.key !== 'ArrowDown' && evt.key !== 'ArrowUp') {
+      if (evt.key === 'Enter' && !list.hidden && active >= 0) {
+        evt.preventDefault();
+        fill(shown[active]);
+      } else if (evt.key === 'Escape') {
+        close();
+      }
+      return;
+    }
+    evt.preventDefault();
+    if (list.hidden) { filter(); }
+    if (list.hidden) { return; }
+    var next = active + (evt.key === 'ArrowDown' ? 1 : -1);
+    if (next < 0) { next = shown.length - 1; }
+    activate(next % shown.length);
+  });
+})();
 // Add a blank header row to the form the button sits in; rows submit with it.
 function addHeaderRow(button) {
   button.closest('form').querySelector('.header-rows').append(document.getElementById('header-row').content.cloneNode(true));

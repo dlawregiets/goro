@@ -216,6 +216,7 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	page := f.body(t, f.get(t, "/admin/providers", session))
 	for _, want := range []string{
 		`name="dev_id"`,
+		`id="dev-providers"`,
 		`<option value="deepseek">DeepSeek · https://api.deepseek.com/</option>`,
 		`<option value="openrouter">OpenRouter · https://openrouter.ai/api/v1</option>`,
 	} {
