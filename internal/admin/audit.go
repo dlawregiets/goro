@@ -242,7 +242,6 @@ type usageRange struct {
 var usageRanges = []usageRange{
 	{"6h", "6 hours", "hour", 6, true},
 	{"12h", "12 hours", "hour", 12, true},
-	{"1d", "1 day", "day", 1, false},
 	{"7d", "7 days", "day", 7, false},
 	{"14d", "14 days", "day", 14, false},
 }
