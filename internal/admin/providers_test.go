@@ -207,7 +207,9 @@ func TestCreateProviderFromModelsDevRejectsUnknownAndDuplicate(t *testing.T) {
 
 // TestProvidersPageOffersModelsDevPicker covers the picker itself: a datalist
 // of the providers goro can proxy, labelled with the destination the sealed key
-// would be sent to, without the ones the snapshot filters out.
+// would be sent to, without the ones the snapshot filters out. The datalist is
+// what completes the field without JavaScript; the type-ahead list is filled
+// from it in the page script.
 func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
@@ -216,6 +218,7 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	page := f.body(t, f.get(t, "/admin/providers", session))
 	for _, want := range []string{
 		`name="dev_id"`,
+		`list="devproviders"`,
 		`id="dev-providers"`,
 		`<option value="deepseek">DeepSeek · https://api.deepseek.com/</option>`,
 		`<option value="openrouter">OpenRouter · https://openrouter.ai/api/v1</option>`,

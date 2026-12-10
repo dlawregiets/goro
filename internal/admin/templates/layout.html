@@ -352,9 +352,12 @@ function filterUpstreamModels() {
       opt.hidden = !hit;
       return hit;
     });
-    activate(-1);
-    list.hidden = shown.length === 0;
+    // An empty query has nothing to complete, and a panel opened by every focus
+    // would cover the fields below it and take their clicks.
+    list.hidden = query === '' || shown.length === 0;
     box.setAttribute('aria-expanded', String(!list.hidden));
+    // Highlight the first match, so Enter completes without an arrow key.
+    activate(list.hidden ? -1 : 0);
   }
   opts.forEach(function (opt) {
     // Pick on mousedown, before the blur on the way to a click closes the list.
@@ -364,8 +367,11 @@ function filterUpstreamModels() {
     });
   });
   box.addEventListener('input', filter);
-  box.addEventListener('focus', filter);
   box.addEventListener('blur', close);
+  // A pointer outside the picker closes it, so it never covers the next click.
+  document.addEventListener('pointerdown', function (evt) {
+    if (!list.hidden && !list.contains(evt.target) && evt.target !== box) { close(); }
+  });
   box.addEventListener('keydown', function (evt) {
     if (evt.key !== 'ArrowDown' && evt.key !== 'ArrowUp') {
       if (evt.key === 'Enter' && !list.hidden && active >= 0) {
