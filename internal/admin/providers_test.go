@@ -238,7 +238,7 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 func TestProvidersPickerScript(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node is not installed, so the picker script is not run")
+		t.Fatalf("node is required to run the picker script: %v", err)
 	}
 	out, err := exec.Command(node, "picker_script_test.mjs").CombinedOutput()
 	if err != nil {

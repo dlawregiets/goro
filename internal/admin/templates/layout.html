@@ -311,7 +311,6 @@ function filterUpstreamModels() {
   var data = document.getElementById('devproviders');
   var list = document.getElementById('dev-providers');
   if (!box || !data || !list) { return; }
-  box.removeAttribute('list');
   var opts = Array.prototype.slice.call(data.options).map(function (option, i) {
     var opt = document.createElement('div');
     opt.id = 'dev-provider-' + i;
@@ -322,6 +321,9 @@ function filterUpstreamModels() {
     list.appendChild(opt);
     return opt;
   });
+  // Only now that the panel holds every entry does the native datalist step
+  // aside, so a throw above leaves the field with its browser completion.
+  box.removeAttribute('list');
   var shown = opts;
   var active = -1;
   function activate(i) {
@@ -387,6 +389,9 @@ function filterUpstreamModels() {
     if (!list.hidden && !list.contains(evt.target) && evt.target !== box) { close(); }
   });
   box.addEventListener('keydown', function (evt) {
+    // These shortcuts and an IME composition's Enter belong to the field, not
+    // to the panel.
+    if (evt.isComposing || evt.shiftKey || evt.ctrlKey || evt.metaKey || evt.altKey) { return; }
     if (evt.key !== 'ArrowDown' && evt.key !== 'ArrowUp') {
       if (evt.key === 'Enter' && !list.hidden && active >= 0) {
         // A fully typed ID submits as is; completing it would post the entry
@@ -399,10 +404,15 @@ function filterUpstreamModels() {
       }
       return;
     }
-    evt.preventDefault();
     // A closed list opens on an arrow key, first entry highlighted; a second
-    // press moves through it.
-    if (list.hidden) { filter(true); return; }
+    // press moves through it. A key that moves nothing keeps its own meaning.
+    if (list.hidden) {
+      filter(true);
+      if (list.hidden) { return; }
+      evt.preventDefault();
+      return;
+    }
+    evt.preventDefault();
     var next = active + (evt.key === 'ArrowDown' ? 1 : -1);
     if (next < 0) { next = shown.length - 1; }
     activate(next % shown.length);

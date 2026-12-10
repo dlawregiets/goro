@@ -20,10 +20,13 @@ class El {
   removeAttribute(name) { delete this.attrs[name]; }
   appendChild(child) { this.children.push(child); }
   contains(el) { return this.children.some((c) => c === el || c.contains(el)); }
-  addEventListener(type, fn) { (this._listeners[type] ??= []).push(fn); }
+  addEventListener(type, fn) {
+    if (!this._listeners[type]) { this._listeners[type] = []; }
+    this._listeners[type].push(fn);
+  }
   fire(type, props = {}) {
     const evt = { prevented: false, preventDefault() { this.prevented = true; }, ...props };
-    (this._listeners[type] || []).forEach((fn) => fn(evt));
+    for (const fn of this._listeners[type] || []) { fn(evt); }
     return evt;
   }
   focus() {}
@@ -54,8 +57,13 @@ const document = {
   _listeners: {},
   getElementById: (id) => byID[id] || null,
   createElement: (tag) => new El(tag),
-  addEventListener(type, fn) { (this._listeners[type] ??= []).push(fn); },
-  fire(type, props = {}) { (this._listeners[type] || []).forEach((fn) => fn(props)); },
+  addEventListener(type, fn) {
+    if (!this._listeners[type]) { this._listeners[type] = []; }
+    this._listeners[type].push(fn);
+  },
+  fire(type, props = {}) {
+    for (const fn of this._listeners[type] || []) { fn(props); }
+  },
 };
 
 const src = fs.readFileSync(new URL('./templates/layout.html', import.meta.url), 'utf8');
@@ -74,6 +82,16 @@ check(list.hidden, 'the list is open on load');
 box.fire('focus');
 check(list.hidden, 'focus opens the panel, covering the fields below it');
 
+const shiftArrow = box.fire('keydown', { key: 'ArrowDown', shiftKey: true });
+check(list.hidden && !shiftArrow.prevented, 'Shift+ArrowDown is swallowed instead of selecting text');
+
+box.value = 'zzz';
+box.fire('input');
+const deadArrow = box.fire('keydown', { key: 'ArrowDown' });
+check(list.hidden && !deadArrow.prevented, 'an arrow key is swallowed when nothing matches');
+
+box.value = '';
+box.fire('input');
 box.fire('keydown', { key: 'ArrowDown' });
 check(!list.hidden && visible().length === 3, 'ArrowDown on an empty field does not open the whole list');
 check(active() && idOf(active()) === 'cloudflare', 'ArrowDown on an empty field does not select the first entry');
@@ -81,6 +99,8 @@ box.fire('keydown', { key: 'ArrowDown' });
 check(active() && idOf(active()) === 'deepseek', 'a second ArrowDown does not move the selection');
 box.fire('keydown', { key: 'ArrowUp' });
 check(active() && idOf(active()) === 'cloudflare', 'ArrowUp does not wrap to the last entry');
+const ime = box.fire('keydown', { key: 'Enter', isComposing: true });
+check(box.value === '' && !ime.prevented, 'an IME composition Enter picks an entry');
 box.fire('keydown', { key: 'Escape' });
 check(list.hidden, 'Escape does not close the list');
 
@@ -138,6 +158,6 @@ box.fire('input');
 check(list.hidden, 'the list stays open with no match');
 
 if (fails.length) {
-  console.log('picker script:\n' + fails.map((msg) => '  ' + msg).join('\n'));
+  console.log(`picker script:\n${fails.map((msg) => `  ${msg}`).join('\n')}`);
   process.exit(1);
 }
