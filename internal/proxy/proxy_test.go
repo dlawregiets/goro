@@ -273,6 +273,12 @@ func TestModelsPublishReasoning(t *testing.T) {
 		t.Fatalf("SetModelReasoning: %v", err)
 	}
 	f.addModel(t, "openrouter/plain", true)
+	// models.dev's most common shape: a toggle-only reasoner, true with no
+	// effort names. The two fields are independent, so the flag travels alone.
+	toggle := f.addModel(t, "openrouter/toggle", true)
+	if err := f.db.SetModelReasoning(toggle.ID, true, nil); err != nil {
+		t.Fatalf("SetModelReasoning: %v", err)
+	}
 
 	resp, err := f.get(t, "/v1/models", f.key)
 	if err != nil {
@@ -309,6 +315,12 @@ func TestModelsPublishReasoning(t *testing.T) {
 	}
 	if p := got["openrouter/plain"]; p.reasoning != nil || len(p.efforts) != 0 {
 		t.Fatalf("plain = %+v, want both fields omitted", p)
+	}
+	if r := got["openrouter/toggle"]; r.reasoning == nil || !*r.reasoning {
+		t.Fatalf("toggle reasoning = %v, want true", r.reasoning)
+	}
+	if e := got["openrouter/toggle"].efforts; len(e) != 0 {
+		t.Fatalf("toggle efforts = %v, want the field omitted", e)
 	}
 }
 
