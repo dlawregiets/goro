@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -259,6 +260,55 @@ func TestModelsReportContextLength(t *testing.T) {
 	}
 	if n := maxTokens["openrouter/unknown"]; n != nil {
 		t.Fatalf("openrouter/unknown max_tokens = %d, want the field omitted", *n)
+	}
+}
+
+// TestModelsPublishReasoning covers the reasoning fields a harness reads to
+// decide whether to offer a thinking level, and which efforts the upstream
+// takes: an effort list with no names is useless, and a false must not be sent.
+func TestModelsPublishReasoning(t *testing.T) {
+	f := newFixture(t)
+	reasoner := f.addModel(t, "openrouter/reasoner", true)
+	if err := f.db.SetModelReasoning(reasoner.ID, true, []string{"low", "high"}); err != nil {
+		t.Fatalf("SetModelReasoning: %v", err)
+	}
+	f.addModel(t, "openrouter/plain", true)
+
+	resp, err := f.get(t, "/v1/models", f.key)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var body struct {
+		Data []struct {
+			ID               string   `json:"id"`
+			Reasoning        *bool    `json:"reasoning"`
+			ReasoningEfforts []string `json:"reasoning_efforts"`
+		} `json:"data"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+
+	got := map[string]struct {
+		reasoning *bool
+		efforts   []string
+	}{}
+	for _, m := range body.Data {
+		got[m.ID] = struct {
+			reasoning *bool
+			efforts   []string
+		}{m.Reasoning, m.ReasoningEfforts}
+	}
+	if r := got["openrouter/reasoner"]; r.reasoning == nil || !*r.reasoning {
+		t.Fatalf("reasoner reasoning = %v, want true", r.reasoning)
+	}
+	if e := got["openrouter/reasoner"].efforts; !slices.Equal(e, []string{"low", "high"}) {
+		t.Fatalf("reasoner efforts = %v, want [low high]", e)
+	}
+	if p := got["openrouter/plain"]; p.reasoning != nil || len(p.efforts) != 0 {
+		t.Fatalf("plain = %+v, want both fields omitted", p)
 	}
 }
 
