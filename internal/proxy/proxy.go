@@ -122,6 +122,11 @@ func (p *Proxy) listModels(w http.ResponseWriter, r *http.Request) {
 		// none; omitting them lets clients fall back to their own default.
 		ContextLength int `json:"context_length,omitzero"`
 		MaxTokens     int `json:"max_tokens,omitzero"`
+		// Reasoning reports that the model reasons, and ReasoningEfforts the
+		// effort names its upstream accepts, so a harness can offer exactly
+		// those and nothing else.
+		Reasoning        bool     `json:"reasoning,omitzero"`
+		ReasoningEfforts []string `json:"reasoning_efforts,omitzero"`
 	}
 	out := struct {
 		Object string  `json:"object"`
@@ -132,7 +137,8 @@ func (p *Proxy) listModels(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out.Data = append(out.Data, model{ID: m.Alias, Object: "model", OwnedBy: "goro",
-			ContextLength: m.ContextLength, MaxTokens: m.MaxOutputTokens})
+			ContextLength: m.ContextLength, MaxTokens: m.MaxOutputTokens,
+			Reasoning: m.Reasoning, ReasoningEfforts: m.ReasoningEffort})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
