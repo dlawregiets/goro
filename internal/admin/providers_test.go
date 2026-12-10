@@ -208,8 +208,9 @@ func TestCreateProviderFromModelsDevRejectsUnknownAndDuplicate(t *testing.T) {
 // TestProvidersPageOffersModelsDevPicker covers the picker itself: a datalist
 // of the providers goro can proxy, labelled with the destination the sealed key
 // would be sent to, without the ones the snapshot filters out. The datalist is
-// what completes the field without JavaScript; the type-ahead list is filled
-// from it in the page script.
+// what completes the field without JavaScript; the page script wires the
+// type-ahead list to it, which the last entry below pins down. What the script
+// does with the list once it runs (filter, pick, Enter) has no harness here yet.
 func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
@@ -222,6 +223,7 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 		`id="dev-providers"`,
 		`<option value="deepseek">DeepSeek · https://api.deepseek.com/</option>`,
 		`<option value="openrouter">OpenRouter · https://openrouter.ai/api/v1</option>`,
+		`getElementById('dev-providers')`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("providers page lacks %q: %s", want, page)
