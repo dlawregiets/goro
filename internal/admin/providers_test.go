@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -238,9 +239,11 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 func TestProvidersPickerScript(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Fatalf("node is required to run the picker script: %v", err)
+		t.Skipf("node is not installed, so the picker script is not run: %v", err)
 	}
-	out, err := exec.Command(node, "picker_script_test.mjs").CombinedOutput()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "picker_script_test.mjs").CombinedOutput()
 	if err != nil {
 		t.Fatalf("picker script: %v\n%s", err, out)
 	}

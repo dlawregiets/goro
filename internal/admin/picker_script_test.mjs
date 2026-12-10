@@ -67,8 +67,13 @@ const document = {
 };
 
 const src = fs.readFileSync(new URL('./templates/layout.html', import.meta.url), 'utf8');
-const scripts = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-new Function('document', scripts[scripts.length - 1][1])(document);
+const scripts = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+const picker = scripts.find((block) => block.includes('Type-ahead for the models.dev picker'));
+if (!picker) {
+  console.log('picker script: no block in layout.html holds the type-ahead');
+  process.exit(1);
+}
+new Function('document', picker)(document);
 
 const fails = [];
 const check = (ok, msg) => { if (!ok) fails.push(msg); };
@@ -77,6 +82,7 @@ const visible = () => list.children.filter((opt) => !opt.hidden);
 const active = () => list.children.find((opt) => opt.attrs['aria-selected'] === 'true');
 
 check(box.getAttribute('list') === null, 'the script leaves the native datalist in charge');
+check(box.getAttribute('role') === 'combobox', 'the script does not mark the field as a combobox');
 check(list.hidden, 'the list is open on load');
 
 box.fire('focus');
@@ -130,8 +136,10 @@ check(list.hidden && !enter.prevented, 'Enter on a fully typed id does not let t
 
 box.value = 'router';
 box.fire('input');
-const click = visible()[1].fire('mousedown');
-check(click.prevented, 'mousedown is not prevented, so the input blurs before the pick');
+const press = visible()[1].fire('mousedown');
+check(press.prevented, 'mousedown is not prevented, so the input blurs before the pick');
+check(box.value === 'router', 'mousedown alone picks before the click can');
+visible()[1].fire('click');
 check(box.value === 'openrouter' && list.hidden, `a click did not fill the id: ${box.value}`);
 
 box.value = 'router';

@@ -7,7 +7,7 @@
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <div class="combo"><label for="dev_id">From models.dev</label>
       <input id="dev_id" name="dev_id" type="text" list="devproviders" placeholder="deepseek" required
-        autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="dev-providers" aria-expanded="false">
+        autocomplete="off">
       <datalist id="devproviders">
         {{range .Data.Dev}}<option value="{{.ID}}">{{.Name}} · {{.API}}</option>{{end}}
       </datalist>

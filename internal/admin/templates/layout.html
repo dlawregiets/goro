@@ -311,6 +311,12 @@ function filterUpstreamModels() {
   var data = document.getElementById('devproviders');
   var list = document.getElementById('dev-providers');
   if (!box || !data || !list) { return; }
+  // The attributes that describe the panel belong to the script that draws it;
+  // without JavaScript the field stays a plain input with the native datalist.
+  box.setAttribute('role', 'combobox');
+  box.setAttribute('aria-autocomplete', 'list');
+  box.setAttribute('aria-controls', 'dev-providers');
+  box.setAttribute('aria-expanded', 'false');
   var opts = Array.prototype.slice.call(data.options).map(function (option, i) {
     var opt = document.createElement('div');
     opt.id = 'dev-provider-' + i;
@@ -372,11 +378,10 @@ function filterUpstreamModels() {
     activate(list.hidden ? -1 : 0);
   }
   opts.forEach(function (opt) {
-    // Pick on mousedown, before the blur on the way to a click closes the list.
-    opt.addEventListener('mousedown', function (evt) {
-      evt.preventDefault();
-      fill(opt);
-    });
+    // Keep the input focused so the click does not blur and close the list
+    // first. Click, not mousedown, also covers a tap on a touch screen.
+    opt.addEventListener('mousedown', function (evt) { evt.preventDefault(); });
+    opt.addEventListener('click', function () { fill(opt); });
     // Hovering moves the selection, so Enter fills the row under the pointer and
     // not the one the keyboard last passed.
     opt.addEventListener('mouseover', function () { activate(shown.indexOf(opt)); });
