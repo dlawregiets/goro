@@ -12,8 +12,8 @@ Sections marked as generated were built from commit subjects, not release prose.
 ### Added
 
 - A stats page shows the same four graphs as the dashboard over a window you
-  pick: the last 6 or 12 hours in hourly buckets, or the last 7 or 14 days in
-  daily ones. Admins see every user's traffic; everyone else sees their own.
+  pick: the last 14 hours in hourly buckets, or the last 14 days in daily
+  ones. Admins see every user's traffic; everyone else sees their own.
 - The dashboard and a provider's page show a fourth graph, cache rate per day:
   the share of input tokens the upstream served from its cache. Its headline is
   the window's weighted average (total cached over total input), because adding
