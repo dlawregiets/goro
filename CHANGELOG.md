@@ -9,6 +9,12 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+### Added
+
+- `/v1/models` publishes each model's `reasoning` flag and the
+  `reasoning_efforts` its upstream accepts, so a harness can offer exactly the
+  effort levels that work instead of guessing.
+
 ### Fixed
 
 - Hovering, clicking or focusing a bar in the tokens-per-hour/day graph now
