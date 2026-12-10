@@ -20,6 +20,10 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Changed
 
+- The provider form's "From models.dev" field completes as you type: the list
+  narrows to the entries whose ID, name or destination holds the text, and a
+  click or Enter fills the ID. Without JavaScript the field keeps the browser's
+  own datalist completion.
 - Revoked API keys are hidden from the keys page, and revoking one deletes its
   stored digest, leaving only the row that the usage history points at. Admin
   users can disable an account instead of deleting it: disabling revokes its

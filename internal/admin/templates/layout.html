@@ -124,6 +124,16 @@ input[type=text], input[type=password], input[type=url], input[type=number], sel
   padding:6px 8px; border:1px solid var(--line); border-radius:3px;
   background:#0b0e12; color:var(--fg); min-width:0; }
 input:focus-visible, select:focus-visible { outline:1px solid var(--acc2); border-color:var(--acc2); }
+/* Type-ahead over the models.dev picker: the input stays free text, and the
+   suggestions float under it so a long snapshot does not stretch the form. */
+.combo { position:relative; }
+.suggest { position:absolute; top:100%; left:0; z-index:30; margin-top:2px; width:max-content;
+  min-width:100%; max-width:min(52ch, 92vw); max-height:230px; overflow-y:auto;
+  background:var(--panel2); border:1px solid var(--line); border-radius:3px;
+  box-shadow:0 8px 24px rgba(3,5,8,.6); }
+.suggest > [role=option] { padding:6px 9px; font-size:12px; cursor:pointer; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; }
+.suggest > [role=option]:hover, .suggest > [role=option].active { background:#1b212b; color:var(--acc2); }
 .row .wide { flex:1 1 100%; }
 .row .hint { margin:4px 0 0; font-size:11px; }
 .hrow { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
@@ -293,6 +303,126 @@ function filterUpstreamModels() {
   count.textContent = 'showing ' + shown + ' of ' + rows.length;
   empty.hidden = shown !== 0;
 }
+// Type-ahead for the models.dev picker, built from the datalist that renders
+// without JavaScript: narrow to the entries holding the typed text, then a
+// click or Enter fills the ID. Typing an unlisted ID still submits.
+(function () {
+  var box = document.getElementById('dev_id');
+  var data = document.getElementById('devproviders');
+  var list = document.getElementById('dev-providers');
+  if (!box || !data || !list) { return; }
+  // The attributes that describe the panel belong to the script that draws it;
+  // without JavaScript the field stays a plain input with the native datalist.
+  box.setAttribute('role', 'combobox');
+  box.setAttribute('aria-autocomplete', 'list');
+  box.setAttribute('aria-controls', 'dev-providers');
+  box.setAttribute('aria-expanded', 'false');
+  var opts = Array.prototype.slice.call(data.options).map(function (option, i) {
+    var opt = document.createElement('div');
+    opt.id = 'dev-provider-' + i;
+    opt.setAttribute('role', 'option');
+    opt.setAttribute('data-id', option.value);
+    opt.textContent = option.textContent;
+    opt.title = option.textContent; // the panel truncates a long destination
+    list.appendChild(opt);
+    return opt;
+  });
+  // Only now that the panel holds every entry does the native datalist step
+  // aside, so a throw above leaves the field with its browser completion.
+  box.removeAttribute('list');
+  var shown = opts;
+  var active = -1;
+  function activate(i) {
+    opts.forEach(function (opt) {
+      opt.classList.remove('active');
+      opt.setAttribute('aria-selected', 'false');
+    });
+    active = i;
+    if (i < 0) { box.removeAttribute('aria-activedescendant'); return; }
+    shown[i].classList.add('active');
+    shown[i].setAttribute('aria-selected', 'true');
+    box.setAttribute('aria-activedescendant', shown[i].id);
+    shown[i].scrollIntoView({block: 'nearest'});
+  }
+  function close() {
+    list.hidden = true;
+    box.setAttribute('aria-expanded', 'false');
+    activate(-1);
+  }
+  function fill(opt) {
+    box.value = opt.getAttribute('data-id');
+    close();
+    box.focus();
+  }
+  // anExactID reports the entry the box already names in full, so Enter can
+  // submit it instead of completing to another entry whose name or destination
+  // merely holds the same text.
+  function anExactID() {
+    var value = box.value.trim();
+    return opts.find(function (opt) { return opt.getAttribute('data-id') === value; });
+  }
+  // filter narrows the list to the typed text. open shows it even for an empty
+  // query, which only an explicit ArrowDown does: a panel opened by every focus
+  // would cover the fields below it and take their clicks.
+  function filter(open) {
+    var query = box.value.trim().toLowerCase();
+    shown = opts.filter(function (opt) {
+      var hit = opt.textContent.toLowerCase().indexOf(query) !== -1 ||
+        opt.getAttribute('data-id').toLowerCase().indexOf(query) !== -1;
+      opt.hidden = !hit;
+      return hit;
+    });
+    list.hidden = (query === '' && !open) || shown.length === 0;
+    box.setAttribute('aria-expanded', String(!list.hidden));
+    // Highlight the first match, so Enter completes without an arrow key.
+    activate(list.hidden ? -1 : 0);
+  }
+  opts.forEach(function (opt) {
+    // Keep the input focused so the click does not blur and close the list
+    // first. Click, not mousedown, also covers a tap on a touch screen.
+    opt.addEventListener('mousedown', function (evt) { evt.preventDefault(); });
+    opt.addEventListener('click', function () { fill(opt); });
+    // Hovering moves the selection, so Enter fills the row under the pointer and
+    // not the one the keyboard last passed.
+    opt.addEventListener('mouseover', function () { activate(shown.indexOf(opt)); });
+  });
+  // Wrapped because the listener would pass its event as filter's open flag.
+  box.addEventListener('input', function () { filter(); });
+  box.addEventListener('blur', close);
+  // A pointer outside the picker closes it, so it never covers the next click.
+  document.addEventListener('pointerdown', function (evt) {
+    if (!list.hidden && !list.contains(evt.target) && evt.target !== box) { close(); }
+  });
+  box.addEventListener('keydown', function (evt) {
+    // These shortcuts and an IME composition's Enter belong to the field, not
+    // to the panel.
+    if (evt.isComposing || evt.shiftKey || evt.ctrlKey || evt.metaKey || evt.altKey) { return; }
+    if (evt.key !== 'ArrowDown' && evt.key !== 'ArrowUp') {
+      if (evt.key === 'Enter' && !list.hidden && active >= 0) {
+        // A fully typed ID submits as is; completing it would post the entry
+        // whose name or destination happens to sort first.
+        if (anExactID()) { close(); return; }
+        evt.preventDefault();
+        fill(shown[active]);
+      } else if (evt.key === 'Escape') {
+        close();
+      }
+      return;
+    }
+    // A closed list opens on an arrow key, first entry highlighted; a second
+    // press moves through it. A key that moves nothing keeps its own meaning.
+    if (list.hidden) {
+      filter(true);
+      if (list.hidden) { return; }
+      evt.preventDefault();
+      return;
+    }
+    evt.preventDefault();
+    var next = active + (evt.key === 'ArrowDown' ? 1 : -1);
+    if (next < 0) { next = shown.length - 1; }
+    activate(next % shown.length);
+  });
+})();
 // Add a blank header row to the form the button sits in; rows submit with it.
 function addHeaderRow(button) {
   button.closest('form').querySelector('.header-rows').append(document.getElementById('header-row').content.cloneNode(true));

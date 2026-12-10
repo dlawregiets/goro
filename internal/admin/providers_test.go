@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -205,9 +207,11 @@ func TestCreateProviderFromModelsDevRejectsUnknownAndDuplicate(t *testing.T) {
 	}
 }
 
-// TestProvidersPageOffersModelsDevPicker covers the picker itself: a datalist
+// TestProvidersPageOffersModelsDevPicker covers the picker's markup: a datalist
 // of the providers goro can proxy, labelled with the destination the sealed key
-// would be sent to, without the ones the snapshot filters out.
+// would be sent to, without the ones the snapshot filters out. The datalist is
+// what completes the field without JavaScript; the page script adds the
+// type-ahead list on top, and TestProvidersPickerScript covers what it does.
 func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
@@ -216,6 +220,8 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	page := f.body(t, f.get(t, "/admin/providers", session))
 	for _, want := range []string{
 		`name="dev_id"`,
+		`list="devproviders"`,
+		`id="dev-providers"`,
 		`<option value="deepseek">DeepSeek · https://api.deepseek.com/</option>`,
 		`<option value="openrouter">OpenRouter · https://openrouter.ai/api/v1</option>`,
 	} {
@@ -225,6 +231,21 @@ func TestProvidersPageOffersModelsDevPicker(t *testing.T) {
 	}
 	if strings.Contains(page, `value="native"`) {
 		t.Fatalf("picker offers a provider on a native SDK: %s", page)
+	}
+}
+
+// TestProvidersPickerScript runs the picker script against a DOM stub in node:
+// the filter, pick, Enter, keyboard and hover paths have no other harness.
+func TestProvidersPickerScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skipf("node is not installed, so the picker script is not run: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "picker_script_test.mjs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("picker script: %v\n%s", err, out)
 	}
 }
 
