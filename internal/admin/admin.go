@@ -88,6 +88,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.HandleFunc("POST /login", a.login)
 	mux.Handle("POST /logout", a.requireUser(http.HandlerFunc(a.logout)))
 	mux.Handle("GET /", a.requireUser(http.HandlerFunc(a.dashboard)))
+	mux.Handle("GET /stats", a.requireUser(http.HandlerFunc(a.statsPage)))
 
 	mux.Handle("GET /account", a.requireUser(http.HandlerFunc(a.accountPage)))
 	mux.Handle("POST /account/password", a.requireUser(http.HandlerFunc(a.changePassword)))

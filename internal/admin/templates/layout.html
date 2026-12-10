@@ -143,6 +143,7 @@ button, a.btn { padding:6px 11px; border-radius:3px; border:1px solid var(--line
   background:var(--panel2); color:var(--fg); cursor:pointer; text-decoration:none; }
 button:hover, a.btn:hover { border-color:#33404f; background:#1b212b; }
 button.primary { border-color:#1f6feb; background:#12233d; color:#a5d6ff; }
+a.btn.active { border-color:#1f6feb; background:#12233d; color:#a5d6ff; }
 button.danger { border-color:#4a2320; background:#241413; color:var(--bad); }
 button:focus-visible { outline:1px solid var(--acc2); outline-offset:1px; }
 .actions { display:flex; gap:6px; align-items:center; justify-content:flex-end; flex-wrap:wrap; }
@@ -242,6 +243,7 @@ label.check { padding:2px 0; cursor:pointer; }
   <span class="brand"><img src="/static/logo.svg" alt="" width="20" height="20">GORO</span>
   <nav>
     <a href="/" {{if eq .Active "dashboard"}}class="active"{{end}}>dashboard</a>
+    {{if eq .Active "stats"}}<a href="/stats" class="active">stats</a>{{else}}<a href="/stats">stats</a>{{end}}
     <a href="/keys" {{if eq .Active "keys"}}class="active"{{end}}>api keys</a>
     <a href="/audit" {{if eq .Active "audit"}}class="active"{{end}}>usage</a>
     {{if eq .User.Role "admin"}}

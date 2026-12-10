@@ -169,7 +169,7 @@ func (a *Admin) providerPage(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot load usage.")
 		return
 	}
-	data.Usage = dashboardFor(days, byModel, false)
+	data.Usage = dashboardFor(days, byModel, false, "day")
 
 	user, _ := userFrom(r)
 	a.render(w, http.StatusOK, "provider.html", viewData{

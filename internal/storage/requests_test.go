@@ -99,8 +99,8 @@ func TestDailyUsage(t *testing.T) {
 	}
 
 	today := days[2]
-	if today.Day != now.Format("2006-01-02") {
-		t.Fatalf("last day = %q, want today %q", today.Day, now.Format("2006-01-02"))
+	if today.Bucket != now.Format("2006-01-02") {
+		t.Fatalf("last day = %q, want today %q", today.Bucket, now.Format("2006-01-02"))
 	}
 	if today.Requests != 2 || today.TokensIn != 30 || today.TokensOut != 3 || today.TokensCacheRead != 5 {
 		t.Fatalf("today = %+v, want 2 requests / 30 in / 3 out / 5 cache read", today)
@@ -110,11 +110,53 @@ func TestDailyUsage(t *testing.T) {
 	}
 
 	prev := days[1]
-	if prev.Day != yesterday.Format("2006-01-02") || prev.Requests != 1 || prev.TokensIn != 5 {
+	if prev.Bucket != yesterday.Format("2006-01-02") || prev.Requests != 1 || prev.TokensIn != 5 {
 		t.Fatalf("yesterday = %+v", prev)
 	}
 	if days[0].Requests != 0 {
 		t.Fatalf("oldest day should be empty, got %+v", days[0])
+	}
+}
+
+func TestHourlyUsage(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	m := mustModel(t, db)
+	now := time.Now().UTC()
+	lastHour := now.Add(-time.Hour)
+
+	rows := []Request{
+		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, Status: 200},
+		{TS: lastHour, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 5, TokensOut: 2, Status: 200},
+	}
+	for _, r := range rows {
+		if err := db.InsertRequest(r); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	hours, err := db.HourlyUsage(u.ID, 3)
+	if err != nil {
+		t.Fatalf("HourlyUsage: %v", err)
+	}
+	if len(hours) != 3 {
+		t.Fatalf("HourlyUsage len = %d, want 3 (zero-filled)", len(hours))
+	}
+
+	current := hours[2]
+	if current.Bucket != now.Format("2006-01-02T15:00") {
+		t.Fatalf("last hour = %q, want this hour", current.Bucket)
+	}
+	if current.Requests != 1 || current.TokensIn != 10 || current.TokensOut != 1 {
+		t.Fatalf("this hour = %+v, want 1 request / 10 in / 1 out", current)
+	}
+
+	prev := hours[1]
+	if prev.Bucket != lastHour.Format("2006-01-02T15:00") || prev.Requests != 1 || prev.TokensIn != 5 {
+		t.Fatalf("last hour = %+v", prev)
+	}
+	if hours[0].Requests != 0 {
+		t.Fatalf("oldest hour should be empty, got %+v", hours[0])
 	}
 }
 
