@@ -9,6 +9,8 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-09
+
 ### Added
 
 - A stats page shows the same four graphs as the dashboard over a window you
