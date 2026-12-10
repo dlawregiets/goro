@@ -84,18 +84,32 @@ func svgBarChartOpts(days []storage.UsageBucket, label string, opts chartOptions
 	// The legend carries each series' window total, so the stacked chart reports
 	// how the combined total above splits, not only the sum. It abbreviates like
 	// the headline, the column titles and the readout, so one figure is never
-	// printed two ways.
+	// printed two ways. Hovering, clicking or focusing a bar swaps it (see the
+	// per-column legend below) for that bar's breakdown instead.
 	legendText := func(j int) string {
 		return series[j].label + " " + abbr(seriesTotals[j])
 	}
+	dayLegendText := func(i, j int) string {
+		return series[j].label + " " + abbr(series[j].value(days[i]))
+	}
 	width := max(len(days)*(barWidth+gap), 1)
 	showLegend := len(series) > 1
+	// legendX is each legend item's left edge. A slot is as wide as its widest
+	// text - the window total or any bar's breakdown - so swapping the legend
+	// on interaction never shifts the items. The width has to cover the legend
+	// anyway: it can outgrow a short window's bars, and the root SVG clips to
+	// its viewport.
+	var legendX []int
 	if showLegend {
-		// The legend can outgrow a short window's bars, and the root SVG clips to
-		// its viewport, so the natural width has to cover it too.
+		legendX = make([]int, len(series))
 		legendW := 0
 		for j := range series {
-			legendW += 11 + len(legendText(j))*charW + 12
+			legendX[j] = legendW
+			w := len(legendText(j))
+			for i := range days {
+				w = max(w, len(dayLegendText(i, j)))
+			}
+			legendW += 11 + w*charW + 12
 		}
 		width = max(width, legendW)
 	}
@@ -138,6 +152,10 @@ func svgBarChartOpts(days []storage.UsageBucket, label string, opts chartOptions
 		return math.Round(v / scalePeak * chartHeight)
 	}
 
+	// The legend row under the axis labels; the per-bar copies inside each
+	// column reuse the same row, so the swap happens in place.
+	legendY := totalBand + chartHeight + labelH + 12
+
 	for i, d := range days {
 		x := i * (barWidth + gap)
 		// Each column is a focusable group: hovering, clicking or tapping it
@@ -167,21 +185,33 @@ func svgBarChartOpts(days []storage.UsageBucket, label string, opts chartOptions
 			shareText = opts.valueText(d)
 		}
 		fmt.Fprintf(&b, `<text class="share" x="%d" y="28">%s</text>`, shareX, shareText)
+		// The bar's own legend breakdown, at the legend's spots below the axis.
+		// CSS shows it only while this column is hovered or focused, in place of
+		// the window-total legend, so the two never sit on top of each other.
+		if showLegend {
+			fmt.Fprintf(&b, `<g class="legend-day">`)
+			for j := range series {
+				fmt.Fprintf(&b, `<rect class="bar seg%d" x="%d" y="%d" width="7" height="7"/>`,
+					j, legendX[j], legendY-8)
+				fmt.Fprintf(&b, `<text class="legend" x="%d" y="%d">%s</text>`,
+					legendX[j]+11, legendY, template.HTMLEscapeString(dayLegendText(i, j)))
+			}
+			fmt.Fprintf(&b, `</g>`)
+		}
 		fmt.Fprintf(&b, `</g>`)
 		fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d">%s</text>`,
 			x, totalBand+chartHeight+12, shortBucket(d.Bucket))
 	}
 
 	if showLegend {
-		legendX := 0
-		legendY := totalBand + chartHeight + labelH + 12
+		fmt.Fprintf(&b, `<g class="legend-all">`)
 		for j := range series {
 			fmt.Fprintf(&b, `<rect class="bar seg%d" x="%d" y="%d" width="7" height="7"/>`,
-				j, legendX, legendY-8)
+				j, legendX[j], legendY-8)
 			fmt.Fprintf(&b, `<text class="legend" x="%d" y="%d">%s</text>`,
-				legendX+11, legendY, template.HTMLEscapeString(legendText(j)))
-			legendX += 11 + len(legendText(j))*charW + 12
+				legendX[j]+11, legendY, template.HTMLEscapeString(legendText(j)))
 		}
+		fmt.Fprintf(&b, `</g>`)
 	}
 
 	if ceilText != "" {

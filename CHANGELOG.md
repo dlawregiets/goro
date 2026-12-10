@@ -9,6 +9,12 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+### Fixed
+
+- Hovering, clicking or focusing a bar in the tokens-per-hour/day graph now
+  swaps the legend under the graph from the window totals to that bar's own
+  in/out/cache breakdown.
+
 ## [0.12.0] - 2026-12-09
 
 ### Added

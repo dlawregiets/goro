@@ -202,6 +202,14 @@ dialog.confirm p { margin:0 0 16px; font-size:12.5px; color:var(--dim); }
 /* Hovering or clicking a bar shows that day's value and share; the pointer and
    the keyboard reach the same readout. */
 .chart .col:hover .share, .chart .col:focus .share { opacity:1; }
+/* The same interaction swaps the legend under the bars from the window
+   totals to the hovered or clicked bar's breakdown. The per-bar copy sits in
+   its column, hidden until then, and takes no pointer events of its own, so
+   the copies stacked at the same spots never steal the hover. */
+.chart .legend-day { opacity:0; transition:opacity .08s; pointer-events:none; }
+.chart .col:hover .legend-day, .chart .col:focus .legend-day { opacity:1; }
+.chart .legend-all { transition:opacity .08s; }
+.chart svg:has(.col:is(:hover, :focus)) .legend-all { opacity:0; }
 /* The pointed-at or selected bar stands out and the rest of that chart fades.
    :has() is the only way CSS can style a parent's other children; without it
    the readout still works, only the dimming is missing. */

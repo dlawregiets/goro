@@ -186,6 +186,9 @@ func TestChartCSSSelectsAndDims(t *testing.T) {
 	for _, want := range []string{
 		".chart .share {",
 		".chart .col:hover .share, .chart .col:focus .share { opacity:1; }",
+		".chart .legend-day {",
+		".chart .col:hover .legend-day, .chart .col:focus .legend-day { opacity:1; }",
+		".chart svg:has(.col:is(:hover, :focus)) .legend-all { opacity:0; }",
 		".chart svg:has(.col:is(:hover, :focus)) .col:not(:hover, :focus) { opacity:.3; }",
 		".chart .total {",
 	} {
@@ -216,7 +219,7 @@ func TestSVGBarChartSizesToContent(t *testing.T) {
 // TestSVGBarChartStacksSeries covers the stacked token chart: one segment per
 // series, stacked from the baseline without gaps or overlaps, scaled by the
 // day's total rather than by one series, with a legend naming them and their
-// window totals.
+// window totals, swapped per bar on interaction.
 func TestSVGBarChartStacksSeries(t *testing.T) {
 	days := []storage.UsageBucket{
 		{Bucket: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensOut: 60},
@@ -247,12 +250,27 @@ func TestSVGBarChartStacksSeries(t *testing.T) {
 	if !strings.Contains(svg, `>160 &middot; 91.4%<`) {
 		t.Fatalf("readout lacks the day total: %s", svg)
 	}
-	// A legend names each segment and its window total, summed over both days;
-	// a single-series chart needs none.
-	if got := strings.Count(svg, `class="legend"`); got != len(tokenSeries) {
-		t.Fatalf("legend items = %d, want %d: %s", got, len(tokenSeries), svg)
+	// A legend names each segment: by default its window total, summed over
+	// both days, and per column that bar's own breakdown, for the swap on
+	// hover, click or focus. A single-series chart needs neither.
+	if got := strings.Count(svg, `class="legend-all"`); got != 1 {
+		t.Fatalf("window-total legends = %d, want 1: %s", got, svg)
 	}
-	for _, want := range []string{">in 70<", ">out 65<", ">cache 40<"} {
+	if got := strings.Count(svg, `class="legend-day"`); got != len(days) {
+		t.Fatalf("per-bar legends = %d, want %d: %s", got, len(days), svg)
+	}
+	// Each per-bar legend sits inside its column - the only place the
+	// hover/focus CSS can reach it - so everything before the first axis
+	// label (i.e. the first column) carries the first bar's breakdown.
+	firstCol := svg[:strings.Index(svg, `class="axis"`)]
+	if !strings.Contains(firstCol, `class="legend-day"`) || !strings.Contains(firstCol, ">in 60<") {
+		t.Fatalf("first bar lacks its own legend breakdown: %s", firstCol)
+	}
+	for _, want := range []string{
+		">in 70<", ">out 65<", ">cache 40<", // window totals
+		">in 60<", ">out 60<", // first bar (its cache 40 is the window figure above)
+		">in 10<", ">out 5<", ">cache 0<", // second bar
+	} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("legend lacks %q: %s", want, svg)
 		}
