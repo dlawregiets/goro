@@ -127,9 +127,10 @@ input:focus-visible, select:focus-visible { outline:1px solid var(--acc2); borde
 /* Type-ahead over the models.dev picker: the input stays free text, and the
    suggestions float under it so a long snapshot does not stretch the form. */
 .combo { position:relative; }
-.suggest { position:absolute; top:100%; left:0; right:0; z-index:30; margin-top:2px;
-  max-height:230px; overflow-y:auto; background:var(--panel2); border:1px solid var(--line);
-  border-radius:3px; box-shadow:0 8px 24px rgba(3,5,8,.6); }
+.suggest { position:absolute; top:100%; left:0; z-index:30; margin-top:2px; width:max-content;
+  min-width:100%; max-width:min(52ch, 92vw); max-height:230px; overflow-y:auto;
+  background:var(--panel2); border:1px solid var(--line); border-radius:3px;
+  box-shadow:0 8px 24px rgba(3,5,8,.6); }
 .suggest > [role=option] { padding:6px 9px; font-size:12px; cursor:pointer; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; }
 .suggest > [role=option]:hover, .suggest > [role=option].active { background:#1b212b; color:var(--acc2); }
@@ -317,6 +318,7 @@ function filterUpstreamModels() {
     opt.setAttribute('role', 'option');
     opt.setAttribute('data-id', option.value);
     opt.textContent = option.textContent;
+    opt.title = option.textContent; // the panel truncates a long destination
     list.appendChild(opt);
     return opt;
   });
@@ -373,6 +375,9 @@ function filterUpstreamModels() {
       evt.preventDefault();
       fill(opt);
     });
+    // Hovering moves the selection, so Enter fills the row under the pointer and
+    // not the one the keyboard last passed.
+    opt.addEventListener('mouseover', function () { activate(shown.indexOf(opt)); });
   });
   // Wrapped because the listener would pass its event as filter's open flag.
   box.addEventListener('input', function () { filter(); });
