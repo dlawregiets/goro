@@ -10,7 +10,7 @@ do. It saves you writing code against a direction the project will not take.
 
 ## Prerequisites
 
-Go 1.27.4 or newer, as pinned in `go.mod`. SQLite is the pure-Go
+Go 1.27.5 or newer, as pinned in `go.mod`. SQLite is the pure-Go
 `modernc.org/sqlite` driver, so no CGO and no system libraries. Node.js 20 or
 newer for full coverage: `TestProvidersPickerScript` runs the admin page script
 in node and skips without it. CI installs node, so a skipped script fails the
