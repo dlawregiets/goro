@@ -12,7 +12,7 @@ services:
     # Loopback only by default (the self-signed cert is for localhost anyway).
     # Remove the 127.0.0.1: prefix to reach Goro from your LAN instead.
     ports:
-      - "8443:8443"
+      - "127.0.0.1:8443:8443"
     read_only: true
     tmpfs:
       - /tmp
