@@ -40,6 +40,13 @@ Sections marked as generated were built from commit subjects, not release prose.
   swaps the legend under the graph from the window totals to that bar's own
   in/out/cache breakdown.
 
+- A client's conversation id now reaches the provider: Goro forwards the
+  session-affinity header the client sent (`x-session-affinity`, `x-session-id`,
+  `session-id`, `session_id` or `x-client-request-id`), so the provider can keep
+  one conversation's requests on the same cache replica. An OpenCode provider
+  reuses that id for `x-opencode-session` instead of minting a UUID per request;
+  a client that names no session still gets one per request.
+
 ## [0.12.0] - 2026-12-09
 
 ### Added

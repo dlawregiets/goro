@@ -127,7 +127,13 @@ Browsers will warn about it; that is expected for a self-signed cert.
 
 When adding an **OpenCode** provider, tick *OpenCode (x-opencode-session)*: Goro
 then sends an `x-opencode-session` header on every request to it, which OpenCode
-requires. The value is a fresh UUID per request.
+requires. The value is the client's conversation id when it sends one; otherwise
+Goro mints a UUID per request.
+
+Goro forwards a client's conversation id (`x-session-affinity`, `x-session-id`,
+`session-id`, `session_id`, `x-client-request-id`) so an upstream can route one
+conversation's requests to the same cache replica. A stored Extra header with the
+same name does not replace the client's value.
 
 A provider's **Extra headers** rows on its edit page take a static name and
 value each, for example `x-cmd-zdr` / `1`. Goro sends them on every request to

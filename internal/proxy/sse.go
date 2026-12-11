@@ -151,7 +151,7 @@ func streamChunk(event string) (usage, bool, bool) {
 func (p *Proxy) stream(w http.ResponseWriter, r *http.Request, model storage.Model, provider storage.Provider, upstreamBody []byte, injected, clientWantsUsage bool, start time.Time) {
 	key := apiKeyFrom(r)
 
-	resp, err := p.openUpstream(r.Context(), model, provider, upstreamBody)
+	resp, err := p.openUpstream(r.Context(), model, provider, upstreamBody, r.Header)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "upstream request failed", "server_error", "")
 		p.audit(key, model, usage{}, nil, start, http.StatusBadGateway, err.Error())
@@ -208,7 +208,7 @@ func (p *Proxy) streamError(w http.ResponseWriter, r *http.Request, key storage.
 	if injected && rejectsStreamOptions(resp.StatusCode, body) {
 		stripped, err := withoutStreamOptions(upstreamBody)
 		if err == nil {
-			if retry, retryErr := p.openUpstream(r.Context(), model, provider, stripped); retryErr == nil {
+			if retry, retryErr := p.openUpstream(r.Context(), model, provider, stripped, r.Header); retryErr == nil {
 				if retry.StatusCode < 300 {
 					defer retry.Body.Close()
 					w.Header().Set("Content-Type", "text/event-stream")
