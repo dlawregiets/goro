@@ -99,6 +99,16 @@ func TestLoginSlowsAfterFailure(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "admin-password-1")
 
+	// Baseline first: bcrypt alone can exceed a second on a slow -race CI
+	// runner, so "no lockout delay" must be measured against an unthrottled
+	// correct login on the same machine, not an absolute bound.
+	loginTime := func() time.Duration {
+		start := time.Now()
+		f.login(t, "admin", "admin-password-1")
+		return time.Since(start)
+	}
+	baseline := loginTime()
+
 	wrong := func() {
 		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"wrong"}})
 		if err != nil {
@@ -117,10 +127,10 @@ func TestLoginSlowsAfterFailure(t *testing.T) {
 		t.Fatalf("second failure took %v, want at least 1s of throttle", elapsed)
 	}
 
-	start = time.Now()
-	f.login(t, "admin", "admin-password-1")
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("correct password took %v despite the failures, want no lockout delay", elapsed)
+	// A throttle delay on the correct attempt would be >= 2s (two failures
+	// recorded); baseline+1s separates that from machine noise.
+	if elapsed := loginTime(); elapsed > baseline+time.Second {
+		t.Fatalf("correct password took %v vs baseline %v despite the failures, want no lockout delay", elapsed, baseline)
 	}
 }
 

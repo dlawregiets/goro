@@ -596,6 +596,12 @@ func TestLoginThrottleIsPerAccount(t *testing.T) {
 	f.bootstrapAdmin(t, "pw-long-enough")
 	f.addUser(t, "bob", "bob-pw", "user")
 
+	// Baseline bob login first: bcrypt alone can exceed a second on a slow
+	// -race CI runner, so the comparison below is relative to it.
+	start := time.Now()
+	f.login(t, "bob", "bob-pw")
+	baseline := time.Since(start)
+
 	// Burn three failures as alice from the test client's address.
 	for i := range 3 {
 		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
@@ -608,10 +614,10 @@ func TestLoginThrottleIsPerAccount(t *testing.T) {
 	}
 
 	// bob signs in from the same address and must not pay alice's delay.
-	start := time.Now()
+	start = time.Now()
 	f.login(t, "bob", "bob-pw")
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("bob's login took %v: one account's failures throttled another account", took)
+	if took := time.Since(start); took > baseline+time.Second {
+		t.Fatalf("bob's login took %v (baseline %v): one account's failures throttled another account", took, baseline)
 	}
 }
 
