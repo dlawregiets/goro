@@ -93,10 +93,22 @@ func (g *loginGuard) enter(key string) time.Duration {
 // the slate.
 func (a *Admin) accountLoginDelay(username string) time.Duration {
 	n, _, err := a.db.LoginFailures(username)
-	if err != nil || n <= 5 {
+	if err != nil {
+		// Fail closed-ish: a database hiccup must not silently drop the
+		// throttle, so fall back to a flat delay while it lasts.
+		log.Printf("goro: read login failures: %v", err)
+		return 8 * time.Second
+	}
+	if n <= 5 {
 		return 0
 	}
-	return min(time.Duration(1<<(n-6))*time.Second, 30*time.Second)
+	// Cap before shifting: 1<<(n-6) * time.Second overflows int64 once
+	// n-6 >= 34 (the product wraps negative and min would keep it, making
+	// the delay vanish exactly when failures pile up).
+	if n >= 11 {
+		return 30 * time.Second
+	}
+	return time.Duration(1<<(n-6)) * time.Second
 }
 
 // leave settles an attempt: a success clears the slate, a failure counts.

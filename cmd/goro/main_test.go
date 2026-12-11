@@ -667,10 +667,17 @@ func TestLoopbackIssuesSecureCookies(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("login status = %d, want 303", resp.StatusCode)
 	}
+	seenHostCookie := false
 	for _, c := range resp.Cookies() {
-		if c.Name == "goro_session" || c.Name == "__Host-goro_session" && !c.Secure {
+		if c.Name == "__Host-goro_session" {
+			seenHostCookie = true
+		}
+		if (c.Name == "goro_session" || c.Name == "__Host-goro_session") && !c.Secure {
 			t.Fatal("loopback mode behind a TLS proxy issued a non-Secure session cookie")
 		}
+	}
+	if !seenHostCookie {
+		t.Fatal("loopback mode did not issue the __Host- session cookie")
 	}
 }
 

@@ -40,6 +40,10 @@ const (
 	// authFailLimit invalid keys per IP inside authFailWindow earns a 429.
 	authFailLimit  = 30
 	authFailWindow = 5 * time.Minute
+	// authFailMaxKeys bounds the map: an IPv6 client can present a fresh
+	// source address per request, and entries for IPs that never return
+	// must not accumulate for the life of the process.
+	authFailMaxKeys = 4096
 )
 
 // authBlocked reports whether ip has exhausted its invalid-key allowance.
@@ -64,12 +68,28 @@ func (p *Proxy) recordAuthFail(ip string) {
 		p.authFails = make(map[string]authFail)
 	}
 	now := time.Now()
+	// Sweep expired windows, then bound the map by dropping the oldest
+	// windows first — same shape as the admin login guard.
+	for key, f := range p.authFails {
+		if now.Sub(f.first) > authFailWindow {
+			delete(p.authFails, key)
+		}
+	}
 	f := p.authFails[ip]
-	if f.n == 0 || now.Sub(f.first) > authFailWindow {
+	if f.n == 0 {
 		f = authFail{first: now}
 	}
 	f.n++
 	p.authFails[ip] = f
+	for len(p.authFails) > authFailMaxKeys {
+		oldestKey, oldest := "", time.Time{}
+		for key, f := range p.authFails {
+			if oldest.IsZero() || f.first.Before(oldest) {
+				oldestKey, oldest = key, f.first
+			}
+		}
+		delete(p.authFails, oldestKey)
+	}
 }
 
 // New builds a Proxy. allowPrivateProviders permits dialing private or

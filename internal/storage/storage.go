@@ -266,12 +266,13 @@ func rebuildAPIKeys(conn *sql.DB) error {
 			name       TEXT NOT NULL,
 			key_hash   TEXT UNIQUE,
 			created_at TEXT NOT NULL,
+			expires_at TEXT,
 			revoked_at TEXT
 		);
-		INSERT INTO api_keys_v9 (id, user_id, name, key_hash, created_at, revoked_at)
+		INSERT INTO api_keys_v9 (id, user_id, name, key_hash, created_at, expires_at, revoked_at)
 			SELECT id, user_id, name,
 			       CASE WHEN revoked_at IS NULL THEN key_hash END,
-			       created_at, revoked_at
+			       created_at, expires_at, revoked_at
 			FROM api_keys;
 		DROP TABLE api_keys;
 		ALTER TABLE api_keys_v9 RENAME TO api_keys;`); err != nil {

@@ -1,8 +1,10 @@
 // Package netguard keeps outbound requests from reaching private or reserved
 // destinations. Provider base URLs are operator-chosen, and a local gateway on
-// loopback is a supported setup, so loopback always passes; RFC1918, unique-
-// local, link-local (including cloud metadata at 169.254.169.254), multicast
-// and unspecified addresses are blocked unless the operator opts in with
+// loopback is a supported setup, so a loopback literal or the name "localhost"
+// always passes; a DNS name that merely resolves to loopback does not.
+// RFC1918, unique-local, link-local (including cloud metadata at
+// 169.254.169.254), CGNAT, multicast, unspecified and other special-purpose
+// ranges are blocked unless the operator opts in with
 // GORO_ALLOW_PRIVATE_PROVIDERS.
 package netguard
 
@@ -19,15 +21,44 @@ import (
 // ErrBlocked reports a destination in a blocked range.
 var ErrBlocked = errors.New("destination is a private or reserved address")
 
+// specialRanges are non-routable or special-purpose blocks netip.IsPrivate
+// does not cover: CGNAT shared space, benchmarking, documentation TEST-NETs,
+// and the IPv6 documentation range.
+var specialRanges = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+// lookupIPAddr is net.DefaultResolver.LookupIPAddr, a var so tests can fake
+// DNS answers (e.g. a name resolving to loopback).
+var lookupIPAddr = net.DefaultResolver.LookupIPAddr
+
 // Blocked reports whether ip is a non-public address the caller must not dial
-// unless private destinations were allowed. Loopback is never blocked.
+// unless private destinations were allowed. Loopback is never blocked here:
+// a loopback *literal* (or the name "localhost") is the supported local
+// gateway setup. DialContext applies one extra rule — a DNS name that merely
+// resolves to loopback is blocked unless explicitly allowed (see there).
 func Blocked(ip netip.Addr, allowPrivate bool) bool {
 	if allowPrivate || ip.IsLoopback() {
 		return false
 	}
 	ip = ip.Unmap()
-	return ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified()
+	if ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	for _, p := range specialRanges {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // LiteralBlocked reports whether host, when it is an IP literal, is blocked.
@@ -61,10 +92,16 @@ func DialContext(allowPrivate bool) func(ctx context.Context, network, addr stri
 			}
 			return dialer.DialContext(ctx, network, addr)
 		}
-		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		addrs, err := lookupIPAddr(ctx, host)
 		if err != nil {
 			return nil, err
 		}
+		// A DNS name that resolves to loopback is not a local gateway the
+		// operator typed — it is a name pointing at this host's loopback
+		// services, so refuse it unless private dialing was opted into.
+		// The literal "localhost" spelling is the operator-named local
+		// gateway and stays allowed, as do loopback literals handled above.
+		allowLoopback := allowPrivate || strings.EqualFold(host, "localhost")
 		var lastErr error
 		blocked := false
 		for _, a := range addrs {
@@ -72,7 +109,8 @@ func DialContext(allowPrivate bool) func(ctx context.Context, network, addr stri
 			if !ok {
 				continue
 			}
-			if Blocked(ip, allowPrivate) {
+			ip = ip.Unmap()
+			if (ip.IsLoopback() && !allowLoopback) || Blocked(ip, allowPrivate) {
 				blocked = true
 				continue
 			}

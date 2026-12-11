@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -404,5 +405,20 @@ func TestAuthFailGuard(t *testing.T) {
 	}
 	if p.authBlocked("203.0.113.2") {
 		t.Fatal("unrelated IP blocked by another IP's failures")
+	}
+}
+
+// TestAuthFailGuardIsBounded pins the map cap: spraying distinct source IPs
+// must not grow authFails without bound.
+func TestAuthFailGuardIsBounded(t *testing.T) {
+	p := &Proxy{}
+	for i := range authFailMaxKeys + 1000 {
+		p.recordAuthFail("10.0." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256))
+	}
+	p.authMu.Lock()
+	n := len(p.authFails)
+	p.authMu.Unlock()
+	if n > authFailMaxKeys {
+		t.Fatalf("authFails grew to %d entries, want <= %d", n, authFailMaxKeys)
 	}
 }

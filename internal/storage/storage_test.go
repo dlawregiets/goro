@@ -237,6 +237,20 @@ func TestMigrateDropsRevokedKeyHashes(t *testing.T) {
 	if got := hashes["gone"]; got.Valid {
 		t.Fatalf("revoked key kept its digest %q, want NULL", got.String)
 	}
+
+	// The v9 rebuild runs after the expires_at migration added the column:
+	// the rebuilt table must carry it (and the upgraded process's own
+	// ListAPIKeys/CreatAPIKeyExpiring must keep working without a restart).
+	if _, _, err := db.CreateAPIKeyExpiring(1, "later", nil); err != nil {
+		t.Fatalf("CreateAPIKeyExpiring after v9 rebuild: %v", err)
+	}
+	keys, err := db.ListAPIKeys(1)
+	if err != nil {
+		t.Fatalf("ListAPIKeys after v9 rebuild: %v", err)
+	}
+	if len(keys) != 2 {
+		t.Fatalf("ListAPIKeys after rebuild = %d keys, want 2 (live + later)", len(keys))
+	}
 }
 
 // TestMigrateKeepsLegacyZeroPricesUnknown covers the upgrade of a database

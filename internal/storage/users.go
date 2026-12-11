@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -258,6 +260,15 @@ func (db *DB) RecoverPassword(userID int64, newHash string) error {
 	})
 }
 
+// loginAttemptKey digests a submitted username into the fixed-size key the
+// login_attempts table is keyed by. Login input is attacker-controlled and
+// unbounded in length; storing it raw would let a guessing spray bloat the
+// table one huge row at a time.
+func loginAttemptKey(username string) string {
+	sum := sha256.Sum256([]byte(username))
+	return hex.EncodeToString(sum[:])
+}
+
 // LoginFailures returns the consecutive failed sign-in count recorded for a
 // username (0 when none) and when the last failure happened.
 func (db *DB) LoginFailures(username string) (int, time.Time, error) {
@@ -266,7 +277,7 @@ func (db *DB) LoginFailures(username string) (int, time.Time, error) {
 		lastStr string
 	)
 	err := db.sql.QueryRow(
-		`SELECT fails, last_at FROM login_attempts WHERE username = ?`, username).Scan(&fails, &lastStr)
+		`SELECT fails, last_at FROM login_attempts WHERE username = ?`, loginAttemptKey(username)).Scan(&fails, &lastStr)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, time.Time{}, nil
 	}
@@ -277,9 +288,11 @@ func (db *DB) LoginFailures(username string) (int, time.Time, error) {
 	return fails, last, err
 }
 
-// RecordLoginFailure counts one more consecutive failure for a username,
-// pruning rows nobody has failed against in 30 days so sprayed random
-// usernames cannot grow the table without bound.
+// RecordLoginFailure counts one more consecutive failure for a username.
+// Rows nobody has failed against in 30 days are pruned first (idx on last_at
+// keeps that an index range delete, not a scan) so sprayed random usernames
+// cannot grow the table without bound; bcrypt cost on every guess bounds
+// how fast distinct digests can accumulate inside the window.
 func (db *DB) RecordLoginFailure(username string) error {
 	now := time.Now().UTC()
 	if _, err := db.sql.Exec(`DELETE FROM login_attempts WHERE last_at < ?`, formatTime(now.Add(-30*24*time.Hour))); err != nil {
@@ -288,12 +301,12 @@ func (db *DB) RecordLoginFailure(username string) error {
 	_, err := db.sql.Exec(
 		`INSERT INTO login_attempts (username, fails, last_at) VALUES (?, 1, ?)
 		 ON CONFLICT(username) DO UPDATE SET fails = fails + 1, last_at = excluded.last_at`,
-		username, formatTime(now))
+		loginAttemptKey(username), formatTime(now))
 	return err
 }
 
 // ClearLoginFailures forgets a username's failure count after a sign-in.
 func (db *DB) ClearLoginFailures(username string) error {
-	_, err := db.sql.Exec(`DELETE FROM login_attempts WHERE username = ?`, username)
+	_, err := db.sql.Exec(`DELETE FROM login_attempts WHERE username = ?`, loginAttemptKey(username))
 	return err
 }

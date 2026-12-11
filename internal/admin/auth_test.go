@@ -827,3 +827,64 @@ func TestUnknownPathIs404(t *testing.T) {
 		t.Fatalf("GET /no-such-page = %d, want 404", resp.StatusCode)
 	}
 }
+
+// TestLoginRejectsForgedForwardedHostByDefault pins the default-off gate: a
+// directly exposed listener must not let a caller forge X-Forwarded-Host to
+// match a cross-site Origin. The fixture enables trust for the proxied-login
+// test; this one turns it back off. Deleting the trustForwardedHost check in
+// crossSiteLogin must fail here.
+func TestLoginRejectsForgedForwardedHostByDefault(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw")
+	f.admin.trustForwardedHost = false
+
+	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+	req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("X-Forwarded-Host", "evil.example")
+	resp, err := f.client().Do(req)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("forged forwarded host: status = %d, want 403", resp.StatusCode)
+	}
+}
+
+// TestAccountLoginDelayCapsAtThirtySeconds pins the persistent backoff
+// schedule, including the range where a naive 1<<(n-6) * time.Second
+// overflows int64 and the delay would vanish (n >= 40).
+func TestAccountLoginDelayCapsAtThirtySeconds(t *testing.T) {
+	f := newFixture(t)
+	recorded := 0
+	recordUntil := func(target int) {
+		for recorded < target {
+			if err := f.db.RecordLoginFailure("admin"); err != nil {
+				t.Fatalf("RecordLoginFailure: %v", err)
+			}
+			recorded++
+		}
+	}
+	cases := []struct {
+		failures int
+		want     time.Duration
+	}{
+		{5, 0},
+		{6, time.Second},
+		{10, 16 * time.Second},
+		{11, 30 * time.Second},
+		{40, 30 * time.Second},
+		{200, 30 * time.Second},
+	}
+	for _, tc := range cases {
+		recordUntil(tc.failures)
+		if got := f.admin.accountLoginDelay("admin"); got != tc.want {
+			t.Fatalf("after %d failures: delay = %v, want %v", tc.failures, got, tc.want)
+		}
+	}
+}
