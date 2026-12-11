@@ -918,9 +918,7 @@ func TestLoginConcurrentGuessesAreSpreadOut(t *testing.T) {
 	statuses := make(chan int, guesses)
 	var wg sync.WaitGroup
 	for range guesses {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
 				"username": {"concurrent-victim"}, "password": {"wrong-guess"},
@@ -931,7 +929,7 @@ func TestLoginConcurrentGuessesAreSpreadOut(t *testing.T) {
 			}
 			resp.Body.Close()
 			statuses <- resp.StatusCode
-		}()
+		})
 	}
 	t0 := time.Now()
 	close(start)
