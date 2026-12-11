@@ -91,14 +91,15 @@ func (f *fixture) postAs(t *testing.T, path, body, bearer string) (*http.Respons
 	return http.DefaultClient.Do(req)
 }
 
-// postHeader sends a completion request with extra request headers.
-func (f *fixture) postHeader(t *testing.T, path, body string, header http.Header) (*http.Response, error) {
+// postHeader sends a completion request as an arbitrary key with extra request
+// headers, so a test can act as two users.
+func (f *fixture) postHeader(t *testing.T, path, body, bearer string, header http.Header) (*http.Response, error) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.srv.URL+path, strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+f.key)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
 	for name, values := range header {
 		req.Header[http.CanonicalHeaderKey(name)] = values
@@ -395,6 +396,10 @@ func TestChatCompletionsRejectsOversizedBody(t *testing.T) {
 func TestOpenCodeSessionHeader(t *testing.T) {
 	f := newFixture(t)
 	u := newUpstream(t, http.StatusOK, upstreamOK)
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
 
 	sealed, err := f.p.cipher.Seal([]byte("sk-oc"))
 	if err != nil {
@@ -419,69 +424,79 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 		t.Fatalf("CreateModel plain: %v", err)
 	}
 
-	// The OpenCode provider gets a session id.
-	resp, err := f.post(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`)
-	if err != nil {
-		t.Fatalf("post: %v", err)
-	}
-	resp.Body.Close()
-	session := u.gotHeader("X-Opencode-Session")
-	if session == "" {
-		t.Fatal("x-opencode-session header not sent")
-	}
-	if _, err := uuid.Parse(session); err != nil {
-		t.Fatalf("x-opencode-session = %q, want a UUID: %v", session, err)
-	}
-
-	// A client that names no session gets a fresh one per request.
-	resp2, err := f.post(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`)
-	if err != nil {
-		t.Fatalf("second post: %v", err)
-	}
-	resp2.Body.Close()
-	if again := u.gotHeader("X-Opencode-Session"); again == session {
-		t.Fatalf("session id reused across requests: %q", again)
+	// A client that names no session gets a fresh UUID per request.
+	var session string
+	for range 2 {
+		resp, err := f.post(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`)
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		resp.Body.Close()
+		got := u.gotHeader("X-Opencode-Session")
+		if _, err := uuid.Parse(got); err != nil {
+			t.Fatalf("x-opencode-session = %q, want a UUID: %v", got, err)
+		}
+		if session != "" && got == session {
+			t.Fatalf("session id reused across requests: %q", got)
+		}
+		session = got
 	}
 
-	// A client that names a session keeps it, so one conversation stays on one
-	// provider-side session.
+	// A client that names a session keeps one derived id, not its raw value.
 	const clientSession = "client-session-1"
-	resp3, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`,
-		http.Header{"X-Session-Affinity": {clientSession}})
-	if err != nil {
-		t.Fatalf("session post: %v", err)
-	}
-	resp3.Body.Close()
-	if got := u.gotHeader("X-Opencode-Session"); got != clientSession {
-		t.Fatalf("x-opencode-session = %q, want the client's %q", got, clientSession)
+	want := scopedSessionID(alice.ID, clientSession)
+	for range 2 {
+		resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
+			http.Header{"X-Session-Affinity": {clientSession}})
+		if err != nil {
+			t.Fatalf("session post: %v", err)
+		}
+		resp.Body.Close()
+		if got := u.gotHeader("X-Opencode-Session"); got != want {
+			t.Fatalf("x-opencode-session = %q, want the derived %q", got, want)
+		}
 	}
 
-	// A client that already sends x-opencode-session keeps that value too.
+	// The OpenCode header wins over the others, so a per-request
+	// x-client-request-id cannot break the conversation's affinity.
 	const openCodeSession = "opencode-client-session"
-	resp4, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`,
-		http.Header{"X-Opencode-Session": {openCodeSession}})
+	resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
+		http.Header{
+			"X-Opencode-Session":  {openCodeSession},
+			"X-Session-Affinity":  {"other-session"},
+			"X-Client-Request-Id": {"per-request"},
+		})
 	if err != nil {
 		t.Fatalf("opencode session post: %v", err)
 	}
-	resp4.Body.Close()
-	if got := u.gotHeader("X-Opencode-Session"); got != openCodeSession {
-		t.Fatalf("x-opencode-session = %q, want the client's %q", got, openCodeSession)
+	resp.Body.Close()
+	if got, want := u.gotHeader("X-Opencode-Session"), scopedSessionID(alice.ID, openCodeSession); got != want {
+		t.Fatalf("x-opencode-session = %q, want the derived OpenCode id %q", got, want)
 	}
 
-	// A plain provider must not receive the header.
-	resp5, err := f.post(t, "/v1/chat/completions", `{"model":"plain/m","messages":[]}`)
+	// A plain provider must not receive the header, and a per-request
+	// x-client-request-id is never forwarded.
+	resp2, err := f.postHeader(t, "/v1/chat/completions", `{"model":"plain/m","messages":[]}`, f.key,
+		http.Header{
+			"X-Opencode-Session":  {openCodeSession},
+			"X-Client-Request-Id": {"per-request"},
+		})
 	if err != nil {
 		t.Fatalf("last post: %v", err)
 	}
-	resp5.Body.Close()
+	resp2.Body.Close()
 	if got := u.gotHeader("X-Opencode-Session"); got != "" {
 		t.Fatalf("plain provider received x-opencode-session = %q", got)
 	}
+	if got := u.gotHeader("X-Client-Request-Id"); got != "" {
+		t.Fatalf("x-client-request-id forwarded: %q", got)
+	}
 }
 
-// TestSessionHeadersForwarded covers upstream cache affinity: the conversation
-// id a client sends reaches the provider under the name the client used, the
-// client's id beats a stored static header, and nothing else crosses.
+// TestSessionHeadersForwarded covers upstream cache affinity: each conversation
+// header reaches the provider under a per-user derived id, that id stays stable
+// for the conversation, users cannot collide, a stored header wins, and nothing
+// else crosses.
 func TestSessionHeadersForwarded(t *testing.T) {
 	f := newFixture(t)
 	u := newUpstream(t, http.StatusOK, upstreamOK)
@@ -496,47 +511,102 @@ func TestSessionHeadersForwarded(t *testing.T) {
 	if err := f.db.SetModelExtraHeaders(stored.ID, map[string]string{"x-session-affinity": "stored"}); err != nil {
 		t.Fatalf("SetModelExtraHeaders: %v", err)
 	}
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
 
 	for name, value := range map[string]string{
-		"X-Session-Affinity":  "sess-affinity",
-		"X-Session-Id":        "sess-id",
-		"Session-Id":          "sess-dash",
-		"Session_id":          "sess-underscore",
-		"X-Client-Request-Id": "sess-client-request",
+		"X-Session-Affinity": "sess-affinity",
+		"X-Session-Id":       "sess-id",
+		"Session-Id":         "sess-dash",
+		"Session_id":         "sess-underscore",
 	} {
-		resp, err := f.postHeader(t, "/v1/chat/completions", completionBody, http.Header{name: {value}})
+		resp, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key, http.Header{name: {value}})
 		if err != nil {
 			t.Fatalf("%s: post: %v", name, err)
 		}
 		resp.Body.Close()
-		if got := u.gotHeader(name); got != value {
-			t.Fatalf("%s = %q, want %q", name, got, value)
+		if got, want := u.gotHeader(name), scopedSessionID(alice.ID, value); got != want {
+			t.Fatalf("%s = %q, want the derived %q", name, got, want)
 		}
 	}
 
-	resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"up/stored","messages":[]}`,
+	// One conversation keeps its upstream id across requests.
+	const clientSession = "conversation-1"
+	first := ""
+	for range 2 {
+		resp, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key,
+			http.Header{"X-Session-Affinity": {clientSession}})
+		if err != nil {
+			t.Fatalf("same conversation post: %v", err)
+		}
+		resp.Body.Close()
+		got := u.gotHeader("X-Session-Affinity")
+		if first == "" {
+			first = got
+		} else if got != first {
+			t.Fatalf("same conversation got %q then %q", first, got)
+		}
+	}
+
+	// Another user who picks the same client id gets a different upstream id.
+	bob, err := f.db.CreateUser("bob", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, bobKey, err := f.db.CreateAPIKey(bob.ID, "bob")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	resp, err := f.postHeader(t, "/v1/chat/completions", completionBody, bobKey,
+		http.Header{"X-Session-Affinity": {clientSession}})
+	if err != nil {
+		t.Fatalf("bob post: %v", err)
+	}
+	resp.Body.Close()
+	if got, want := u.gotHeader("X-Session-Affinity"), scopedSessionID(bob.ID, clientSession); got != want {
+		t.Fatalf("bob's derived id = %q, want %q", got, want)
+	}
+	if got := u.gotHeader("X-Session-Affinity"); got == first {
+		t.Fatal("two users shared one derived session id")
+	}
+
+	// A stored header pins its value; the client cannot replace it.
+	resp2, err := f.postHeader(t, "/v1/chat/completions", `{"model":"up/stored","messages":[]}`, f.key,
 		http.Header{"X-Session-Affinity": {"client-session"}})
 	if err != nil {
 		t.Fatalf("stored header post: %v", err)
 	}
-	resp.Body.Close()
-	if got := u.gotHeader("X-Session-Affinity"); got != "client-session" {
-		t.Fatalf("x-session-affinity = %q, want the client's value to win over the stored one", got)
+	resp2.Body.Close()
+	if got := u.gotHeader("X-Session-Affinity"); got != "stored" {
+		t.Fatalf("x-session-affinity = %q, want the stored value to win", got)
 	}
 
-	// No session header means none on the wire, and a client's cookie or key
-	// must never be forwarded.
-	resp2, err := f.postHeader(t, "/v1/chat/completions", completionBody,
-		http.Header{"Cookie": {"session=leak"}, "X-Api-Key": {"leak"}})
+	// x-client-request-id names no conversation and never crosses, and a request
+	// with no session header sends none.
+	resp3, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key,
+		http.Header{"X-Client-Request-Id": {"per-request"}})
 	if err != nil {
-		t.Fatalf("plain post: %v", err)
+		t.Fatalf("per-request post: %v", err)
 	}
-	resp2.Body.Close()
+	resp3.Body.Close()
+	if got := u.gotHeader("X-Client-Request-Id"); got != "" {
+		t.Fatalf("x-client-request-id forwarded: %q", got)
+	}
 	for _, name := range sessionHeaders {
 		if got := u.gotHeader(name); got != "" {
 			t.Fatalf("%s = %q sent without a client value", name, got)
 		}
 	}
+
+	// A client's cookie or key must never be forwarded.
+	resp4, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key,
+		http.Header{"Cookie": {"session=leak"}, "X-Api-Key": {"leak"}})
+	if err != nil {
+		t.Fatalf("plain post: %v", err)
+	}
+	resp4.Body.Close()
 	if got := u.gotHeader("Cookie"); got != "" {
 		t.Fatalf("cookie forwarded: %q", got)
 	}

@@ -3,12 +3,14 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"uuid"
@@ -78,7 +80,7 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, respBody, err := p.forward(r.Context(), model, provider, upstreamBody, r.Header)
+	status, respBody, err := p.forward(r.Context(), model, provider, upstreamBody, r.Header, key.UserID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "upstream request failed", "server_error", "")
 		p.audit(key, model, usage{}, nil, start, http.StatusBadGateway, err.Error())
@@ -188,11 +190,11 @@ func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.P
 }
 
 // forward performs a non-streaming upstream request and returns status and body.
-func (p *Proxy) forward(ctx context.Context, model storage.Model, provider storage.Provider, body []byte, in http.Header) (int, []byte, error) {
+func (p *Proxy) forward(ctx context.Context, model storage.Model, provider storage.Provider, body []byte, in http.Header, userID int64) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, upstreamTimeout)
 	defer cancel()
 
-	resp, err := p.openUpstream(ctx, model, provider, body, in)
+	resp, err := p.openUpstream(ctx, model, provider, body, in, userID)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -206,30 +208,48 @@ func (p *Proxy) forward(ctx context.Context, model storage.Model, provider stora
 }
 
 // sessionHeaders are the request headers with which clients name a
-// conversation for upstream cache affinity. Goro forwards them so a provider
-// can route one conversation's requests to the same replica.
+// conversation for upstream cache affinity. Goro forwards them, with the client
+// id replaced by [scopedSessionID], so a provider can route one conversation's
+// requests to the same replica. x-client-request-id is left out on purpose:
+// many clients and SDKs mint one per request, so it names no conversation.
 var sessionHeaders = []string{
 	"x-session-affinity",
 	"x-session-id",
 	"session-id",
 	"session_id",
-	"x-client-request-id",
 }
 
-// sessionID returns the conversation id the client named, whichever affinity
-// header it used, or "" when it named none.
-func sessionID(in http.Header) string {
+// clientSessionID returns the conversation id the client named, preferring the
+// OpenCode header so a client that sends both gets its OpenCode session, or ""
+// when it named none.
+func clientSessionID(in http.Header) string {
+	if v := in.Get("x-opencode-session"); v != "" {
+		return v
+	}
 	for _, name := range sessionHeaders {
 		if v := in.Get(name); v != "" {
 			return v
 		}
 	}
-	return in.Get("x-opencode-session")
+	return ""
+}
+
+// scopedSessionID derives the id Goro sends upstream from the authenticated
+// user and the client's id. Mixing in the user id keeps two users who pick the
+// same value off each other's provider-side session; the result is UUID-shaped
+// because an OpenCode provider may expect that format.
+func scopedSessionID(userID int64, clientID string) string {
+	sum := sha256.Sum256([]byte(strconv.FormatInt(userID, 10) + "\x00" + clientID))
+	var id uuid.UUID
+	copy(id[:], sum[:16])
+	id[6] = id[6]&0x0f | 0x80 // RFC 9562 version 8: name-derived, algorithm defined here
+	id[8] = id[8]&0x3f | 0x80 // RFC 9562 variant
+	return id.String()
 }
 
 // openUpstream sends the request and returns the open response for the caller
 // to read or stream.
-func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider storage.Provider, body []byte, in http.Header) (*http.Response, error) {
+func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider storage.Provider, body []byte, in http.Header, userID int64) (*http.Response, error) {
 	apiKey, err := p.cipher.Open(provider.APIKeyEnc)
 	if err != nil {
 		return nil, err
@@ -239,7 +259,14 @@ func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider 
 	if err != nil {
 		return nil, err
 	}
-	// Extra headers go first so a stored name cannot override the content type
+	// The client's session headers go first, so a stored extra header can pin a
+	// provider-issued value instead of the client's.
+	for _, name := range sessionHeaders {
+		if v := in.Get(name); v != "" {
+			req.Header.Set(name, scopedSessionID(userID, v))
+		}
+	}
+	// Extra headers go next so a stored name cannot override the content type
 	// or the key. The model's headers go after the provider's, so a model can
 	// narrow a provider-wide header.
 	for name, value := range provider.ExtraHeaders {
@@ -248,23 +275,17 @@ func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider 
 	for name, value := range model.ExtraHeaders {
 		req.Header.Set(name, value)
 	}
-	// The client's session id wins over a stored header: a fixed affinity value
-	// would pin every conversation to one replica.
-	for _, name := range sessionHeaders {
-		if v := in.Get(name); v != "" {
-			req.Header.Set(name, v)
-		}
-	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+string(apiKey))
 	if provider.OpenCodeSession {
 		// OpenCode expects a session id per conversation. The client's id keeps
 		// one conversation together; a client that sends none gets its own.
-		id := sessionID(in)
+		id := clientSessionID(in)
 		if id == "" {
-			id = uuid.New().String()
+			req.Header.Set("x-opencode-session", uuid.New().String())
+		} else {
+			req.Header.Set("x-opencode-session", scopedSessionID(userID, id))
 		}
-		req.Header.Set("x-opencode-session", id)
 	}
 
 	return p.client.Do(req)
