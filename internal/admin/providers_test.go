@@ -84,13 +84,13 @@ func devServer(t *testing.T) *httptest.Server {
 // loaded synchronously so the picker never races its background refresh.
 func setupProviders(t *testing.T, f *fixture, upstream *httptest.Server) (*http.Cookie, string) {
 	t.Helper()
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	f.admin.openRouterBase = upstream.URL
 	f.admin.dev = catalog.NewDevSource(upstream.URL + "/api.json")
 	if err := f.admin.dev.Refresh(t.Context()); err != nil {
 		t.Fatalf("load the fake models.dev snapshot: %v", err)
 	}
-	session := f.login(t, "admin", "pw")
+	session := f.login(t, "admin", "pw-long-enough")
 	return session, f.csrfFromGET(t, "/admin/providers", session)
 }
 
@@ -632,7 +632,7 @@ func TestToggleAndDeleteModel(t *testing.T) {
 func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
@@ -647,8 +647,8 @@ func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 		t.Fatalf("CreateModel: %v", err)
 	}
 
-	f.addUser(t, "bob", "pw", "user")
-	bobSession := f.login(t, "bob", "pw")
+	f.addUser(t, "bob", "pw-long-enough", "user")
+	bobSession := f.login(t, "bob", "pw-long-enough")
 	bobToken := f.csrfFromGET(t, "/", bobSession)
 
 	gets := []string{

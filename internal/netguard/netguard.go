@@ -33,6 +33,11 @@ var specialRanges = []netip.Prefix{
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("2001:db8::/32"),
+	// IPv6 forms that embed an IPv4 destination: 6to4 and NAT64 can carry
+	// a private IPv4 address inside an otherwise global-looking IPv6 one.
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
 }
 
 // lookupIPAddr is net.DefaultResolver.LookupIPAddr, a var so tests can fake

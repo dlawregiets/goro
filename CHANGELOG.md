@@ -26,6 +26,10 @@ Sections marked as generated were built from commit subjects, not release prose.
   unless `GORO_ALLOW_PRIVATE_PROVIDERS=1`, responses carry security headers,
   the session cookie uses the `__Host-` prefix in secure mode, a repeated-
   byte master key is refused, and `/static/` no longer lists its directory.
+  Upstream and catalog requests also ignore `HTTP_PROXY`/`HTTPS_PROXY`: a
+  deployment that must egress through a proxy can no longer use the
+  environment variables for provider traffic, so sealed keys never transit
+  an env-configured proxy by accident.
 
 - Hovering, clicking or focusing a bar in the tokens-per-hour/day graph now
   swaps the legend under the graph from the window totals to that bar's own

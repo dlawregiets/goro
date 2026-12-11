@@ -160,12 +160,11 @@ func (a *Admin) revokeUserKey(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusNotFound, r, "Unknown key.")
 		return
 	}
-	keys, err := a.db.ListAPIKeys(userID)
+	owns, err := a.ownsKey(userID, keyID)
 	if err != nil {
 		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot revoke the key.")
 		return
 	}
-	owns := slices.ContainsFunc(keys, func(k storage.APIKey) bool { return k.ID == keyID })
 	if !owns {
 		a.renderUsers(w, http.StatusNotFound, r, "Unknown key.")
 		return

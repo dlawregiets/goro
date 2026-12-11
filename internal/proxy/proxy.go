@@ -145,13 +145,18 @@ func (p *Proxy) auth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "missing API key", "invalid_request_error", "invalid_api_key")
 			return
 		}
+		// The lookup runs before the throttle check on purpose: a valid key
+		// must never be turned away because someone else (or, behind a
+		// loopback TLS proxy, literally anyone) burned this IP's invalid-key
+		// allowance. Only invalid keys are throttled, and only once the
+		// allowance is exhausted do they get 429 instead of 401.
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if p.authBlocked(ip) {
-			writeError(w, http.StatusTooManyRequests, "too many invalid API key attempts", "rate_limit_error", "rate_limit_exceeded")
-			return
-		}
 		key, err := p.db.LookupAPIKey(token)
 		if errors.Is(err, storage.ErrNotFound) {
+			if p.authBlocked(ip) {
+				writeError(w, http.StatusTooManyRequests, "too many invalid API key attempts", "rate_limit_error", "rate_limit_exceeded")
+				return
+			}
 			p.recordAuthFail(ip)
 			writeError(w, http.StatusUnauthorized, "invalid API key", "invalid_request_error", "invalid_api_key")
 			return

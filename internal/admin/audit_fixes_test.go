@@ -26,8 +26,8 @@ func captureLog(t *testing.T) *bytes.Buffer {
 // plain HTTP behind a TLS-terminating proxy. The cookie must still be Secure.
 func TestSessionCookieSecureByDefault(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
 	if !session.Secure {
 		t.Fatal("session cookie lacks Secure; behind a TLS proxy it would travel over plain HTTP")
 	}
@@ -91,25 +91,36 @@ func TestLoginGuardDelaysAndResets(t *testing.T) {
 	}
 }
 
-// TestLoginSlowsAfterFailure drives the guard through the real handler: one
-// wrong password must make the next attempt from that IP wait.
+// TestLoginSlowsAfterFailure drives the guard through the real handler:
+// failures slow down subsequent *failures*, while a correct password is
+// never delayed by an attacker's failures (the delay is paid after a failed
+// comparison, not before it).
 func TestLoginSlowsAfterFailure(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 
-	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"wrong"}})
-	if err != nil {
-		t.Fatalf("login: %v", err)
+	wrong := func() {
+		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"wrong"}})
+		if err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong password status = %d, want 401", resp.StatusCode)
+		}
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("wrong password status = %d, want 401", resp.StatusCode)
-	}
+	wrong()
 
 	start := time.Now()
-	f.login(t, "admin", "admin-pw")
+	wrong()
 	if elapsed := time.Since(start); elapsed < time.Second {
-		t.Fatalf("attempt after a failure took %v, want at least 1s", elapsed)
+		t.Fatalf("second failure took %v, want at least 1s of throttle", elapsed)
+	}
+
+	start = time.Now()
+	f.login(t, "admin", "admin-password-1")
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("correct password took %v despite the failures, want no lockout delay", elapsed)
 	}
 }
 

@@ -44,7 +44,7 @@
               data-confirm="They must change it at next sign-in."
               data-confirm-ok="reset">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <input name="password" type="password" placeholder="new password" minlength="8" size="14" required>
+          <input name="password" type="password" placeholder="new password" minlength="12" size="14" required>
           <button class="secondary" type="submit">Reset</button>
         </form>
         {{if ne .Username $.User.Username}}

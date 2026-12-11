@@ -422,3 +422,34 @@ func TestAuthFailGuardIsBounded(t *testing.T) {
 		t.Fatalf("authFails grew to %d entries, want <= %d", n, authFailMaxKeys)
 	}
 }
+
+// TestAuthThrottleDoesNotBlockValidKey pins the ordering: once an IP has
+// burned its invalid-key allowance, bogus keys get 429 but a valid key from
+// the same IP still works (a shared/NAT/proxied source address must not let
+// an attacker disable the API for everyone else).
+func TestAuthThrottleDoesNotBlockValidKey(t *testing.T) {
+	f := newFixture(t)
+	for range authFailLimit {
+		resp, err := f.get(t, "/v1/models", "goro-bogus")
+		if err != nil {
+			t.Fatalf("bogus key request: %v", err)
+		}
+		resp.Body.Close()
+	}
+	resp, err := f.get(t, "/v1/models", "goro-bogus")
+	if err != nil {
+		t.Fatalf("bogus key request at limit: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("bogus key at limit: status = %d, want 429", resp.StatusCode)
+	}
+	resp, err = f.get(t, "/v1/models", f.key)
+	if err != nil {
+		t.Fatalf("valid key request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid key from throttled IP: status = %d, want 200", resp.StatusCode)
+	}
+}

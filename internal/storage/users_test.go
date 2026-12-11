@@ -324,3 +324,47 @@ func TestLoginFailuresRecordAndClear(t *testing.T) {
 		t.Fatalf("cleared counter = %d, %v; want 0", n, err)
 	}
 }
+
+// TestLoginFailureDecayRestartsStaleCounts covers the decay: a failure that
+// arrives long after the previous one starts the count at 1 again instead of
+// incrementing a stale streak.
+func TestLoginFailureDecayRestartsStaleCounts(t *testing.T) {
+	db := newTestDB(t)
+	for range 5 {
+		if err := db.RecordLoginFailure("alice"); err != nil {
+			t.Fatalf("RecordLoginFailure: %v", err)
+		}
+	}
+	stale := formatTime(time.Now().UTC().Add(-time.Hour))
+	if _, err := db.sql.Exec(`UPDATE login_attempts SET last_at = ?`, stale); err != nil {
+		t.Fatalf("backdate failures: %v", err)
+	}
+	if err := db.RecordLoginFailure("alice"); err != nil {
+		t.Fatalf("RecordLoginFailure after decay: %v", err)
+	}
+	if n, _, err := db.LoginFailures("alice"); err != nil || n != 1 {
+		t.Fatalf("decayed counter = %d, %v; want 1", n, err)
+	}
+}
+
+// TestLoginAttemptsAreCapped covers the row bound: spraying unique usernames
+// cannot grow the table past loginAttemptsMaxRows.
+func TestLoginAttemptsAreCapped(t *testing.T) {
+	db := newTestDB(t)
+	now := formatTime(time.Now().UTC())
+	for i := range loginAttemptsMaxRows + 5 {
+		if _, err := db.sql.Exec(`INSERT INTO login_attempts (username, fails, last_at) VALUES ('spray-' || ?, 1, ?)`, i, now); err != nil {
+			t.Fatalf("seed login_attempts %d: %v", i, err)
+		}
+	}
+	if err := db.RecordLoginFailure("alice"); err != nil {
+		t.Fatalf("RecordLoginFailure: %v", err)
+	}
+	var n int
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM login_attempts`).Scan(&n); err != nil {
+		t.Fatalf("count login_attempts: %v", err)
+	}
+	if n != loginAttemptsMaxRows {
+		t.Fatalf("login_attempts rows = %d, want cap %d", n, loginAttemptsMaxRows)
+	}
+}

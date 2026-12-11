@@ -202,9 +202,9 @@ func TestBootstrapAdmin(t *testing.T) {
 
 func TestLoginSuccess(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
-	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"pw"}})
+	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"pw-long-enough"}})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -239,11 +239,11 @@ func TestLoginSuccess(t *testing.T) {
 
 func TestLoginFailure(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
 	for name, form := range map[string]url.Values{
 		"wrong password": {"username": {"admin"}, "password": {"nope"}},
-		"unknown user":   {"username": {"ghost"}, "password": {"pw"}},
+		"unknown user":   {"username": {"ghost"}, "password": {"pw-long-enough"}},
 	} {
 		f.admin.guard = loginGuard{} // throttling has its own test; skip the sleeps here
 		resp, err := f.client().PostForm(f.srv.URL+"/login", form)
@@ -266,8 +266,8 @@ func TestLoginFailure(t *testing.T) {
 
 func TestCSRFRequired(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	session := f.login(t, "admin", "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	session := f.login(t, "admin", "pw-long-enough")
 
 	// POST without a token is rejected.
 	resp := f.post(t, "/logout", nil, session)
@@ -277,7 +277,7 @@ func TestCSRFRequired(t *testing.T) {
 	}
 
 	// A token minted for another session is rejected too.
-	other := f.login(t, "admin", "pw")
+	other := f.login(t, "admin", "pw-long-enough")
 	otherToken := f.csrfFromGET(t, "/", other)
 
 	resp2 := f.post(t, "/logout", url.Values{"csrf_token": {otherToken}}, session)
@@ -289,8 +289,8 @@ func TestCSRFRequired(t *testing.T) {
 
 func TestLogoutDeletesSession(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	session := f.login(t, "admin", "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	session := f.login(t, "admin", "pw-long-enough")
 	token := f.csrfFromGET(t, "/", session)
 
 	resp := f.post(t, "/logout", url.Values{"csrf_token": {token}}, session)
@@ -491,9 +491,9 @@ func TestBootstrapAdminNeverInventsASecondAdmin(t *testing.T) {
 // restart while the server-side session is still valid.
 func TestSessionCookieOutlivesTheBrowser(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 
-	session := f.login(t, "admin", "admin-pw")
+	session := f.login(t, "admin", "admin-password-1")
 	want := int(storage.SessionLifetime / time.Second)
 	if session.MaxAge != want {
 		t.Fatalf("session cookie MaxAge = %d, want %d (a zero MaxAge is a session cookie)", session.MaxAge, want)
@@ -536,8 +536,8 @@ func TestStaleSessionCookieIsCleared(t *testing.T) {
 // process that minted it.
 func TestCSRFTokenSurvivesRestart(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
 	token := f.csrfFromGET(t, "/keys", session)
 
 	// A second Admin over the same database stands in for a restart: fresh
@@ -565,7 +565,7 @@ func TestCSRFTokenSurvivesRestart(t *testing.T) {
 // is what dominates a real login.
 func TestLoginHidesUnknownUsernames(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 
 	measure := func(username string) time.Duration {
 		f.admin.guard = loginGuard{} // compare bcrypt cost, not the brute-force delay
@@ -592,7 +592,7 @@ func TestLoginHidesUnknownUsernames(t *testing.T) {
 // proxy: one account's failures must not throttle another account's login.
 func TestLoginThrottleIsPerAccount(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	f.addUser(t, "bob", "bob-pw", "user")
 
 	// Burn three failures as alice from the test client's address.
@@ -652,9 +652,9 @@ func TestLoginGuardCountsInFlight(t *testing.T) {
 // the attacker's account. A mismatched Origin must be refused.
 func TestLoginRejectsCrossSitePOST(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
-	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+	form := url.Values{"username": {"admin"}, "password": {"pw-long-enough"}}
 
 	forged, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
 	if err != nil {
@@ -706,9 +706,9 @@ func TestLoginRejectsCrossSitePOST(t *testing.T) {
 // form cannot set, so such a login is same-origin, not forged.
 func TestLoginAcceptsProxiedPOST(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
-	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+	form := url.Values{"username": {"admin"}, "password": {"pw-long-enough"}}
 	proxied := func(origin, forwardedHost string) *http.Response {
 		req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
 		if err != nil {
@@ -750,7 +750,7 @@ func TestLoginAcceptsProxiedPOST(t *testing.T) {
 // stolen old password timed into a change mints a session that outlives it.
 func TestStaleAuthSessionIsRevoked(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
 	admin, err := f.db.UserByUsername("admin")
 	if err != nil {
@@ -835,10 +835,10 @@ func TestUnknownPathIs404(t *testing.T) {
 // crossSiteLogin must fail here.
 func TestLoginRejectsForgedForwardedHostByDefault(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	f.admin.trustForwardedHost = false
 
-	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+	form := url.Values{"username": {"admin"}, "password": {"pw-long-enough"}}
 	req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
 	if err != nil {
 		t.Fatalf("new request: %v", err)
@@ -856,10 +856,10 @@ func TestLoginRejectsForgedForwardedHostByDefault(t *testing.T) {
 	}
 }
 
-// TestAccountLoginDelayCapsAtThirtySeconds pins the persistent backoff
+// TestAccountLoginDelayCapsAtEightSeconds pins the persistent backoff
 // schedule, including the range where a naive 1<<(n-6) * time.Second
 // overflows int64 and the delay would vanish (n >= 40).
-func TestAccountLoginDelayCapsAtThirtySeconds(t *testing.T) {
+func TestAccountLoginDelayCapsAtEightSeconds(t *testing.T) {
 	f := newFixture(t)
 	recorded := 0
 	recordUntil := func(target int) {
@@ -876,10 +876,10 @@ func TestAccountLoginDelayCapsAtThirtySeconds(t *testing.T) {
 	}{
 		{5, 0},
 		{6, time.Second},
-		{10, 16 * time.Second},
-		{11, 30 * time.Second},
-		{40, 30 * time.Second},
-		{200, 30 * time.Second},
+		{8, 4 * time.Second},
+		{9, 8 * time.Second},
+		{40, 8 * time.Second},
+		{200, 8 * time.Second},
 	}
 	for _, tc := range cases {
 		recordUntil(tc.failures)

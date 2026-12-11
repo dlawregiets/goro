@@ -288,11 +288,22 @@ func (db *DB) LoginFailures(username string) (int, time.Time, error) {
 	return fails, last, err
 }
 
+// loginAttemptsMaxRows caps the table: a spray of unique usernames must not
+// grow it without bound inside the 30-day prune window either. Oldest rows
+// (by last_at, served by the index) are dropped past the cap.
+const loginAttemptsMaxRows = 10000
+
+// loginFailureDecay is how long a failure count survives without a new
+// failure: older than this, the next failure restarts the count at 1 instead
+// of incrementing a stale one.
+const loginFailureDecay = 15 * time.Minute
+
 // RecordLoginFailure counts one more consecutive failure for a username.
 // Rows nobody has failed against in 30 days are pruned first (idx on last_at
-// keeps that an index range delete, not a scan) so sprayed random usernames
-// cannot grow the table without bound; bcrypt cost on every guess bounds
-// how fast distinct digests can accumulate inside the window.
+// keeps that an index range delete, not a scan), and the table is capped at
+// loginAttemptsMaxRows rows oldest-first, so sprayed random usernames can
+// neither bloat the table nor keep a stale count alive: a failure arriving
+// after loginFailureDecay restarts the count at 1.
 func (db *DB) RecordLoginFailure(username string) error {
 	now := time.Now().UTC()
 	if _, err := db.sql.Exec(`DELETE FROM login_attempts WHERE last_at < ?`, formatTime(now.Add(-30*24*time.Hour))); err != nil {
@@ -300,8 +311,17 @@ func (db *DB) RecordLoginFailure(username string) error {
 	}
 	_, err := db.sql.Exec(
 		`INSERT INTO login_attempts (username, fails, last_at) VALUES (?, 1, ?)
-		 ON CONFLICT(username) DO UPDATE SET fails = fails + 1, last_at = excluded.last_at`,
-		loginAttemptKey(username), formatTime(now))
+		 ON CONFLICT(username) DO UPDATE SET
+		   fails = CASE WHEN login_attempts.last_at < ? THEN 1 ELSE login_attempts.fails + 1 END,
+		   last_at = excluded.last_at`,
+		loginAttemptKey(username), formatTime(now), formatTime(now.Add(-loginFailureDecay)))
+	if err != nil {
+		return err
+	}
+	_, err = db.sql.Exec(fmt.Sprintf(
+		`DELETE FROM login_attempts WHERE username IN
+		 (SELECT username FROM login_attempts ORDER BY last_at ASC LIMIT -1 OFFSET %d)`,
+		loginAttemptsMaxRows))
 	return err
 }
 

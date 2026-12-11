@@ -223,7 +223,7 @@ func TestEndToEnd(t *testing.T) {
 		dbPath:    filepath.Join(t.TempDir(), "goro.db"),
 		listen:    ":0",
 		certDir:   t.TempDir(),
-		adminPW:   "admin-pw",
+		adminPW:   "admin-password-1",
 		// Dead port: this test drives the whole app, so the pages it visits
 		// must not download the real 6.6 MB snapshot.
 		modelsDevURL: "http://127.0.0.1:1/api.json",
@@ -242,7 +242,7 @@ func TestEndToEnd(t *testing.T) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	// Log in as admin.
-	resp, err := client.PostForm(srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"admin-pw"}})
+	resp, err := client.PostForm(srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"admin-password-1"}})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestEndToEnd(t *testing.T) {
 	// is reachable.
 	token := csrfFrom("/account")
 	resp = post("/account/password", url.Values{
-		"csrf_token": {token}, "current": {"admin-pw"},
+		"csrf_token": {token}, "current": {"admin-password-1"},
 		"new": {"admin-own-password"}, "confirm": {"admin-own-password"},
 	})
 	resp.Body.Close()
@@ -647,7 +647,7 @@ func TestLoopbackIssuesSecureCookies(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config{
 		masterKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		adminPW:      "loopback-pw",
+		adminPW:      "loopback-password",
 		dbPath:       filepath.Join(dir, "loopback.db"),
 		listen:       "127.0.0.1:0",
 		httpLoopback: true,
@@ -659,7 +659,7 @@ func TestLoopbackIssuesSecureCookies(t *testing.T) {
 	defer app.db.Close()
 
 	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(
-		url.Values{"username": {"admin"}, "password": {"loopback-pw"}}.Encode()))
+		url.Values{"username": {"admin"}, "password": {"loopback-password"}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	app.handler().ServeHTTP(rec, req)
@@ -799,7 +799,7 @@ func TestHandlerSurfacePerMode(t *testing.T) {
 			cfg := config{
 				masterKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 				dbPath:       dbPath,
-				adminPW:      "admin-pw",
+				adminPW:      "admin-password-1",
 				modelsDevURL: "http://127.0.0.1:1/api.json",
 			}
 
@@ -848,7 +848,7 @@ func TestAPIModeDoesNotBootstrapAdmin(t *testing.T) {
 	app, err := newApp(config{
 		masterKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		dbPath:       dbPath,
-		adminPW:      "admin-pw",
+		adminPW:      "admin-password-1",
 		modelsDevURL: "http://127.0.0.1:1/api.json",
 		mode:         modeAPI,
 	})

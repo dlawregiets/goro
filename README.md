@@ -265,6 +265,10 @@ restricted key gets `model_not_found` for anything outside the grant, and
   requests record zero tokens.
 - Token counts are per request. Cost is shown only where the provider reports
   pricing, using the price snapshot in effect at request time.
+- Upstream and catalog requests ignore `HTTP_PROXY`/`HTTPS_PROXY` from the
+  environment: sealed provider keys never transit an env-configured proxy,
+  and provider names resolving to private addresses are refused at dial time
+  (see `GORO_ALLOW_PRIVATE_PROVIDERS`).
 
 ## Development
 

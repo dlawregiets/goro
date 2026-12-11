@@ -279,15 +279,18 @@ func (a *Admin) cookieName() string {
 	return hostSessionCookie
 }
 
-// sessionToken extracts the session token from the request cookie. Both names
-// are read so a cookie issued before a mode switch still resolves.
+// sessionToken extracts the session token from the request cookie. Only the
+// name this process issues is read: accepting the bare name in secure mode
+// would let a hostile subdomain toss a Domain-scoped goro_session cookie
+// into a victim's browser and fixate their session, which is exactly what
+// the __Host- prefix exists to prevent. A mode switch (secure to plain-HTTP
+// development or back) therefore signs existing sessions out once.
 func (a *Admin) sessionToken(r *http.Request) string {
-	for _, name := range []string{hostSessionCookie, sessionCookie} {
-		if c, err := r.Cookie(name); err == nil && c.Value != "" {
-			return c.Value
-		}
+	c, err := r.Cookie(a.cookieName())
+	if err != nil {
+		return ""
 	}
-	return ""
+	return c.Value
 }
 
 // requireUser rejects unauthenticated requests and enforces CSRF on mutations.
@@ -295,6 +298,16 @@ func (a *Admin) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := a.sessionToken(r)
 		if token == "" {
+			// A cookie under the *other* mode's name (a pre-upgrade browser,
+			// or a tossed bare cookie in secure mode) is ignored as a
+			// credential above, but still expired here so the browser stops
+			// sending a cookie this process will never read.
+			for _, name := range []string{hostSessionCookie, sessionCookie} {
+				if _, err := r.Cookie(name); err == nil {
+					a.clearSessionCookie(w, r)
+					break
+				}
+			}
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}

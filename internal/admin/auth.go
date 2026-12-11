@@ -84,18 +84,21 @@ func (g *loginGuard) enter(key string) time.Duration {
 	return time.Duration(min(f.n+f.inflight-1, 8)) * time.Second
 }
 
-// accountLoginDelay is the persistent per-account backoff: after five
-// consecutive failures the next attempt waits 1s, doubling to a 30s cap. It
-// counts in the database, so it applies from every source IP and survives
-// restarts — the in-memory per-IP guard alone did neither. The price is that
-// an attacker can keep a victim's sign-in slow by failing against it; a
-// bounded delay beats a locked-out account either way, and a success clears
-// the slate.
+// accountLoginDelay is the persistent per-account backoff schedule: failure
+// number 6 waits 1s, doubling to an 8s cap. It counts in the database, so it
+// applies from every source IP and survives restarts — the in-memory per-IP
+// guard alone did neither. The count decays in RecordLoginFailure when the
+// previous failure is over 15 minutes old, and a success clears it.
+//
+// The delay is slept only after a failed attempt (see login): throttling
+// must slow guessing, never the legitimate user's correct password, which
+// an attacker could otherwise park behind a permanent 30s wait. The 8s cap
+// also keeps failure responses inside typical browser/proxy timeouts.
 func (a *Admin) accountLoginDelay(username string) time.Duration {
 	n, _, err := a.db.LoginFailures(username)
 	if err != nil {
 		// Fail closed-ish: a database hiccup must not silently drop the
-		// throttle, so fall back to a flat delay while it lasts.
+		// throttle, so fall back to the cap while it lasts.
 		log.Printf("goro: read login failures: %v", err)
 		return 8 * time.Second
 	}
@@ -105,8 +108,8 @@ func (a *Admin) accountLoginDelay(username string) time.Duration {
 	// Cap before shifting: 1<<(n-6) * time.Second overflows int64 once
 	// n-6 >= 34 (the product wraps negative and min would keep it, making
 	// the delay vanish exactly when failures pile up).
-	if n >= 11 {
-		return 30 * time.Second
+	if n >= 9 {
+		return 8 * time.Second
 	}
 	return time.Duration(1<<(n-6)) * time.Second
 }
@@ -211,6 +214,16 @@ func (a *Admin) BootstrapAdmin(password string) error {
 		generated = true
 	}
 
+	// The starter password is forced to change at first sign-in, but it is
+	// still a real credential until then (and the env value often lingers in
+	// a .env file), so it meets the same policy as every user-chosen one.
+	// Checked here, only on the create-first-admin path: existing installs
+	// that still export GORO_ADMIN_PASSWORD are unaffected (the len(users)
+	// return above), and loadConfig stays permissive for the same reason.
+	if msg := passwordProblem(password); msg != "" {
+		return errors.New(msg)
+	}
+
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return err
@@ -271,11 +284,10 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	guardKey := ip + "|" + username
+	// Register the attempt (so parallel guesses count inflight) but do not
+	// sleep yet: the delay is paid only by *failed* attempts below, so a
+	// correct password is never slowed by an attacker's failures.
 	delay := a.guard.enter(guardKey)
-	if accountDelay := a.accountLoginDelay(username); accountDelay > delay {
-		delay = accountDelay
-	}
-	time.Sleep(delay)
 
 	user, err := a.db.UserByUsername(username)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
@@ -298,6 +310,12 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	if !found || !passwordMatches || user.Disabled {
 		a.guard.leave(guardKey, false)
 		_ = a.db.RecordLoginFailure(username)
+		// Slow the failure response by the worse of the per-IP and
+		// per-account schedules (the account count includes this failure).
+		if accountDelay := a.accountLoginDelay(username); accountDelay > delay {
+			delay = accountDelay
+		}
+		time.Sleep(delay)
 		log.Printf("goro: login failure user=%q ip=%q", username, ip)
 		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return

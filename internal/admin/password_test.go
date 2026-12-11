@@ -53,10 +53,10 @@ func TestChangeOwnPassword(t *testing.T) {
 
 func TestAdminResetsUserPassword(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	bob := f.addUser(t, "bob", "bob-old-password", "user")
 
-	session := f.login(t, "admin", "pw")
+	session := f.login(t, "admin", "pw-long-enough")
 	token := f.csrfFromGET(t, "/admin/users", session)
 
 	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/password", url.Values{
@@ -153,7 +153,7 @@ func TestResetUserPassword(t *testing.T) {
 // disabled account cannot sign in, so recovering it enables it too.
 func TestResetUserPasswordEnables(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 	bob := f.addUser(t, "bob", "bob-pw", "user")
 	if err := f.db.SetUserDisabled(bob.ID, true); err != nil {
 		t.Fatalf("SetUserDisabled: %v", err)
@@ -173,13 +173,13 @@ func TestResetUserPasswordEnables(t *testing.T) {
 // reset changes a password, while only recovery also lifts a disable.
 func TestAdminResetKeepsDisabledUserDisabled(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 	bob := f.addUser(t, "bob", "bob-pw", "user")
 	if err := f.db.SetUserDisabled(bob.ID, true); err != nil {
 		t.Fatalf("SetUserDisabled: %v", err)
 	}
 
-	session := f.login(t, "admin", "admin-pw")
+	session := f.login(t, "admin", "admin-password-1")
 	token := f.csrfFromGET(t, "/admin/users", session)
 	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/password", url.Values{
 		"csrf_token": {token}, "password": {"bob-temp-password"},

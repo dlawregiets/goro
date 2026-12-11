@@ -28,6 +28,8 @@ func TestBlocked(t *testing.T) {
 		{"198.18.0.1", true},
 		{"203.0.113.1", true},
 		{"240.0.0.1", true},
+		{"2002:0a00:0001::1", true},
+		{"64:ff9b::1", true},
 	}
 	for _, tc := range cases {
 		if got := Blocked(netip.MustParseAddr(tc.ip), false); got != tc.blocked {
