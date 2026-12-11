@@ -37,7 +37,7 @@ func TestSessionCookieSecureByDefault(t *testing.T) {
 // chose GORO_INSECURE_HTTP needs a cookie the browser sends over plain HTTP.
 func TestSessionCookiePlainHTTPMode(t *testing.T) {
 	f := newFixture(t)
-	a := New(f.db, f.admin.cipher, true, "http://127.0.0.1:1/api.json")
+	a := New(f.db, f.admin.cipher, true, "http://127.0.0.1:1/api.json", false, true)
 	rec := httptest.NewRecorder()
 	a.setSessionCookie(rec, httptest.NewRequest(http.MethodPost, "/login", nil), "tok")
 	cookies := rec.Result().Cookies()

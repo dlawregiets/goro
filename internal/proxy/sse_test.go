@@ -837,7 +837,7 @@ func TestStreamExplicitUsageOptOut(t *testing.T) {
 // the connection but never answers: the wait for the first response bytes is
 // bounded even though the stream itself may run long.
 func TestTransportBoundsHeaderWait(t *testing.T) {
-	tr := New(nil, nil).client.Transport.(*http.Transport)
+	tr := New(nil, nil, false).client.Transport.(*http.Transport)
 	if tr.ResponseHeaderTimeout <= 0 {
 		t.Fatal("transport has no ResponseHeaderTimeout: a silent upstream can hold requests forever")
 	}

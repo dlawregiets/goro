@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestDisabledOwnerKeyIsRejected covers the auth check on its own: the account
@@ -111,5 +112,60 @@ func TestAPIKeyLifecycle(t *testing.T) {
 		if keys, err := db.ListAPIKeys(userID); err != nil || len(keys) != 0 {
 			t.Fatalf("ListAPIKeys(%d) after revoke = %v, %v; want none", userID, keys, err)
 		}
+	}
+}
+
+// TestExpiredAPIKeyIsRejected covers the optional key expiry: a key whose
+// time has passed resolves exactly like a revoked one, and the listing
+// carries the expiry for the UI.
+func TestExpiredAPIKeyIsRejected(t *testing.T) {
+	db := newTestDB(t)
+	user, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	past := time.Now().Add(-time.Hour)
+	_, plain, err := db.CreateAPIKeyExpiring(user.ID, "old", &past)
+	if err != nil {
+		t.Fatalf("CreateAPIKeyExpiring: %v", err)
+	}
+	if _, err := db.LookupAPIKey(plain); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired key: err = %v, want ErrNotFound", err)
+	}
+	future := time.Now().Add(time.Hour)
+	_, plain, err = db.CreateAPIKeyExpiring(user.ID, "fresh", &future)
+	if err != nil {
+		t.Fatalf("CreateAPIKeyExpiring: %v", err)
+	}
+	if _, err := db.LookupAPIKey(plain); err != nil {
+		t.Fatalf("live key rejected: %v", err)
+	}
+	keys, err := db.ListAPIKeys(user.ID)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	if len(keys) != 2 || keys[0].ExpiresAt == nil || keys[1].ExpiresAt == nil {
+		t.Fatalf("listing lost expiries: %+v", keys)
+	}
+}
+
+// TestMustChangeOwnerKeyIsRejected pins the forced-change gate on the API
+// path: a key whose owner still has to change a reset password resolves
+// nowhere until they do.
+func TestMustChangeOwnerKeyIsRejected(t *testing.T) {
+	db := newTestDB(t)
+	user, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, plain, err := db.CreateAPIKey(user.ID, "laptop")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	if err := db.SetMustChangePassword(user.ID, true); err != nil {
+		t.Fatalf("SetMustChangePassword: %v", err)
+	}
+	if _, err := db.LookupAPIKey(plain); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("key of must-change owner: err = %v, want ErrNotFound", err)
 	}
 }

@@ -131,7 +131,7 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 
 	a.render(w, http.StatusOK, "audit.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "audit",
 		Data:   data,
 	})
@@ -219,7 +219,7 @@ func (a *Admin) statsPage(w http.ResponseWriter, r *http.Request) {
 
 	a.render(w, http.StatusOK, "stats.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "stats",
 		Data: statsData{
 			dashboardData: dashboardFor(usage, nil, user.Role == "admin", rng.Unit),
@@ -285,7 +285,7 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 
 	a.render(w, http.StatusOK, "dashboard.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "dashboard",
 		Data:   dashboardFor(usage, byModel, user.Role == "admin", "day"),
 	})

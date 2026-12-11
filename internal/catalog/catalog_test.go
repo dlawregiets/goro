@@ -134,3 +134,17 @@ func TestDevSnapshotDoesNotFollowRedirects(t *testing.T) {
 		t.Fatalf("redirect followed: err = %v, target reached = %v", err, reached.Load())
 	}
 }
+
+func TestEscapeModelPath(t *testing.T) {
+	cases := map[string]string{
+		"deepseek/deepseek-chat": "deepseek/deepseek-chat",
+		"a/../b":                 "a/%2E%2E/b",
+		"a/./b":                  "a/%2E/b",
+		"a b/c?d":                "a%20b/c%3Fd",
+	}
+	for in, want := range cases {
+		if got := escapeModelPath(in); got != want {
+			t.Errorf("escapeModelPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

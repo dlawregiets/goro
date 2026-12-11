@@ -166,7 +166,7 @@ func TestResetUserPasswordEnables(t *testing.T) {
 	if err != nil || got.Disabled {
 		t.Fatalf("bob after recovery = %+v, %v; want enabled", got, err)
 	}
-	f.loginAfterChange(t, "bob", "bob-recovered-pw", "bob-own-pw")
+	f.loginAfterChange(t, "bob", "bob-recovered-pw", "bob-own-password")
 }
 
 // TestAdminResetKeepsDisabledUserDisabled keeps the two resets apart: the UI
@@ -182,7 +182,7 @@ func TestAdminResetKeepsDisabledUserDisabled(t *testing.T) {
 	session := f.login(t, "admin", "admin-pw")
 	token := f.csrfFromGET(t, "/admin/users", session)
 	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/password", url.Values{
-		"csrf_token": {token}, "password": {"bob-temp-pw"},
+		"csrf_token": {token}, "password": {"bob-temp-password"},
 	}, session)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
@@ -260,5 +260,26 @@ func TestAdminResetSignsTheUserOut(t *testing.T) {
 
 	if _, err := f.db.SessionUser(bobSession); err == nil {
 		t.Fatal("bob's session survived an admin password reset")
+	}
+}
+
+// TestPasswordProblem pins the shared password rule: length bounds and the
+// common-password denylist.
+func TestPasswordProblem(t *testing.T) {
+	cases := []struct {
+		password string
+		problem  bool
+	}{
+		{"short", true},
+		{"password1234", true},
+		{"Password1234!", true},
+		{strings.Repeat("a", 73), true},
+		{"a-distinct-passphrase", false},
+		{"correct-horse-battery", false},
+	}
+	for _, tc := range cases {
+		if got := passwordProblem(tc.password) != ""; got != tc.problem {
+			t.Errorf("passwordProblem(%q) problem = %v, want %v", tc.password, got, tc.problem)
+		}
 	}
 }

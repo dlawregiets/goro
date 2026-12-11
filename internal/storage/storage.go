@@ -55,6 +55,12 @@ const dsnPragmas = "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma
 // schema. It is safe to call repeatedly on the same file. Only the admin app
 // calls it: this is the one call that provisions storage.
 func Open(path string) (*DB, error) {
+	// Create the file owner-only before SQLite opens it, so the database
+	// (which holds password hashes and sealed keys) is never briefly
+	// world-readable under the process umask.
+	if err := ensurePrivateFile(path); err != nil {
+		return nil, err
+	}
 	conn, err := sql.Open("sqlite", "file:"+path+"?"+dsnPragmas)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -99,6 +105,20 @@ func OpenExisting(path string) (*DB, error) {
 		return nil, err
 	}
 	return &DB{sql: conn}, nil
+}
+
+// ensurePrivateFile creates the database file mode 0600 if it does not exist
+// yet. An existing file keeps its permissions; restrictFiles tightens it
+// after the schema is applied.
+func ensurePrivateFile(path string) error {
+	if path == ":memory:" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	return f.Close()
 }
 
 // restrictFiles keeps the database (and its WAL/SHM siblings) private regardless
@@ -154,6 +174,10 @@ var migrations = []struct {
 		`ALTER TABLE models ADD COLUMN reasoning_effort TEXT`, ""},
 	{"users", "disabled",
 		`ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`, ""},
+	// Schema v10: API keys may expire, and failed sign-ins are counted per
+	// account in the database (login_attempts, created by schema.sql).
+	{"api_keys", "expires_at",
+		`ALTER TABLE api_keys ADD COLUMN expires_at TEXT`, ""},
 }
 
 // currentSchemaVersion is the newest PRAGMA user_version this build writes, and
@@ -162,7 +186,7 @@ var migrations = []struct {
 // rewrite, not only a column in migrations above — must bump this and add the
 // step that carries an existing database along, or an api process will accept a
 // file that is missing what this build expects.
-const currentSchemaVersion = 9
+const currentSchemaVersion = 10
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
 // to be part of the SQL text; it is built once from the constant above.

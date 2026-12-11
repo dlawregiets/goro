@@ -258,3 +258,69 @@ func TestResetPasswordRevokesSessions(t *testing.T) {
 		t.Fatalf("unknown user: err = %v, want ErrNotFound", err)
 	}
 }
+
+// TestResetPasswordRevokesAPIKeys covers the leak a reset exists to close: a
+// key minted before the reset must not keep working after it.
+func TestResetPasswordRevokesAPIKeys(t *testing.T) {
+	db := newTestDB(t)
+	user, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, plain, err := db.CreateAPIKey(user.ID, "laptop")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	if err := db.ResetPassword(user.ID, "newhash", true); err != nil {
+		t.Fatalf("ResetPassword: %v", err)
+	}
+	if _, err := db.LookupAPIKey(plain); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("key after reset: err = %v, want ErrNotFound", err)
+	}
+	if err := db.RecoverPassword(user.ID, "newhash"); err != nil {
+		t.Fatalf("RecoverPassword: %v", err)
+	}
+	keys, err := db.ListAPIKeys(user.ID)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	if len(keys) != 0 {
+		t.Fatalf("recovery left %d live keys, want 0", len(keys))
+	}
+}
+
+// TestCreateUserRejectsCaseVariants pins usernames as unique ignoring case:
+// "Admin" must not be creatable next to "admin".
+func TestCreateUserRejectsCaseVariants(t *testing.T) {
+	db := newTestDB(t)
+	if _, err := db.CreateUser("admin", "hash", "admin"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if _, err := db.CreateUser("Admin", "hash", "user"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("case-variant create: err = %v, want ErrConflict", err)
+	}
+}
+
+// TestLoginFailuresRecordAndClear covers the persistent per-account counter
+// behind the sign-in backoff.
+func TestLoginFailuresRecordAndClear(t *testing.T) {
+	db := newTestDB(t)
+	if n, _, err := db.LoginFailures("alice"); err != nil || n != 0 {
+		t.Fatalf("fresh counter = %d, %v; want 0", n, err)
+	}
+	for range 3 {
+		if err := db.RecordLoginFailure("alice"); err != nil {
+			t.Fatalf("RecordLoginFailure: %v", err)
+		}
+	}
+	n, last, err := db.LoginFailures("alice")
+	if err != nil || n != 3 || last.IsZero() {
+		t.Fatalf("counter = %d at %v, %v; want 3 with a timestamp", n, last, err)
+	}
+	if err := db.ClearLoginFailures("alice"); err != nil {
+		t.Fatalf("ClearLoginFailures: %v", err)
+	}
+	if n, _, err := db.LoginFailures("alice"); err != nil || n != 0 {
+		t.Fatalf("cleared counter = %d, %v; want 0", n, err)
+	}
+}

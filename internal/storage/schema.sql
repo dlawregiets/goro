@@ -66,7 +66,17 @@ CREATE TABLE IF NOT EXISTS api_keys (
 	-- NULL once the key is revoked: its digest is deleted, never kept.
 	key_hash   TEXT UNIQUE,
 	created_at TEXT NOT NULL,
+	-- NULL means the key never expires.
+	expires_at TEXT,
 	revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+	-- Consecutive failed sign-ins per submitted username, persisted so the
+	-- backoff survives restarts and applies from every source IP.
+	username TEXT PRIMARY KEY,
+	fails    INTEGER NOT NULL,
+	last_at  TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS requests (

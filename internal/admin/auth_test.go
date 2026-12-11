@@ -52,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 
 	// Dead port by default: tests must never fetch the real snapshot. The
 	// provider tests point this at their fake upstream.
-	a := New(db, c, false, "http://127.0.0.1:1/api.json")
+	a := New(db, c, false, "http://127.0.0.1:1/api.json", false, true)
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
 	return &fixture{db: db, admin: a, srv: srv}
@@ -66,10 +66,11 @@ func (f *fixture) client() *http.Client {
 	}
 }
 
-// sessionFrom returns the session cookie a response issued, if any.
+// sessionFrom returns the session cookie a response issued, if any. Secure
+// mode names it __Host-goro_session; either name may come back.
 func (f *fixture) sessionFrom(resp *http.Response) *http.Cookie {
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookie || c.Name == hostSessionCookie {
 			return c
 		}
 	}
@@ -110,7 +111,7 @@ func (f *fixture) login(t *testing.T, username, password string) *http.Cookie {
 		t.Fatalf("login status = %d, want 303; body %s", resp.StatusCode, body)
 	}
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookie || c.Name == hostSessionCookie {
 			return c
 		}
 	}
@@ -217,7 +218,7 @@ func TestLoginSuccess(t *testing.T) {
 
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookie || c.Name == hostSessionCookie {
 			session = c
 		}
 	}
@@ -396,7 +397,7 @@ func TestBootstrapAdminRequiresPasswordChange(t *testing.T) {
 
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookie || c.Name == hostSessionCookie {
 			session = c
 		}
 	}
@@ -541,7 +542,7 @@ func TestCSRFTokenSurvivesRestart(t *testing.T) {
 
 	// A second Admin over the same database stands in for a restart: fresh
 	// in-memory state, same sessions.
-	restarted := New(f.db, f.admin.cipher, false, "http://127.0.0.1:1/api.json")
+	restarted := New(f.db, f.admin.cipher, false, "http://127.0.0.1:1/api.json", false, true)
 	req := httptest.NewRequest(http.MethodPost, "/keys", strings.NewReader(url.Values{
 		"csrf_token": {token}, "name": {"from-an-old-form"},
 	}.Encode()))
@@ -789,5 +790,40 @@ func TestStaleAuthSessionIsRevoked(t *testing.T) {
 	}
 	if _, err := f.db.SessionUser(keep); err != nil {
 		t.Fatalf("session wrongly revoked: %v", err)
+	}
+}
+
+// TestStaticDirectoryIsNotListed and TestUnknownPathIs404 pin the two routing
+// tightenings: files are served but their directory is not, and unknown
+// paths are 404 rather than the dashboard catch-all.
+func TestStaticDirectoryIsNotListed(t *testing.T) {
+	f := newFixture(t)
+	resp, err := f.client().Get(f.srv.URL + "/static/")
+	if err != nil {
+		t.Fatalf("GET /static/: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /static/ = %d, want 404", resp.StatusCode)
+	}
+	resp, err = f.client().Get(f.srv.URL + "/static/logo.svg")
+	if err != nil {
+		t.Fatalf("GET /static/logo.svg: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /static/logo.svg = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestUnknownPathIs404(t *testing.T) {
+	f := newFixture(t)
+	resp, err := f.client().Get(f.srv.URL + "/no-such-page")
+	if err != nil {
+		t.Fatalf("GET /no-such-page: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /no-such-page = %d, want 404", resp.StatusCode)
 	}
 }

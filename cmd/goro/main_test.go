@@ -59,7 +59,7 @@ func TestMainRefusesBadMasterKey(t *testing.T) {
 }
 
 func TestLoadConfigDefaults(t *testing.T) {
-	key := strings.Repeat("ab", 32)
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	cfg, err := loadConfig(func(k string) string {
 		if k == "GORO_MASTER_KEY" {
 			return key
@@ -87,7 +87,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 }
 
 func TestLoadConfigLoopback(t *testing.T) {
-	key := strings.Repeat("ab", 32)
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	cfg, err := loadConfig(func(k string) string {
 		switch k {
 		case "GORO_MASTER_KEY":
@@ -219,7 +219,7 @@ func TestEndToEnd(t *testing.T) {
 	defer upstream.Close()
 
 	app, err := newApp(config{
-		masterKey: strings.Repeat("ab", 32),
+		masterKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		dbPath:    filepath.Join(t.TempDir(), "goro.db"),
 		listen:    ":0",
 		certDir:   t.TempDir(),
@@ -255,7 +255,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == "goro_session" {
+		if c.Name == "goro_session" || c.Name == "__Host-goro_session" {
 			session = c
 		}
 	}
@@ -305,7 +305,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	// The change rotates the session cookie; do uses the latest one.
 	for _, c := range resp.Cookies() {
-		if c.Name == "goro_session" {
+		if c.Name == "goro_session" || c.Name == "__Host-goro_session" {
 			session = c
 		}
 	}
@@ -406,7 +406,7 @@ func TestEndToEnd(t *testing.T) {
 }
 
 func TestInsecureHTTPFlag(t *testing.T) {
-	key := strings.Repeat("ab", 32)
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 	// Without the flag, a non-loopback listen stays on TLS.
 	cfg, err := loadConfig(func(k string) string {
@@ -467,7 +467,7 @@ func TestInsecureHTTPFlag(t *testing.T) {
 }
 
 func TestAdminPasswordIsTrimmed(t *testing.T) {
-	key := strings.Repeat("ab", 32)
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	cfg, err := loadConfig(func(k string) string {
 		switch k {
 		case "GORO_MASTER_KEY":
@@ -488,7 +488,7 @@ func TestAdminPasswordIsTrimmed(t *testing.T) {
 // TestRunResetPassword covers the recovery command end to end.
 func TestRunResetPassword(t *testing.T) {
 	dir := t.TempDir()
-	key := strings.Repeat("ab", 32)
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	dbPath := filepath.Join(dir, "goro.db")
 
 	t.Setenv("GORO_MASTER_KEY", key)
@@ -524,7 +524,7 @@ func TestRunResetPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
-	ui := admin.New(db, cipher, false, "http://127.0.0.1:1/api.json")
+	ui := admin.New(db, cipher, false, "http://127.0.0.1:1/api.json", false, false)
 	if err := ui.BootstrapAdmin("ignored-on-restart"); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
@@ -579,7 +579,7 @@ func TestRunResetPasswordInAPIMode(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "goro.db")
 
-	t.Setenv("GORO_MASTER_KEY", strings.Repeat("ab", 32))
+	t.Setenv("GORO_MASTER_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	t.Setenv("GORO_DB", dbPath)
 	t.Setenv("GORO_ADMIN_PASSWORD", "recovered-password")
 
@@ -646,7 +646,7 @@ func TestRunWithArgsVersion(t *testing.T) {
 func TestLoopbackIssuesSecureCookies(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config{
-		masterKey:    strings.Repeat("ab", 32),
+		masterKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		adminPW:      "loopback-pw",
 		dbPath:       filepath.Join(dir, "loopback.db"),
 		listen:       "127.0.0.1:0",
@@ -668,7 +668,7 @@ func TestLoopbackIssuesSecureCookies(t *testing.T) {
 		t.Fatalf("login status = %d, want 303", resp.StatusCode)
 	}
 	for _, c := range resp.Cookies() {
-		if c.Name == "goro_session" && !c.Secure {
+		if c.Name == "goro_session" || c.Name == "__Host-goro_session" && !c.Secure {
 			t.Fatal("loopback mode behind a TLS proxy issued a non-Secure session cookie")
 		}
 	}
@@ -790,7 +790,7 @@ func TestHandlerSurfacePerMode(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			dbPath := filepath.Join(t.TempDir(), "goro.db")
 			cfg := config{
-				masterKey:    strings.Repeat("ab", 32),
+				masterKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 				dbPath:       dbPath,
 				adminPW:      "admin-pw",
 				modelsDevURL: "http://127.0.0.1:1/api.json",
@@ -839,7 +839,7 @@ func TestAPIModeDoesNotBootstrapAdmin(t *testing.T) {
 	db.Close()
 
 	app, err := newApp(config{
-		masterKey:    strings.Repeat("ab", 32),
+		masterKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		dbPath:       dbPath,
 		adminPW:      "admin-pw",
 		modelsDevURL: "http://127.0.0.1:1/api.json",
@@ -859,7 +859,7 @@ func TestAPIModeDoesNotBootstrapAdmin(t *testing.T) {
 // process that finds no database fails instead of creating one.
 func TestAPIModeRefusesMissingDatabase(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "absent.db")
-	t.Setenv("GORO_MASTER_KEY", strings.Repeat("ab", 32))
+	t.Setenv("GORO_MASTER_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	t.Setenv("GORO_DB", dbPath)
 	t.Setenv("GORO_MODE", "api")
 
@@ -868,5 +868,27 @@ func TestAPIModeRefusesMissingDatabase(t *testing.T) {
 	}
 	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("api mode created the database file")
+	}
+}
+
+// TestSecurityHeaders pins the hardening headers and their TLS-only HSTS.
+func TestSecurityHeaders(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	rec := httptest.NewRecorder()
+	securityHeaders(inner, config{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	for _, h := range []string{"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy", "Strict-Transport-Security"} {
+		if rec.Header().Get(h) == "" {
+			t.Errorf("missing header %s", h)
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	securityHeaders(inner, config{insecureHTTP: true}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Header().Get("Strict-Transport-Security") != "" {
+		t.Error("HSTS set in plain-HTTP mode")
+	}
+	if rec.Header().Get("Content-Security-Policy") == "" {
+		t.Error("CSP missing in plain-HTTP mode")
 	}
 }

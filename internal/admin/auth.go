@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +46,12 @@ type loginFails struct {
 	last     time.Time
 }
 
+// loginGuardMaxKeys bounds the in-memory map: an attacker spraying unique
+// usernames must not grow it (and the per-enter expiry sweep under the same
+// mutex) without limit. Least-recently-failed idle entries are dropped first;
+// the per-account database counter still applies to real accounts.
+const loginGuardMaxKeys = 4096
+
 // enter registers an attempt and returns how long it must wait first.
 func (g *loginGuard) enter(key string) time.Duration {
 	g.mu.Lock()
@@ -57,10 +65,38 @@ func (g *loginGuard) enter(key string) time.Duration {
 			delete(g.fails, k)
 		}
 	}
+	if len(g.fails) > loginGuardMaxKeys {
+		keys := slices.SortedFunc(maps.Keys(g.fails), func(a, b string) int {
+			return g.fails[a].last.Compare(g.fails[b].last)
+		})
+		for _, k := range keys {
+			if len(g.fails) <= loginGuardMaxKeys {
+				break
+			}
+			if g.fails[k].inflight == 0 {
+				delete(g.fails, k)
+			}
+		}
+	}
 	f := g.fails[key]
 	f.inflight++
 	g.fails[key] = f
 	return time.Duration(min(f.n+f.inflight-1, 8)) * time.Second
+}
+
+// accountLoginDelay is the persistent per-account backoff: after five
+// consecutive failures the next attempt waits 1s, doubling to a 30s cap. It
+// counts in the database, so it applies from every source IP and survives
+// restarts — the in-memory per-IP guard alone did neither. The price is that
+// an attacker can keep a victim's sign-in slow by failing against it; a
+// bounded delay beats a locked-out account either way, and a success clears
+// the slate.
+func (a *Admin) accountLoginDelay(username string) time.Duration {
+	n, _, err := a.db.LoginFailures(username)
+	if err != nil || n <= 5 {
+		return 0
+	}
+	return min(time.Duration(1<<(n-6))*time.Second, 30*time.Second)
 }
 
 // leave settles an attempt: a success clears the slate, a failure counts.
@@ -100,8 +136,8 @@ func userFrom(r *http.Request) (storage.User, bool) {
 // the new password is useless to an account that cannot sign in. Unlike
 // BootstrapAdmin it is never called automatically.
 func (a *Admin) ResetUserPassword(username, password string) error {
-	if password == "" {
-		return errors.New("a password is required")
+	if msg := passwordProblem(password); msg != "" {
+		return errors.New(msg)
 	}
 	user, err := a.db.UserByUsername(username)
 	if errors.Is(err, storage.ErrNotFound) {
@@ -206,7 +242,7 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	// form would submit the attacker's own credentials through the victim's
 	// browser and land the victim in the attacker's account. Browsers always
 	// send Origin on cross-site posts; refuse the mismatch.
-	if crossSiteLogin(r) {
+	if a.crossSiteLogin(r) {
 		// Logs the pair so a proxy that sends neither Host nor X-Forwarded-Host
 		// as the browser sees them can be spotted in the container log.
 		log.Printf("goro: refused cross-site login: Origin %q, Host %q, X-Forwarded-Host %q",
@@ -223,7 +259,11 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	guardKey := ip + "|" + username
-	time.Sleep(a.guard.enter(guardKey))
+	delay := a.guard.enter(guardKey)
+	if accountDelay := a.accountLoginDelay(username); accountDelay > delay {
+		delay = accountDelay
+	}
+	time.Sleep(delay)
 
 	user, err := a.db.UserByUsername(username)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
@@ -233,16 +273,26 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	}
 	// An unknown username is compared against a throwaway hash, so the response
 	// takes as long as a wrong password and cannot reveal which accounts exist.
+	// The comparison result is ignored for unknown users below: the throwaway
+	// password matching by chance must never authenticate anyone.
+	found := err == nil
 	hash := user.PasswordHash
-	if err != nil {
+	if !found {
 		hash = dummyPasswordHash
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || user.Disabled {
+	// The comparison runs unconditionally (its cost is the timing cover);
+	// only its meaning is discarded for unknown users.
+	passwordMatches := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	if !found || !passwordMatches || user.Disabled {
 		a.guard.leave(guardKey, false)
+		_ = a.db.RecordLoginFailure(username)
+		log.Printf("goro: login failure user=%q ip=%q", username, ip)
 		a.render(w, http.StatusUnauthorized, "login.html", viewData{Error: "Invalid username or password."})
 		return
 	}
 	a.guard.leave(guardKey, true)
+	_ = a.db.ClearLoginFailures(username)
+	log.Printf("goro: login success user=%q ip=%q", username, ip)
 
 	token, err := a.db.CreateSession(user.ID)
 	if err != nil {
@@ -283,7 +333,7 @@ func (a *Admin) recheckSession(userID int64, authenticatedHash, token string) bo
 // crossSiteLogin reports whether the request was forged by another origin.
 // No Origin header means a non-browser client or an old same-origin form post;
 // both are fine.
-func crossSiteLogin(r *http.Request) bool {
+func (a *Admin) crossSiteLogin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return false
@@ -295,10 +345,15 @@ func crossSiteLogin(r *http.Request) bool {
 	if u.Host == r.Host {
 		return false
 	}
+	if !a.trustForwardedHost {
+		return true
+	}
 	// Behind a reverse proxy Host may hold the upstream address instead of the
 	// public one (nginx rewrites it by default). The proxy reports the public
 	// host in X-Forwarded-Host, which a browser cannot set on a cross-site form
-	// post, so trusting it costs nothing against login CSRF.
+	// post, so trusting it costs nothing against login CSRF — but only when
+	// the operator said a trusted proxy sits in front (trustForwardedHost);
+	// a direct listener must not let callers forge the header themselves.
 	for host := range strings.SplitSeq(r.Header.Get("X-Forwarded-Host"), ",") {
 		if strings.EqualFold(strings.TrimSpace(host), u.Host) {
 			return false
@@ -309,7 +364,7 @@ func crossSiteLogin(r *http.Request) bool {
 
 // logout ends the session.
 func (a *Admin) logout(w http.ResponseWriter, r *http.Request) {
-	token := sessionToken(r)
+	token := a.sessionToken(r)
 	if token != "" {
 		if err := a.db.DeleteSession(token); err != nil {
 			_ = err

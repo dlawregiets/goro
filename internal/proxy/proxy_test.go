@@ -43,7 +43,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("CreateAPIKey: %v", err)
 	}
 
-	p := New(db, c)
+	p := New(db, c, false)
 	srv := httptest.NewServer(p.Handler())
 	t.Cleanup(srv.Close)
 	return &fixture{db: db, p: p, srv: srv, key: plain}
@@ -386,5 +386,23 @@ func TestModelsListEmptyGrantHidesEverything(t *testing.T) {
 	}
 	if len(body.Data) != 0 {
 		t.Fatalf("data = %+v, want none", body.Data)
+	}
+}
+
+// TestAuthFailGuard pins the invalid-key allowance: 30 failures from one IP
+// block further attempts, other IPs are unaffected.
+func TestAuthFailGuard(t *testing.T) {
+	p := &Proxy{}
+	if p.authBlocked("203.0.113.1") {
+		t.Fatal("fresh IP blocked")
+	}
+	for range authFailLimit {
+		p.recordAuthFail("203.0.113.1")
+	}
+	if !p.authBlocked("203.0.113.1") {
+		t.Fatal("IP at the limit not blocked")
+	}
+	if p.authBlocked("203.0.113.2") {
+		t.Fatal("unrelated IP blocked by another IP's failures")
 	}
 }

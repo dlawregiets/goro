@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dlawregiets/goro/internal/crypto"
+	"github.com/dlawregiets/goro/internal/netguard"
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
@@ -19,16 +22,72 @@ type Proxy struct {
 	db     *storage.DB
 	cipher *crypto.Cipher
 	client *http.Client
+
+	// authFails counts presented-but-invalid API keys per source IP, so
+	// key guessing is throttled even though the keys themselves are
+	// unguessable 256-bit values. In-memory is fine here: a restart resets
+	// the count, but the entropy is the real barrier.
+	authMu    sync.Mutex
+	authFails map[string]authFail
 }
 
-// New builds a Proxy.
-func New(db *storage.DB, c *crypto.Cipher) *Proxy {
+type authFail struct {
+	first time.Time
+	n     int
+}
+
+const (
+	// authFailLimit invalid keys per IP inside authFailWindow earns a 429.
+	authFailLimit  = 30
+	authFailWindow = 5 * time.Minute
+)
+
+// authBlocked reports whether ip has exhausted its invalid-key allowance.
+func (p *Proxy) authBlocked(ip string) bool {
+	p.authMu.Lock()
+	defer p.authMu.Unlock()
+	f, ok := p.authFails[ip]
+	if !ok {
+		return false
+	}
+	if time.Since(f.first) > authFailWindow {
+		delete(p.authFails, ip)
+		return false
+	}
+	return f.n >= authFailLimit
+}
+
+func (p *Proxy) recordAuthFail(ip string) {
+	p.authMu.Lock()
+	defer p.authMu.Unlock()
+	if p.authFails == nil {
+		p.authFails = make(map[string]authFail)
+	}
+	now := time.Now()
+	f := p.authFails[ip]
+	if f.n == 0 || now.Sub(f.first) > authFailWindow {
+		f = authFail{first: now}
+	}
+	f.n++
+	p.authFails[ip] = f
+}
+
+// New builds a Proxy. allowPrivateProviders permits dialing private or
+// reserved provider addresses (GORO_ALLOW_PRIVATE_PROVIDERS); loopback is
+// always allowed for local gateways. See netguard.
+func New(db *storage.DB, c *crypto.Cipher, allowPrivateProviders bool) *Proxy {
 	// No client-wide timeout: a streamed generation may legitimately run long.
 	// Non-streaming calls bound themselves with upstreamTimeout instead.
 	// The default transport keeps only 2 idle connections per host; parallel
 	// harness calls would pay a TLS handshake per request beyond that.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = 32
+	// Upstream requests carry sealed provider keys: never route them through
+	// an HTTP_PROXY from the environment, and never dial a private or
+	// reserved address the provider name resolves to (SSRF via a hostile
+	// or rebound DNS name) unless the operator opted in.
+	transport.Proxy = nil
+	transport.DialContext = netguard.DialContext(allowPrivateProviders)
 	// Bound the wait for the upstream's first response bytes: a provider that
 	// accepts the connection but never answers cannot hold requests and
 	// connections open indefinitely. The stream itself stays unbounded.
@@ -66,8 +125,14 @@ func (p *Proxy) auth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "missing API key", "invalid_request_error", "invalid_api_key")
 			return
 		}
+		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if p.authBlocked(ip) {
+			writeError(w, http.StatusTooManyRequests, "too many invalid API key attempts", "rate_limit_error", "rate_limit_exceeded")
+			return
+		}
 		key, err := p.db.LookupAPIKey(token)
 		if errors.Is(err, storage.ErrNotFound) {
+			p.recordAuthFail(ip)
 			writeError(w, http.StatusUnauthorized, "invalid API key", "invalid_request_error", "invalid_api_key")
 			return
 		}

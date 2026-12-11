@@ -2,16 +2,52 @@ package admin
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
-// minPasswordLength is the shortest password any entry point accepts.
-const minPasswordLength = 8
+// Password length bounds. The minimum keeps dictionary words out; the maximum
+// is bcrypt's own input limit, enforced here so an over-long password fails
+// with a readable message instead of silently truncating.
+const (
+	minPasswordLength = 12
+	maxPasswordLength = 72
+)
+
+// commonPasswords are passwords that meet the length rule but protect
+// nothing. The check is exact (case-insensitive, one trailing "!" ignored):
+// a hint, not airtight screening.
+var commonPasswords = map[string]bool{
+	"password1234": true, "password123!": true, "passw0rd1234": true,
+	"123456789012": true, "qwertyuiop12": true, "iloveyou1234": true,
+	"admin1234567": true, "letmein12345": true, "changeme1234": true,
+	"welcome12345": true, "dragon123456": true, "monkey123456": true,
+	"football1234": true, "baseball1234": true, "sunshine1234": true,
+	"master123456": true, "shadow123456": true, "superman1234": true,
+	"trustno12345": true, "login1234567": true, "goro12345678": true,
+	"winter123456": true, "summer123456": true, "computer1234": true,
+}
+
+// passwordProblem returns why a newly chosen password is not acceptable, or
+// "" when it is. Every entry point that sets a user-chosen password uses it.
+func passwordProblem(password string) string {
+	switch {
+	case len(password) < minPasswordLength:
+		return "The password must be at least 12 characters."
+	case len(password) > maxPasswordLength:
+		return "The password must be at most 72 characters."
+	case commonPasswords[strings.ToLower(strings.TrimSuffix(password, "!"))] ||
+		commonPasswords[strings.ToLower(password)]:
+		return "That password is too common. Choose a less obvious one."
+	}
+	return ""
+}
 
 // accountPage renders the change-password form.
 func (a *Admin) accountPage(w http.ResponseWriter, r *http.Request) {
@@ -23,7 +59,7 @@ func (a *Admin) renderAccount(w http.ResponseWriter, status int, r *http.Request
 	user, _ := userFrom(r)
 	a.render(w, status, "account.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "account",
 		Flash:  a.flash(r),
 		Error:  errMsg,
@@ -37,12 +73,16 @@ func (a *Admin) changePassword(w http.ResponseWriter, r *http.Request) {
 	next := formValue(r, "new")
 	confirm := formValue(r, "confirm")
 
+	problem := passwordProblem(next)
 	switch {
 	case bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(current)) != nil:
 		a.renderAccount(w, http.StatusBadRequest, r, "The current password is incorrect.")
 		return
-	case len(next) < minPasswordLength:
-		a.renderAccount(w, http.StatusBadRequest, r, "The new password must be at least 8 characters.")
+	case next == current:
+		a.renderAccount(w, http.StatusBadRequest, r, "The new password must differ from the current one.")
+		return
+	case problem != "":
+		a.renderAccount(w, http.StatusBadRequest, r, problem)
 		return
 	case next != confirm:
 		a.renderAccount(w, http.StatusBadRequest, r, "The new passwords do not match.")
@@ -72,6 +112,7 @@ func (a *Admin) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setSessionCookie(w, r, token)
+	log.Printf("goro: user %q changed their password", user.Username)
 	http.Redirect(w, r, okWith("/account", "password-changed"), http.StatusSeeOther)
 }
 
@@ -83,8 +124,8 @@ func (a *Admin) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	password := formValue(r, "password")
-	if len(password) < minPasswordLength {
-		a.renderUsers(w, http.StatusBadRequest, r, "The password must be at least 8 characters.")
+	if msg := passwordProblem(password); msg != "" {
+		a.renderUsers(w, http.StatusBadRequest, r, msg)
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -103,5 +144,7 @@ func (a *Admin) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot update the password.")
 		return
 	}
+	actor, _ := userFrom(r)
+	log.Printf("goro: admin %q reset the password for user id=%d", actor.Username, id)
 	http.Redirect(w, r, okWith("/admin/users", "password-reset"), http.StatusSeeOther)
 }

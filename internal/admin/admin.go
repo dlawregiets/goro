@@ -26,8 +26,14 @@ import (
 // defaultOpenRouterBase is OpenRouter's public API root.
 const defaultOpenRouterBase = "https://openrouter.ai/api/v1"
 
-// sessionCookie is the UI session cookie name.
+// sessionCookie is the UI session cookie name in plain-HTTP development
+// mode. In secure mode the __Host- prefix applies instead (see cookieName).
 const sessionCookie = "goro_session"
+
+// hostSessionCookie is the secure-mode cookie name. The __Host- prefix makes
+// browsers refuse it from subdomains or without Secure/Path=/, which blocks
+// session-cookie tossing from a hostile subdomain of the same site.
+const hostSessionCookie = "__Host-goro_session"
 
 //go:embed templates/*.html
 var templateFS embed.FS
@@ -47,8 +53,19 @@ type Admin struct {
 	// nil.
 	plainHTTP bool
 
-	// guard slows repeated password guessing per client IP.
+	// guard slows repeated password guessing per client IP; the database
+	// counter in LoginFailures slows it per account from every IP.
 	guard loginGuard
+
+	// allowPrivateProviders permits provider base URLs on private or
+	// reserved addresses (GORO_ALLOW_PRIVATE_PROVIDERS). Loopback is always
+	// allowed, for local gateways.
+	allowPrivateProviders bool
+
+	// trustForwardedHost honors X-Forwarded-Host in the login CSRF check.
+	// Only a TLS-terminating proxy between browser and Goro needs it, so it
+	// is opt-in (or implied by loopback mode, which is proxy-only by design).
+	trustForwardedHost bool
 
 	// openRouterBase is the API root used for per-model endpoint lookups.
 	// Tests point it at a fake upstream.
@@ -60,17 +77,20 @@ type Admin struct {
 }
 
 // New builds the admin UI. modelsDevURL is the models.dev snapshot the provider
-// picker reads; tests point it at a fake snapshot.
-func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool, modelsDevURL string) *Admin {
+// picker reads; tests point it at a fake snapshot. allowPrivateProviders and
+// trustForwardedHost mirror their GORO_* switches (see the fields).
+func New(db *storage.DB, c *crypto.Cipher, plainHTTP bool, modelsDevURL string, allowPrivateProviders, trustForwardedHost bool) *Admin {
 	return &Admin{
 		db:     db,
 		cipher: c,
 		templates: template.Must(template.New("goro").
 			Funcs(template.FuncMap{"mtok": mtok, "tail": tail, "tps": tpsfmt, "comma": comma, "abbr": abbr, "uncached": uncached}).
 			ParseFS(templateFS, "templates/*.html")),
-		plainHTTP:      plainHTTP,
-		openRouterBase: defaultOpenRouterBase,
-		dev:            catalog.NewDevSource(modelsDevURL),
+		plainHTTP:             plainHTTP,
+		allowPrivateProviders: allowPrivateProviders,
+		trustForwardedHost:    trustForwardedHost,
+		openRouterBase:        defaultOpenRouterBase,
+		dev:                   catalog.NewDevSource(modelsDevURL),
 	}
 }
 
@@ -82,12 +102,23 @@ func (a *Admin) Handler() http.Handler {
 	if err != nil {
 		panic("admin: static files: " + err.Error())
 	}
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	// The file server would list the embedded directory at /static/; only
+	// files are served.
+	files := http.FileServerFS(static)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// After stripping, the directory itself arrives as "" (from
+		// /static/) or with a trailing slash.
+		if r.URL.Path == "" || strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		files.ServeHTTP(w, r)
+	})))
 
 	mux.HandleFunc("GET /login", a.loginPage)
 	mux.HandleFunc("POST /login", a.login)
 	mux.Handle("POST /logout", a.requireUser(http.HandlerFunc(a.logout)))
-	mux.Handle("GET /", a.requireUser(http.HandlerFunc(a.dashboard)))
+	mux.Handle("GET /{$}", a.requireUser(http.HandlerFunc(a.dashboard)))
 	mux.Handle("GET /stats", a.requireUser(http.HandlerFunc(a.statsPage)))
 
 	mux.Handle("GET /account", a.requireUser(http.HandlerFunc(a.accountPage)))
@@ -105,6 +136,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("POST /admin/users/{id}/models", a.requireAdmin(http.HandlerFunc(a.saveUserModels)))
 	mux.Handle("POST /admin/users/{id}/password", a.requireAdmin(http.HandlerFunc(a.resetUserPassword)))
 	mux.Handle("POST /admin/users/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleUser)))
+	mux.Handle("POST /admin/users/{id}/keys/{key_id}/revoke", a.requireAdmin(http.HandlerFunc(a.revokeUserKey)))
 
 	mux.Handle("GET /admin/providers", a.requireAdmin(http.HandlerFunc(a.providersPage)))
 	mux.Handle("POST /admin/providers", a.requireAdmin(http.HandlerFunc(a.createProvider)))
@@ -237,19 +269,31 @@ func (a *Admin) render(w http.ResponseWriter, status int, name string, data view
 	_, _ = page.WriteTo(w)
 }
 
-// sessionToken extracts the session token from the request cookie.
-func sessionToken(r *http.Request) string {
-	c, err := r.Cookie(sessionCookie)
-	if err != nil {
-		return ""
+// cookieName is the session cookie this process issues. Secure mode uses the
+// __Host- name, which browsers only accept with Secure, Path=/ and no Domain;
+// plain-HTTP development mode cannot satisfy that, so it keeps the bare name.
+func (a *Admin) cookieName() string {
+	if a.plainHTTP {
+		return sessionCookie
 	}
-	return c.Value
+	return hostSessionCookie
+}
+
+// sessionToken extracts the session token from the request cookie. Both names
+// are read so a cookie issued before a mode switch still resolves.
+func (a *Admin) sessionToken(r *http.Request) string {
+	for _, name := range []string{hostSessionCookie, sessionCookie} {
+		if c, err := r.Cookie(name); err == nil && c.Value != "" {
+			return c.Value
+		}
+	}
+	return ""
 }
 
 // requireUser rejects unauthenticated requests and enforces CSRF on mutations.
 func (a *Admin) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := sessionToken(r)
+		token := a.sessionToken(r)
 		if token == "" {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
@@ -295,7 +339,7 @@ func (a *Admin) requireAdmin(next http.Handler) http.Handler {
 		if user.Role != "admin" {
 			a.render(w, http.StatusForbidden, "error.html", viewData{
 				User:  user,
-				CSRF:  a.csrfToken(sessionToken(r)),
+				CSRF:  a.csrfToken(a.sessionToken(r)),
 				Error: "Administrators only.",
 			})
 			return
@@ -311,7 +355,7 @@ func (a *Admin) requireAdmin(next http.Handler) http.Handler {
 // Max-Age win where both are understood.
 func (a *Admin) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
+		Name:     a.cookieName(),
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(storage.SessionLifetime / time.Second),
@@ -325,16 +369,19 @@ func (a *Admin) setSessionCookie(w http.ResponseWriter, r *http.Request, token s
 // clearSessionCookie expires the session cookie. Expires is the signal clients
 // that ignore Max-Age read, and they must lose the now-persistent cookie too.
 func (a *Admin) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		Expires:  time.Unix(1, 0),
-		HttpOnly: true,
-		Secure:   !a.plainHTTP,
-		SameSite: http.SameSiteLaxMode,
-	})
+	// Clear both names so a mode switch cannot leave a live cookie behind.
+	for _, name := range []string{hostSessionCookie, sessionCookie} {
+		http.SetCookie(w, &http.Cookie{
+			Name:     name,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			Expires:  time.Unix(1, 0),
+			HttpOnly: true,
+			Secure:   !a.plainHTTP,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
 }
 
 // saveError turns a failed write into the message the form shows. A duplicate

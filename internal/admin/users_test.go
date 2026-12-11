@@ -117,7 +117,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	token := f.csrfFromGET(t, "/admin/users", adminSession)
 
 	resp := f.post(t, "/admin/users", url.Values{
-		"csrf_token": {token}, "username": {"carol"}, "password": {"carol-pw"}, "role": {"user"},
+		"csrf_token": {token}, "username": {"carol"}, "password": {"carol-password-1"}, "role": {"user"},
 	}, adminSession)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
@@ -128,7 +128,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByUsername carol: %v", err)
 	}
-	if carol.Role != "user" || carol.PasswordHash == "carol-pw" {
+	if carol.Role != "user" || carol.PasswordHash == "carol-password-1" {
 		t.Fatalf("carol = %+v", carol)
 	}
 
@@ -142,7 +142,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	}
 
 	// A browser session and an API key must both stop working at disable time.
-	bobSession := f.login(t, "carol", "carol-pw")
+	bobSession := f.login(t, "carol", "carol-password-1")
 	_, plaintext, err := f.db.CreateAPIKey(carol.ID, "carol-laptop")
 	if err != nil {
 		t.Fatalf("CreateAPIKey: %v", err)
@@ -169,7 +169,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	if page.StatusCode != http.StatusSeeOther || page.Header.Get("Location") != "/login" {
 		t.Fatalf("disabled user session status = %d, Location = %q", page.StatusCode, page.Header.Get("Location"))
 	}
-	login, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"carol"}, "password": {"carol-pw"}})
+	login, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"carol"}, "password": {"carol-password-1"}})
 	if err != nil {
 		t.Fatalf("login as disabled user: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	if err != nil || carol.Disabled {
 		t.Fatalf("carol after enable = %+v, %v", carol, err)
 	}
-	f.login(t, "carol", "carol-pw")
+	f.login(t, "carol", "carol-password-1")
 	if _, err := f.db.LookupAPIKey(plaintext); err == nil {
 		t.Fatal("key came back after enable")
 	}
@@ -338,7 +338,7 @@ func TestCreateUserRequiresMinimumPassword(t *testing.T) {
 	}
 
 	resp2 := f.post(t, "/admin/users", url.Values{
-		"csrf_token": {token}, "username": {"shorty"}, "password": {"long-enough"}, "role": {"user"},
+		"csrf_token": {token}, "username": {"shorty"}, "password": {"long-enough-pw"}, "role": {"user"},
 	}, session)
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusSeeOther {
@@ -393,7 +393,7 @@ func TestDuplicateUserStillSaysTaken(t *testing.T) {
 	session := f.login(t, "admin", "admin-pw")
 	token := f.csrfFromGET(t, "/admin/users", session)
 
-	form := url.Values{"csrf_token": {token}, "username": {"admin"}, "password": {"long-enough"}, "role": {"user"}}
+	form := url.Values{"csrf_token": {token}, "username": {"admin"}, "password": {"long-enough-pw"}, "role": {"user"}}
 	resp := f.post(t, "/admin/users", form, session)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
@@ -456,4 +456,56 @@ func TestAdminSetsUserModelAccess(t *testing.T) {
 	if denied.StatusCode != http.StatusForbidden {
 		t.Fatalf("regular user grant page status = %d, want 403", denied.StatusCode)
 	}
+}
+
+// TestAdminRevokesAnotherUsersKey covers the admin-side key revocation: the
+// owner can be evicted from a leaked key without disabling their account,
+// and a key id under the wrong user does not resolve.
+func TestAdminRevokesAnotherUsersKey(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-pw")
+	bob := f.addUser(t, "bob", "bob-pw", "user")
+	alice := f.addUser(t, "alice", "alice-pw", "user")
+	_, plain, err := f.db.CreateAPIKey(bob.ID, "bob-key")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	keyID := int64(-1)
+	for _, k := range mustListKeys(t, f.db, bob.ID) {
+		keyID = k.ID
+	}
+
+	session := f.login(t, "admin", "admin-pw")
+	token := f.csrfFromGET(t, "/admin/users", session)
+
+	resp := f.post(t, "/admin/users/"+itoa(alice.ID)+"/keys/"+itoa(keyID)+"/revoke", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("revoke under wrong user: status = %d, want 404", resp.StatusCode)
+	}
+	if _, err := f.db.LookupAPIKey(plain); err != nil {
+		t.Fatalf("key gone after wrong-owner attempt: %v", err)
+	}
+
+	resp = f.post(t, "/admin/users/"+itoa(bob.ID)+"/keys/"+itoa(keyID)+"/revoke", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("admin revoke: status = %d, want 303", resp.StatusCode)
+	}
+	if _, err := f.db.LookupAPIKey(plain); err == nil {
+		t.Fatal("key still usable after admin revoke")
+	}
+}
+
+func mustListKeys(t *testing.T, db *storage.DB, userID int64) []storage.APIKey {
+	t.Helper()
+	keys, err := db.ListAPIKeys(userID)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	return keys
 }

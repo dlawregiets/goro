@@ -1,8 +1,11 @@
 package admin
 
 import (
+	"log"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/dlawregiets/goro/internal/storage"
 )
@@ -33,7 +36,7 @@ func (a *Admin) renderKeys(w http.ResponseWriter, status int, r *http.Request, p
 	}
 	a.render(w, status, name, viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "keys",
 		Flash:  a.flash(r),
 		Error:  errMsg,
@@ -41,19 +44,31 @@ func (a *Admin) renderKeys(w http.ResponseWriter, status int, r *http.Request, p
 	})
 }
 
-// createKey issues a new key and shows its plaintext once.
+// createKey issues a new key and shows its plaintext once. An optional
+// expires_days field bounds the key's life; blank means it never expires.
 func (a *Admin) createKey(w http.ResponseWriter, r *http.Request) {
 	name := formValue(r, "name")
 	if name == "" {
 		a.renderKeys(w, http.StatusBadRequest, r, "", "A key name is required.")
 		return
 	}
+	var expiresAt *time.Time
+	if days := strings.TrimSpace(r.PostFormValue("expires_days")); days != "" {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 1 || n > 3650 {
+			a.renderKeys(w, http.StatusBadRequest, r, "", "Expiry must be a whole number of days between 1 and 3650, or blank for never.")
+			return
+		}
+		t := time.Now().UTC().Add(time.Duration(n) * 24 * time.Hour)
+		expiresAt = new(t)
+	}
 	user, _ := userFrom(r)
-	_, plaintext, err := a.db.CreateAPIKey(user.ID, name)
+	_, plaintext, err := a.db.CreateAPIKeyExpiring(user.ID, name, expiresAt)
 	if err != nil {
 		a.renderKeys(w, http.StatusInternalServerError, r, "", "Cannot create the key.")
 		return
 	}
+	log.Printf("goro: user %q created API key %q", user.Username, name)
 	a.renderKeys(w, http.StatusOK, r, plaintext, "")
 }
 
@@ -82,6 +97,7 @@ func (a *Admin) revokeKey(w http.ResponseWriter, r *http.Request) {
 		a.renderKeys(w, http.StatusNotFound, r, "", "Unknown key.")
 		return
 	}
+	log.Printf("goro: user %q revoked API key id=%d", user.Username, id)
 	if r.Header.Get("HX-Request") == "true" {
 		a.renderKeys(w, http.StatusOK, r, "", "")
 		return

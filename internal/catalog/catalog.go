@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/dlawregiets/goro/internal/netguard"
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
@@ -20,9 +22,34 @@ import (
 const timeout = 15 * time.Second
 
 // catalogClient does not follow redirects: an upstream must not be able to aim
-// goro's snapshot fetch or endpoint lookup at another server.
+// goro's snapshot fetch or endpoint lookup at another server. It also refuses
+// private/reserved dial targets and ignores HTTP_PROXY from the environment:
+// these fetches go to fixed public endpoints only.
 var catalogClient = &http.Client{
+	Transport:     catalogTransport(),
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func catalogTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = netguard.DialContext(false)
+	return transport
+}
+
+// escapeModelPath escapes a model id for use as URL path segments. Slashes
+// stay (model ids contain them), but "." and ".." segments are encoded so a
+// crafted id cannot traverse to a different endpoint on the same host.
+func escapeModelPath(modelID string) string {
+	parts := strings.Split(modelID, "/")
+	for i, part := range parts {
+		if part == "." || part == ".." {
+			parts[i] = strings.ReplaceAll(part, ".", "%2E")
+		} else {
+			parts[i] = url.PathEscape(part)
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 // Endpoint is one upstream serving a specific OpenRouter model.
@@ -84,7 +111,7 @@ func OpenRouterEndpointsAt(ctx context.Context, baseURL, modelID string) ([]Endp
 			} `json:"endpoints"`
 		} `json:"data"`
 	}
-	url := strings.TrimSuffix(baseURL, "/") + "/models/" + modelID + "/endpoints"
+	url := strings.TrimSuffix(baseURL, "/") + "/models/" + escapeModelPath(modelID) + "/endpoints"
 	if err := getJSON(ctx, url, "", &payload); err != nil {
 		return nil, err
 	}

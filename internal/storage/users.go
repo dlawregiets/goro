@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -25,7 +26,19 @@ type User struct {
 }
 
 // CreateUser inserts a user. The caller supplies the already-hashed password.
+// Usernames are unique case-insensitively: "Admin" must not shadow "admin",
+// which SQLite's binary collation would otherwise happily allow.
 func (db *DB) CreateUser(username, passwordHash, role string) (User, error) {
+	username = strings.TrimSpace(username)
+	existing, err := db.ListUsers()
+	if err != nil {
+		return User{}, err
+	}
+	for _, u := range existing {
+		if strings.EqualFold(u.Username, username) {
+			return User{}, fmt.Errorf("create user %q: %w", username, ErrConflict)
+		}
+	}
 	res, err := db.sql.Exec(
 		`INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)`,
 		username, passwordHash, role)
@@ -190,7 +203,9 @@ func (db *DB) ChangePassword(userID int64, oldHash, newHash string, mustChange b
 
 // ResetPassword replaces a user's password hash, sets the forced-change flag
 // and revokes every session in one transaction: an admin reset or a recovery
-// must never leave stale sessions behind a half-applied write.
+// must never leave stale sessions behind a half-applied write. It also revokes
+// the user's API keys: a reset usually happens because a credential leaked,
+// and a leaked key must not outlive the password that was reset over it.
 func (db *DB) ResetPassword(userID int64, newHash string, mustChange bool) error {
 	return db.withTx(func(tx *sql.Tx) error {
 		res, err := tx.Exec(
@@ -202,15 +217,28 @@ func (db *DB) ResetPassword(userID int64, newHash string, mustChange bool) error
 		if err := requireAffected(res); err != nil {
 			return err
 		}
+		if err := revokeUserKeysTx(tx, userID); err != nil {
+			return err
+		}
 		_, err = tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
 		return err
 	})
 }
 
+// revokeUserKeysTx revokes every live key of a user inside tx, deleting the
+// digests so a revoked key can never be revived by a later write.
+func revokeUserKeysTx(tx *sql.Tx, userID int64) error {
+	_, err := tx.Exec(
+		`UPDATE api_keys SET revoked_at = ?, key_hash = NULL WHERE user_id = ? AND revoked_at IS NULL`,
+		formatTime(time.Now().UTC()), userID)
+	return err
+}
+
 // RecoverPassword resets a user's password from the command line, outside the
 // UI: the new hash, the forced change and the sign-out apply together, and a
 // disabled account is enabled again, because a reset the account cannot sign in
-// with would defeat the point of recovering it.
+// with would defeat the point of recovering it. API keys are revoked too, as
+// in ResetPassword.
 func (db *DB) RecoverPassword(userID int64, newHash string) error {
 	return db.withTx(func(tx *sql.Tx) error {
 		res, err := tx.Exec(
@@ -222,7 +250,50 @@ func (db *DB) RecoverPassword(userID int64, newHash string) error {
 		if err := requireAffected(res); err != nil {
 			return err
 		}
+		if err := revokeUserKeysTx(tx, userID); err != nil {
+			return err
+		}
 		_, err = tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
 		return err
 	})
+}
+
+// LoginFailures returns the consecutive failed sign-in count recorded for a
+// username (0 when none) and when the last failure happened.
+func (db *DB) LoginFailures(username string) (int, time.Time, error) {
+	var (
+		fails   int
+		lastStr string
+	)
+	err := db.sql.QueryRow(
+		`SELECT fails, last_at FROM login_attempts WHERE username = ?`, username).Scan(&fails, &lastStr)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, time.Time{}, nil
+	}
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	last, err := parseTime(lastStr)
+	return fails, last, err
+}
+
+// RecordLoginFailure counts one more consecutive failure for a username,
+// pruning rows nobody has failed against in 30 days so sprayed random
+// usernames cannot grow the table without bound.
+func (db *DB) RecordLoginFailure(username string) error {
+	now := time.Now().UTC()
+	if _, err := db.sql.Exec(`DELETE FROM login_attempts WHERE last_at < ?`, formatTime(now.Add(-30*24*time.Hour))); err != nil {
+		return err
+	}
+	_, err := db.sql.Exec(
+		`INSERT INTO login_attempts (username, fails, last_at) VALUES (?, 1, ?)
+		 ON CONFLICT(username) DO UPDATE SET fails = fails + 1, last_at = excluded.last_at`,
+		username, formatTime(now))
+	return err
+}
+
+// ClearLoginFailures forgets a username's failure count after a sign-in.
+func (db *DB) ClearLoginFailures(username string) error {
+	_, err := db.sql.Exec(`DELETE FROM login_attempts WHERE username = ?`, username)
+	return err
 }

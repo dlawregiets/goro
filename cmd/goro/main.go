@@ -271,7 +271,8 @@ func newApp(cfg config) (*app, error) {
 	// Loopback mode sits behind a TLS-terminating proxy by design, so its
 	// cookies stay Secure; only the explicit GORO_INSECURE_HTTP development
 	// opt-in serves plain-HTTP cookies.
-	ui := admin.New(db, cipher, cfg.insecureHTTP, cfg.modelsDevURL)
+	ui := admin.New(db, cipher, cfg.insecureHTTP, cfg.modelsDevURL, cfg.allowPrivateProviders,
+		cfg.trustForwardedHost || cfg.httpLoopback)
 	// Only the admin app bootstraps the account it is the UI for; an api
 	// process must leave the database exactly as it found it. A recovery run is
 	// the exception: it needs the account it was asked to reset.
@@ -282,7 +283,7 @@ func newApp(cfg config) (*app, error) {
 		}
 	}
 
-	return &app{cfg: cfg, db: db, cipher: cipher, admin: ui, proxy: proxy.New(db, cipher)}, nil
+	return &app{cfg: cfg, db: db, cipher: cipher, admin: ui, proxy: proxy.New(db, cipher, cfg.allowPrivateProviders)}, nil
 }
 
 // openDB opens storage in the flavour the mode allows. Only the admin app
@@ -313,7 +314,31 @@ func (a *app) handler() http.Handler {
 		mux.Handle("/v1/", a.proxy.Handler())
 		mux.Handle("/", a.admin.Handler())
 	}
-	return boundedBody(mux)
+	return securityHeaders(boundedBody(mux), a.cfg)
+}
+
+// contentSecurityPolicy covers the admin UI's own inline script/style blocks;
+// frame-ancestors denies framing outright (clickjacking), and form-action
+// pins submissions to Goro itself.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+	"style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'self'; " +
+	"form-action 'self'; frame-ancestors 'none'"
+
+// securityHeaders sets the browser-facing hardening headers on every
+// response, UI and API alike. HSTS only makes sense when Goro itself serves
+// TLS; behind a TLS-terminating proxy (loopback mode) the proxy owns it.
+func securityHeaders(next http.Handler, cfg config) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		if !cfg.httpLoopback && !cfg.insecureHTTP {
+			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // maxBodyBytes bounds every request body, including unauthenticated ones like
