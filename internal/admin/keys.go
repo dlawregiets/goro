@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -113,15 +114,20 @@ func (a *Admin) revokeKey(w http.ResponseWriter, r *http.Request) {
 }
 
 // ownsKey reports whether id belongs to userID.
+// ownsKey reports whether key id belongs to userID. It resolves the owner
+// directly rather than listing the user's keys: the list view hides expired
+// keys (which must still be revocable) and treats userID 0 as "every user",
+// which a scoped ownership check must never silently mean.
 func (a *Admin) ownsKey(userID, id int64) (bool, error) {
-	keys, err := a.db.ListAPIKeys(userID)
+	if userID <= 0 {
+		return false, nil
+	}
+	owner, err := a.db.APIKeyUserID(id)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	for _, k := range keys {
-		if k.ID == id {
-			return true, nil
-		}
-	}
-	return false, nil
+	return owner == userID, nil
 }

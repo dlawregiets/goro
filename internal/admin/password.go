@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -36,12 +37,15 @@ var commonPasswords = map[string]bool{
 
 // passwordProblem returns why a newly chosen password is not acceptable, or
 // "" when it is. Every entry point that sets a user-chosen password uses it.
+// The minimum counts characters (runes); the maximum counts bytes, because
+// bcrypt's 72-byte input limit is in bytes — a 12-rune password of multibyte
+// characters must not sneak past the minimum on byte length alone.
 func passwordProblem(password string) string {
 	switch {
-	case len(password) < minPasswordLength:
+	case utf8.RuneCountInString(password) < minPasswordLength:
 		return "The password must be at least 12 characters."
 	case len(password) > maxPasswordLength:
-		return "The password must be at most 72 characters."
+		return "The password must be at most 72 bytes."
 	case commonPasswords[strings.ToLower(strings.TrimSuffix(password, "!"))] ||
 		commonPasswords[strings.ToLower(password)]:
 		return "That password is too common. Choose a less obvious one."

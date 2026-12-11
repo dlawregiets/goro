@@ -27,7 +27,7 @@
       <td>{{.Username}}{{if .Disabled}} <span class="muted">disabled</span>{{end}}
         {{$uid := .ID}}
         {{range index $.Data.KeysByUser .ID}}
-        <div class="muted"><code>{{.Name}}</code> key{{if .ExpiresAt}} (expires {{.ExpiresAt.Format "2006-01-02"}}){{end}}
+        <div class="muted"><code>{{.Name}}</code> key{{if .ExpiresAt}} (expires {{.ExpiresAt.Format "2006-01-02"}}){{end}}{{if .Expired}} <span class="error">expired</span>{{end}}
           <form class="inline" method="post" action="/admin/users/{{$uid}}/keys/{{.ID}}/revoke"
                 data-confirm-title="Revoke key {{.Name}}?" data-confirm="Any harness using it stops working immediately." data-confirm-ok="revoke">
             <input type="hidden" name="csrf_token" value="{{$.CSRF}}">

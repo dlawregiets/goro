@@ -1,12 +1,16 @@
 package catalog
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/dlawregiets/goro/internal/netguard"
 )
 
 // TestSnippetKeepsValidUTF8 covers the error summary cut: a byte-offset cut can
@@ -146,5 +150,15 @@ func TestEscapeModelPath(t *testing.T) {
 		if got := escapeModelPath(in); got != want {
 			t.Errorf("escapeModelPath(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestGetJSONRefusesPrivateLiteral pins the catalog transport wiring: a
+// private-literal URL must fail closed with ErrBlocked instead of dialing.
+func TestGetJSONRefusesPrivateLiteral(t *testing.T) {
+	var out any
+	err := getJSON(context.Background(), "http://192.168.0.1:9/api.json", "", &out)
+	if !errors.Is(err, netguard.ErrBlocked) {
+		t.Fatalf("getJSON private literal: err = %v, want ErrBlocked", err)
 	}
 }

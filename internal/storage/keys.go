@@ -19,6 +19,9 @@ type APIKey struct {
 	CreatedAt time.Time
 	// ExpiresAt is nil for a key that never expires.
 	ExpiresAt *time.Time
+	// Expired reports whether ExpiresAt is in the past. Only listings that
+	// include expired keys (ListAPIKeysIncludingExpired) set it.
+	Expired bool
 }
 
 // hashKey returns the SHA-256 hex digest used as the stored lookup value.
@@ -97,9 +100,37 @@ func (db *DB) LookupAPIKey(plaintext string) (APIKey, error) {
 // 0: not revoked and not expired. A revoked or expired key keeps its row for
 // the usage history that points at it, but it is no longer shown as live.
 func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
-	query := `SELECT id, user_id, name, created_at, expires_at FROM api_keys
-		WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`
-	args := []any{formatTime(time.Now().UTC())}
+	return db.listAPIKeys(userID, false)
+}
+
+// ListAPIKeysIncludingExpired is ListAPIKeys plus expired keys (marked via
+// Expired), for the admin users page: an admin responding to a leaked key
+// must still be able to see and revoke a key whose expiry has passed.
+func (db *DB) ListAPIKeysIncludingExpired(userID int64) ([]APIKey, error) {
+	return db.listAPIKeys(userID, true)
+}
+
+// APIKeyUserID resolves a live key id to its owner's id, whether or not the
+// key has expired (revoking an expired key is still a meaningful cleanup).
+// Revoked or unknown ids report ErrNotFound.
+func (db *DB) APIKeyUserID(id int64) (int64, error) {
+	var userID int64
+	err := db.sql.QueryRow(
+		`SELECT user_id FROM api_keys WHERE id = ? AND revoked_at IS NULL`, id).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return userID, err
+}
+
+func (db *DB) listAPIKeys(userID int64, includeExpired bool) ([]APIKey, error) {
+	now := time.Now().UTC()
+	query := `SELECT id, user_id, name, created_at, expires_at FROM api_keys WHERE revoked_at IS NULL`
+	args := []any{}
+	if !includeExpired {
+		query += ` AND (expires_at IS NULL OR expires_at > ?)`
+		args = append(args, formatTime(now))
+	}
 	if userID != 0 {
 		query += ` AND user_id = ?`
 		args = append(args, userID)
@@ -131,6 +162,7 @@ func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
 				return nil, err
 			}
 			k.ExpiresAt = new(t)
+			k.Expired = !t.After(now)
 		}
 		keys = append(keys, k)
 	}

@@ -899,14 +899,17 @@ func TestAccountLoginDelayCapsAtEightSeconds(t *testing.T) {
 }
 
 // TestLoginConcurrentGuessesAreSpreadOut pins the handler-level burst
-// behavior: concurrent wrong attempts all run their bcrypt comparison, but
-// their responses finish spread out by the guard's inflight accounting
-// instead of together. (The delay is paid on failure only — see login.)
+// behavior: concurrent wrong attempts run their bcrypt comparisons under the
+// per-account permit (2 at a time), and their responses finish spread out by
+// the guard's inflight accounting instead of together. (The delay is paid on
+// failure only — see login.) A guess that queues past the permit wait on a
+// slow runner answers 429 instead of 401; that is the bound working, not a
+// failure, so most — not necessarily all — must still be real 401s.
 func TestLoginConcurrentGuessesAreSpreadOut(t *testing.T) {
 	f := newFixture(t)
 	f.bootstrapAdmin(t, "admin-password-1")
 
-	const guesses = 12
+	const guesses = 6
 	start := make(chan struct{})
 	statuses := make(chan int, guesses)
 	var wg sync.WaitGroup
@@ -930,13 +933,19 @@ func TestLoginConcurrentGuessesAreSpreadOut(t *testing.T) {
 	close(start)
 	wg.Wait()
 	close(statuses)
+	unauthorized := 0
 	for s := range statuses {
-		if s != http.StatusUnauthorized {
-			t.Fatalf("concurrent guess status = %d, want 401", s)
+		if s == http.StatusUnauthorized {
+			unauthorized++
+		} else if s != http.StatusTooManyRequests {
+			t.Fatalf("concurrent guess status = %d, want 401 or 429", s)
 		}
 	}
+	if unauthorized < 3 {
+		t.Fatalf("only %d of %d concurrent guesses reached a comparison (rest 429); permits too strict", unauthorized, guesses)
+	}
 	if elapsed := time.Since(t0); elapsed < 2*time.Second {
-		t.Fatalf("12 concurrent guesses finished in %v; want the burst spread over at least 2s", elapsed)
+		t.Fatalf("%d concurrent guesses finished in %v; want the burst spread over at least 2s", guesses, elapsed)
 	}
 }
 
@@ -946,20 +955,48 @@ func TestLoginConcurrentGuessesAreSpreadOut(t *testing.T) {
 func TestLoginGuardComparePermits(t *testing.T) {
 	var g loginGuard
 	for range loginComparePermits {
-		if !g.acquireCompare("acct|alice") {
+		if !g.acquireCompare("acct|alice", loginComparePermits, 50*time.Millisecond) {
 			t.Fatal("permit denied below the limit")
 		}
 	}
-	if g.acquireCompare("acct|alice") {
-		// The call above waits loginCompareWait; a granted third permit
-		// means the bound does not hold.
+	if g.acquireCompare("acct|alice", loginComparePermits, 50*time.Millisecond) {
 		t.Fatal("third concurrent comparison permit granted")
 	}
-	if !g.acquireCompare("acct|bob") {
+	if !g.acquireCompare("acct|bob", loginComparePermits, 50*time.Millisecond) {
 		t.Fatal("permit denied for a different account")
 	}
 	g.releaseCompare("acct|alice")
-	if !g.acquireCompare("acct|alice") {
+	if !g.acquireCompare("acct|alice", loginComparePermits, 50*time.Millisecond) {
 		t.Fatal("permit still denied after a release")
+	}
+	// The server-wide bound is separate: filling the global permits must not
+	// depend on which account asks.
+	var g2 loginGuard
+	for range loginGlobalComparePermits {
+		if !g2.acquireCompare("global", loginGlobalComparePermits, 50*time.Millisecond) {
+			t.Fatal("global permit denied below the limit")
+		}
+	}
+	if g2.acquireCompare("global", loginGlobalComparePermits, 50*time.Millisecond) {
+		t.Fatal("global comparison bound exceeded")
+	}
+}
+
+// TestBareSessionCookieRejectedInSecureMode pins the __Host- defence: a valid
+// token presented under the bare goro_session name must NOT authenticate in
+// secure mode (a hostile subdomain can toss that name with Domain=...). The
+// stale-cookie test covers the other-name clearing branch; this one covers
+// the credential rejection itself.
+func TestBareSessionCookieRejectedInSecureMode(t *testing.T) {
+	f := newFixture(t) // plainHTTP=false: secure mode
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
+
+	bare := &http.Cookie{Name: sessionCookie, Value: session.Value}
+	resp := f.get(t, "/", bare)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+		t.Fatalf("bare cookie with valid token: status = %d Location = %q, want 303 /login",
+			resp.StatusCode, resp.Header.Get("Location"))
 	}
 }

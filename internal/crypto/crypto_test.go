@@ -67,10 +67,12 @@ func TestParseMasterKey(t *testing.T) {
 	}
 
 	invalid := map[string]string{
-		"empty":      "",
-		"short":      "short",
-		"16 bytes":   hex.EncodeToString(key[:16]),
-		"whitespace": "  ",
+		"empty":         "",
+		"short":         "short",
+		"16 bytes":      hex.EncodeToString(key[:16]),
+		"whitespace":    "  ",
+		"repeated byte": strings.Repeat("ab", 32),
+		"all zero":      hex.EncodeToString(make([]byte, 32)),
 	}
 	for name, s := range invalid {
 		if _, err := ParseMasterKey(s); err == nil {

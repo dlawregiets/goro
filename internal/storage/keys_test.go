@@ -147,6 +147,20 @@ func TestExpiredAPIKeyIsRejected(t *testing.T) {
 	if len(keys) != 1 || keys[0].Name != "fresh" || keys[0].ExpiresAt == nil {
 		t.Fatalf("listing = %+v, want only the live key with its expiry", keys)
 	}
+
+	// The including-expired listing (admin page) carries both, with the dead
+	// one marked Expired so it can still be shown and revoked.
+	all, err := db.ListAPIKeysIncludingExpired(user.ID)
+	if err != nil {
+		t.Fatalf("ListAPIKeysIncludingExpired: %v", err)
+	}
+	byName := make(map[string]APIKey, len(all))
+	for _, k := range all {
+		byName[k.Name] = k
+	}
+	if len(all) != 2 || !byName["old"].Expired || byName["fresh"].Expired {
+		t.Fatalf("including-expired listing = %+v, want old expired + fresh live", all)
+	}
 }
 
 // TestMustChangeOwnerKeyIsRejected pins the forced-change gate on the API

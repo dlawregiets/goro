@@ -38,9 +38,10 @@ const loginFailWindow = 15 * time.Minute
 //
 // The delay alone would not bound parallel guessing — every goroutine in a
 // burst could run its bcrypt comparison at once and merely have its response
-// held — so login also holds a comparison permit (see acquireCompare): at
-// most loginComparePermits bcrypt comparisons per account run at any moment,
-// which is what actually caps guesses per second. Permits are released as
+// held — so login also holds comparison permits (see acquireCompare): at
+// most loginComparePermits bcrypt comparisons per account, and
+// loginGlobalComparePermits server-wide, run at any moment, which is what
+// actually caps guesses per second. Permits are released as
 // soon as the comparison finishes, before any failure delay is slept.
 type loginGuard struct {
 	mu        sync.Mutex
@@ -48,23 +49,29 @@ type loginGuard struct {
 	comparing map[string]int
 }
 
-// loginComparePermits bounds concurrent password comparisons per account.
-const loginComparePermits = 2
+// loginComparePermits bounds concurrent password comparisons per account,
+// and loginGlobalComparePermits bounds them server-wide: per-account permits
+// alone would let a spray of distinct usernames run unbounded concurrent
+// bcrypt work (each against the dummy hash for unknown names).
+const (
+	loginComparePermits       = 2
+	loginGlobalComparePermits = 8
+)
 
 // loginCompareWait bounds how long login queues for a comparison permit
 // before answering 429.
 const loginCompareWait = 5 * time.Second
 
-// acquireCompare waits (polling) for a comparison permit for key, reporting
-// false when none frees up within loginCompareWait.
-func (g *loginGuard) acquireCompare(key string) bool {
-	deadline := time.Now().Add(loginCompareWait)
+// acquireCompare waits (polling) for one of key's limit comparison permits,
+// reporting false when none frees up within timeout.
+func (g *loginGuard) acquireCompare(key string, limit int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
 	for {
 		g.mu.Lock()
 		if g.comparing == nil {
 			g.comparing = make(map[string]int)
 		}
-		if g.comparing[key] < loginComparePermits {
+		if g.comparing[key] < limit {
 			g.comparing[key]++
 			g.mu.Unlock()
 			return true
@@ -335,13 +342,27 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	// Register the attempt (so parallel guesses count inflight) but do not
 	// sleep yet: the delay is paid only by *failed* attempts below, so a
 	// correct password is never slowed by an attacker's failures. What does
-	// gate parallel guessing is the comparison permit: at most
-	// loginComparePermits bcrypt comparisons per account at once, queued
-	// briefly, then 429 — delaying responses alone would let a burst run
+	// gate parallel guessing is the comparison permits: at most
+	// loginComparePermits per account and loginGlobalComparePermits
+	// server-wide at once, queued briefly, then 429 — delaying responses
+	// alone would let a burst run
 	// every comparison immediately.
 	delay := a.guard.enter(guardKey)
 	compareKey := "acct|" + username
-	if !a.guard.acquireCompare(compareKey) {
+	acctHeld := a.guard.acquireCompare(compareKey, loginComparePermits, loginCompareWait)
+	globalHeld := acctHeld && a.guard.acquireCompare("global", loginGlobalComparePermits, loginCompareWait)
+	releaseCompare := func() {
+		if globalHeld {
+			a.guard.releaseCompare("global")
+			globalHeld = false
+		}
+		if acctHeld {
+			a.guard.releaseCompare(compareKey)
+			acctHeld = false
+		}
+	}
+	if !acctHeld || !globalHeld {
+		releaseCompare()
 		a.guard.leave(guardKey, false)
 		log.Printf("goro: login busy user=%q ip=%q", username, ip)
 		a.render(w, http.StatusTooManyRequests, "login.html", viewData{Error: "Too many attempts for this account. Wait a moment and try again."})
@@ -350,7 +371,7 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 
 	user, err := a.db.UserByUsername(username)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
-		a.guard.releaseCompare(compareKey)
+		releaseCompare()
 		a.guard.leave(guardKey, false)
 		a.render(w, http.StatusInternalServerError, "login.html", viewData{Error: "Internal error."})
 		return
@@ -367,17 +388,15 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	// The comparison runs unconditionally (its cost is the timing cover);
 	// only its meaning is discarded for unknown users.
 	passwordMatches := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-	a.guard.releaseCompare(compareKey)
+	releaseCompare()
 	if !found || !passwordMatches || user.Disabled {
 		a.guard.leave(guardKey, false)
-		// Only real accounts accrue the persistent counter: recording
-		// failures for invented usernames would let an unauthenticated
-		// spray grow login_attempts row by row (the in-memory guard still
-		// throttles those per IP+name).
-		var recordErr error
-		if found {
-			recordErr = a.db.RecordLoginFailure(username)
-		}
+		// Record every failed name, invented or real: the table is keyed by
+		// fixed-size digests and row-capped, and skipping unknown names
+		// would make real accounts answer measurably slower than invented
+		// ones from the 6th failure on — a username oracle defeating the
+		// dummy-hash timing cover.
+		recordErr := a.db.RecordLoginFailure(username)
 		if recordErr != nil {
 			// The throttle's write half must not fail silently open while
 			// its read half fails closed: log it and pay the cap delay.

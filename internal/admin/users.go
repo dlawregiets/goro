@@ -51,7 +51,9 @@ func (a *Admin) renderUsers(w http.ResponseWriter, status int, r *http.Request, 
 		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list users."})
 		return
 	}
-	keys, err := a.db.ListAPIKeys(0)
+	// Including expired: the admin must be able to see (marked Expired) and
+	// revoke a key whose expiry has passed, not lose sight of it.
+	keys, err := a.db.ListAPIKeysIncludingExpired(0)
 	if err != nil {
 		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list API keys."})
 		return

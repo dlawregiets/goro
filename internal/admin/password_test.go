@@ -276,6 +276,10 @@ func TestPasswordProblem(t *testing.T) {
 		{strings.Repeat("a", 73), true},
 		{"a-distinct-passphrase", false},
 		{"correct-horse-battery", false},
+		// The minimum counts characters, not bytes: six 3-byte runes are
+		// 18 bytes but only 6 characters; twelve of them pass.
+		{"éééééé", true},
+		{"éééééééééééé", false},
 	}
 	for _, tc := range cases {
 		if got := passwordProblem(tc.password) != ""; got != tc.problem {

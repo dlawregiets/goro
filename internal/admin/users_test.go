@@ -490,6 +490,18 @@ func TestAdminRevokesAnotherUsersKey(t *testing.T) {
 		t.Fatalf("key gone after wrong-owner attempt: %v", err)
 	}
 
+	// User id 0 must not widen into the ListAPIKeys "all users" sentinel.
+	resp = f.post(t, "/admin/users/0/keys/"+itoa(keyID)+"/revoke", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("revoke under user 0: status = %d, want 404", resp.StatusCode)
+	}
+	if _, err := f.db.LookupAPIKey(plain); err != nil {
+		t.Fatalf("key gone after user-0 attempt: %v", err)
+	}
+
 	resp = f.post(t, "/admin/users/"+itoa(bob.ID)+"/keys/"+itoa(keyID)+"/revoke", url.Values{
 		"csrf_token": {token},
 	}, session)

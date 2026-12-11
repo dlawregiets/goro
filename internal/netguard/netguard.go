@@ -107,7 +107,19 @@ func DialContext(allowPrivate bool) func(ctx context.Context, network, addr stri
 		// The literal "localhost" spelling is the operator-named local
 		// gateway and stays allowed, as do loopback literals handled above.
 		allowLoopback := allowPrivate || strings.EqualFold(host, "localhost")
-		var lastErr error
+		// Dial the allowed addresses in parallel and take the first success
+		// (the transport's usual Happy Eyeballs shape): trying them one by
+		// one would stall up to the dial timeout per dead address — 30s on
+		// a name whose first record is unreachable. Cancelling the context
+		// on success aborts the losing dials.
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		type result struct {
+			conn net.Conn
+			err  error
+		}
+		results := make(chan result, len(addrs))
+		allowed := 0
 		blocked := false
 		for _, a := range addrs {
 			ip, ok := netip.AddrFromSlice(a.IP)
@@ -119,11 +131,19 @@ func DialContext(allowPrivate bool) func(ctx context.Context, network, addr stri
 				blocked = true
 				continue
 			}
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if err == nil {
-				return conn, nil
+			allowed++
+			go func(addr string) {
+				conn, err := dialer.DialContext(ctx, network, addr)
+				results <- result{conn, err}
+			}(net.JoinHostPort(ip.String(), port))
+		}
+		var lastErr error
+		for range allowed {
+			r := <-results
+			if r.err == nil {
+				return r.conn, nil
 			}
-			lastErr = err
+			lastErr = r.err
 		}
 		if lastErr != nil {
 			return nil, lastErr
