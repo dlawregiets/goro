@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -614,8 +615,10 @@ func TestLoginThrottleIsPerAccount(t *testing.T) {
 	}
 }
 
-// TestLoginGuardCountsInFlight covers the parallel-guess bypass: attempts that
-// arrive together must not all observe zero failures.
+// TestLoginGuardCountsInFlight covers the guard's inflight accounting at the
+// unit level: attempts that arrive together must not all observe zero delay.
+// The handler-level spread of a concurrent burst is pinned separately by
+// TestLoginConcurrentGuessesAreSpreadOut.
 func TestLoginGuardCountsInFlight(t *testing.T) {
 	g := loginGuard{}
 	const key = "1.2.3.4|alice"
@@ -886,5 +889,47 @@ func TestAccountLoginDelayCapsAtEightSeconds(t *testing.T) {
 		if got := f.admin.accountLoginDelay("admin"); got != tc.want {
 			t.Fatalf("after %d failures: delay = %v, want %v", tc.failures, got, tc.want)
 		}
+	}
+}
+
+// TestLoginConcurrentGuessesAreSpreadOut pins the handler-level burst
+// behavior: concurrent wrong attempts all run their bcrypt comparison, but
+// their responses finish spread out by the guard's inflight accounting
+// instead of together. (The delay is paid on failure only — see login.)
+func TestLoginConcurrentGuessesAreSpreadOut(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+
+	const guesses = 12
+	start := make(chan struct{})
+	statuses := make(chan int, guesses)
+	var wg sync.WaitGroup
+	for range guesses {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
+				"username": {"concurrent-victim"}, "password": {"wrong-guess"},
+			})
+			if err != nil {
+				statuses <- -1
+				return
+			}
+			resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	t0 := time.Now()
+	close(start)
+	wg.Wait()
+	close(statuses)
+	for s := range statuses {
+		if s != http.StatusUnauthorized {
+			t.Fatalf("concurrent guess status = %d, want 401", s)
+		}
+	}
+	if elapsed := time.Since(t0); elapsed < 2*time.Second {
+		t.Fatalf("12 concurrent guesses finished in %v; want the burst spread over at least 2s", elapsed)
 	}
 }

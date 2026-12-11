@@ -94,11 +94,12 @@ func (db *DB) LookupAPIKey(plaintext string) (APIKey, error) {
 }
 
 // ListAPIKeys returns a user's active keys, or every active key when userID is
-// 0. A revoked key keeps its row for the usage history that points at it, but
-// it is no longer shown.
+// 0: not revoked and not expired. A revoked or expired key keeps its row for
+// the usage history that points at it, but it is no longer shown as live.
 func (db *DB) ListAPIKeys(userID int64) ([]APIKey, error) {
-	query := `SELECT id, user_id, name, created_at, expires_at FROM api_keys WHERE revoked_at IS NULL`
-	args := []any{}
+	query := `SELECT id, user_id, name, created_at, expires_at FROM api_keys
+		WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`
+	args := []any{formatTime(time.Now().UTC())}
 	if userID != 0 {
 		query += ` AND user_id = ?`
 		args = append(args, userID)

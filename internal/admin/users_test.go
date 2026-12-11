@@ -553,3 +553,38 @@ func TestCreateKeyExpiryDaysParsing(t *testing.T) {
 		t.Fatalf("invalid expiries created keys: %d keys, want 1", len(keys))
 	}
 }
+
+// TestCreateKeyHXErrorIsVisible pins the htmx path: a validation error on an
+// HX-Request must come back 200 with the message inside the swapped panel,
+// because htmx does not swap non-2xx responses.
+func TestCreateKeyHXErrorIsVisible(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
+	token := f.csrfFromGET(t, "/keys", session)
+
+	form := url.Values{
+		"csrf_token": {token}, "name": {"bad-expiry"}, "expires_days": {"abc"},
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.srv.URL+"/keys", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.AddCookie(session)
+	resp, err := f.client().Do(req)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HX validation error: status = %d, want 200 so htmx swaps it; body %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, "Expiry must be a whole number of days") {
+		t.Fatalf("HX validation error body lacks the message: %s", body)
+	}
+	if strings.Contains(body, "%!") {
+		t.Fatalf("HX validation error body looks like a template error: %s", body)
+	}
+}

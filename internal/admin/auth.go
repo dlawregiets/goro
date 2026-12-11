@@ -33,8 +33,10 @@ const loginFailWindow = 15 * time.Minute
 // combines IP and username, so behind a reverse proxy — where every browser
 // shares one address — an attacker only throttles the account they are guessing
 // at, and a success clears only that account's slate. Attempts still in flight
-// count toward the delay, so parallel guesses cannot all observe zero failures
-// and run unthrottled.
+// count toward the delay, so a parallel burst's *responses* finish spread out
+// over seconds instead of together. The comparisons themselves are not gated
+// by the delay — login pays it only after a failed attempt, so a correct
+// password is never slowed, and parallel bcrypt cost is the remaining brake.
 type loginGuard struct {
 	mu    sync.Mutex
 	fails map[string]loginFails
@@ -309,11 +311,19 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	passwordMatches := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 	if !found || !passwordMatches || user.Disabled {
 		a.guard.leave(guardKey, false)
-		_ = a.db.RecordLoginFailure(username)
+		recordErr := a.db.RecordLoginFailure(username)
+		if recordErr != nil {
+			// The throttle's write half must not fail silently open while
+			// its read half fails closed: log it and pay the cap delay.
+			log.Printf("goro: record login failure: %v", recordErr)
+		}
 		// Slow the failure response by the worse of the per-IP and
 		// per-account schedules (the account count includes this failure).
 		if accountDelay := a.accountLoginDelay(username); accountDelay > delay {
 			delay = accountDelay
+		}
+		if recordErr != nil && delay < 8*time.Second {
+			delay = 8 * time.Second
 		}
 		time.Sleep(delay)
 		log.Printf("goro: login failure user=%q ip=%q", username, ip)
@@ -321,7 +331,9 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.guard.leave(guardKey, true)
-	_ = a.db.ClearLoginFailures(username)
+	if err := a.db.ClearLoginFailures(username); err != nil {
+		log.Printf("goro: clear login failures: %v", err)
+	}
 	log.Printf("goro: login success user=%q ip=%q", username, ip)
 
 	token, err := a.db.CreateSession(user.ID)

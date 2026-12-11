@@ -116,8 +116,8 @@ func TestAPIKeyLifecycle(t *testing.T) {
 }
 
 // TestExpiredAPIKeyIsRejected covers the optional key expiry: a key whose
-// time has passed resolves exactly like a revoked one, and the listing
-// carries the expiry for the UI.
+// time has passed resolves exactly like a revoked one and no longer lists
+// as active, while a live key's expiry still carries through the listing.
 func TestExpiredAPIKeyIsRejected(t *testing.T) {
 	db := newTestDB(t)
 	user, err := db.CreateUser("alice", "hash", "user")
@@ -144,8 +144,8 @@ func TestExpiredAPIKeyIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAPIKeys: %v", err)
 	}
-	if len(keys) != 2 || keys[0].ExpiresAt == nil || keys[1].ExpiresAt == nil {
-		t.Fatalf("listing lost expiries: %+v", keys)
+	if len(keys) != 1 || keys[0].Name != "fresh" || keys[0].ExpiresAt == nil {
+		t.Fatalf("listing = %+v, want only the live key with its expiry", keys)
 	}
 }
 

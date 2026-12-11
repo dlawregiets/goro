@@ -33,6 +33,13 @@ func (a *Admin) renderKeys(w http.ResponseWriter, status int, r *http.Request, p
 	name := "keys.html"
 	if r.Header.Get("HX-Request") == "true" {
 		name = "keys-panel"
+		// htmx does not swap non-2xx responses, so a validation error
+		// rendered into the panel would never reach the user. The error
+		// lives in the panel template; answer 200 for HX form errors so
+		// the swap actually happens.
+		if errMsg != "" {
+			status = http.StatusOK
+		}
 	}
 	a.render(w, status, name, viewData{
 		User:   user,

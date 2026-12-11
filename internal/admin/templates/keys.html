@@ -9,13 +9,13 @@
     <div><label for="expires_days">Expires (days, blank = never)</label><input id="expires_days" name="expires_days" type="number" min="1" max="3650" placeholder="never"></div>
     <button class="primary" type="submit">create key</button>
   </form>
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 </div>
 
 <div id="keys-panel">{{template "keys-panel" .}}</div>
 {{template "footer" .}}{{end}}
 
 {{define "keys-panel"}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Data.Plaintext}}
 <div class="card">
   <p class="ok">New key created. Copy it now — it will not be shown again.</p>
