@@ -243,7 +243,8 @@ docker run --rm -it -v goro-data:/data \
 
 Name the account: `admin` on a database the admin app created, or any other
 username you set up. The password in `GORO_ADMIN_PASSWORD` is set once and the
-command exits; the next sign-in must choose a new password. A disabled account
+command exits; the next sign-in must choose a new password. It must meet the
+usual password policy (12+ characters) — a shorter one is refused. A disabled account
 is enabled again, since the new password is useless otherwise. It never runs
 automatically.
 

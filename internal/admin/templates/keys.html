@@ -31,7 +31,7 @@
     <tr>
       <td>{{.Name}}</td>
       <td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td>
-      <td>{{if .ExpiresAt}}{{.ExpiresAt.Format "2006-01-02"}}{{else}}never{{end}}</td>
+      <td>{{if .ExpiresAt}}{{.ExpiresAt.Format "2006-01-02"}}{{else}}never{{end}}{{if .Expired}} <span class="error">expired</span>{{end}}</td>
       <td>
         <form class="inline" hx-post="/keys/{{.ID}}/revoke" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys/{{.ID}}/revoke"
               data-confirm-title="Revoke &quot;{{.Name}}&quot;?"

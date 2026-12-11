@@ -102,9 +102,13 @@ type loginFails struct {
 }
 
 // loginGuardMaxKeys bounds the in-memory map: an attacker spraying unique
-// usernames must not grow it (and the per-enter expiry sweep under the same
-// mutex) without limit. Least-recently-failed idle entries are dropped first;
-// the per-account database counter still applies to real accounts.
+// usernames must not grow it without limit. The bound is enforced lazily —
+// only when the map is full does enter sweep expired entries and evict the
+// least-recently-failed idle ones, trimming to 90% of the cap so the sort
+// stays rare instead of running on every attempt once an attacker fills the
+// map (each enter would otherwise add one, sort all ~4097 keys under the
+// mutex, and evict one, forever). The per-account database counter still
+// applies to real accounts regardless of eviction here.
 const loginGuardMaxKeys = 4096
 
 // enter registers an attempt and returns how long it must wait first.
@@ -115,23 +119,34 @@ func (g *loginGuard) enter(key string) time.Duration {
 		g.fails = make(map[string]loginFails)
 	}
 	now := time.Now()
-	for k, f := range g.fails {
-		if now.Sub(f.last) > loginFailWindow && f.inflight == 0 {
-			delete(g.fails, k)
-		}
-	}
-	if len(g.fails) > loginGuardMaxKeys {
-		keys := slices.SortedFunc(maps.Keys(g.fails), func(a, b string) int {
-			return g.fails[a].last.Compare(g.fails[b].last)
-		})
-		for _, k := range keys {
-			if len(g.fails) <= loginGuardMaxKeys {
-				break
-			}
-			if g.fails[k].inflight == 0 {
+	// Expiry sweep: every attempt while the map is small (cheap, and keeps
+	// the window semantics exact in normal use); under a spray that fills
+	// the map, only when the cap trips — stale entries are bounded by the
+	// cap either way, and expiry under flood is lazy.
+	sweepExpired := func() {
+		for k, f := range g.fails {
+			if now.Sub(f.last) > loginFailWindow && f.inflight == 0 {
 				delete(g.fails, k)
 			}
 		}
+	}
+	if len(g.fails) > loginGuardMaxKeys {
+		sweepExpired()
+		if len(g.fails) > loginGuardMaxKeys {
+			keys := slices.SortedFunc(maps.Keys(g.fails), func(a, b string) int {
+				return g.fails[a].last.Compare(g.fails[b].last)
+			})
+			for _, k := range keys {
+				if len(g.fails) <= loginGuardMaxKeys*9/10 {
+					break
+				}
+				if g.fails[k].inflight == 0 {
+					delete(g.fails, k)
+				}
+			}
+		}
+	} else if len(g.fails) <= 1024 {
+		sweepExpired()
 	}
 	f := g.fails[key]
 	f.inflight++

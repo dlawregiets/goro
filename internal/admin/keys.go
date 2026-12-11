@@ -25,7 +25,9 @@ func (a *Admin) keysPage(w http.ResponseWriter, r *http.Request) {
 // renderKeys renders the keys page, or only its panel for htmx requests.
 func (a *Admin) renderKeys(w http.ResponseWriter, status int, r *http.Request, plaintext, errMsg string) {
 	user, _ := userFrom(r)
-	keys, err := a.db.ListAPIKeys(user.ID)
+	// Including expired (marked Expired in the template): owners must be
+	// able to see and revoke their own expired keys, matching the admin page.
+	keys, err := a.db.ListAPIKeysIncludingExpired(user.ID)
 	if err != nil {
 		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list keys."})
 		return

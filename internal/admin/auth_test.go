@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -510,7 +511,10 @@ func TestSessionCookieOutlivesTheBrowser(t *testing.T) {
 // looping between / and /login.
 func TestStaleSessionCookieIsCleared(t *testing.T) {
 	f := newFixture(t)
-	stale := &http.Cookie{Name: sessionCookie, Value: "stale-session-token"}
+	// The correctly named (__Host-) cookie with a bogus value: this reaches
+	// the SessionUser failure branch that expires unknown sessions. (The
+	// bare-name cookie is covered by TestBareSessionCookieRejectedInSecureMode.)
+	stale := &http.Cookie{Name: hostSessionCookie, Value: "stale-session-token"}
 
 	resp := f.get(t, "/", stale)
 	defer resp.Body.Close()
@@ -998,5 +1002,23 @@ func TestBareSessionCookieRejectedInSecureMode(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
 		t.Fatalf("bare cookie with valid token: status = %d Location = %q, want 303 /login",
 			resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+// TestLoginGuardEvictsToNinetyPercent pins the lazy bound: once the map
+// crosses the cap, enter trims it to 90% instead of sorting on every
+// subsequent attempt.
+func TestLoginGuardEvictsToNinetyPercent(t *testing.T) {
+	var g loginGuard
+	for i := range loginGuardMaxKeys + 10 {
+		key := "user-" + strconv.Itoa(i)
+		g.enter(key)
+		g.leave(key, false)
+	}
+	g.mu.Lock()
+	n := len(g.fails)
+	g.mu.Unlock()
+	if n > loginGuardMaxKeys*9/10+20 {
+		t.Fatalf("guard map after crossing the cap = %d entries, want trimmed near 90%% of %d", n, loginGuardMaxKeys)
 	}
 }

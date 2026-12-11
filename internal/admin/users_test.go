@@ -600,3 +600,49 @@ func TestCreateKeyHXErrorIsVisible(t *testing.T) {
 		t.Fatalf("HX validation error body looks like a template error: %s", body)
 	}
 }
+
+// TestOwnerSeesAndRevokesExpiredKey pins parity with the admin page: an
+// expired key is listed (marked expired) on the owner's keys page and the
+// self-service revoke still works on it.
+func TestOwnerSeesAndRevokesExpiredKey(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+	bob := f.addUser(t, "bob", "bob-pw", "user")
+	past := time.Now().Add(-time.Hour)
+	if _, _, err := f.db.CreateAPIKeyExpiring(bob.ID, "old-key", &past); err != nil {
+		t.Fatalf("CreateAPIKeyExpiring: %v", err)
+	}
+	keys := mustListKeys(t, f.db, bob.ID)
+	if len(keys) != 0 {
+		t.Fatalf("active listing shows expired key: %+v", keys)
+	}
+
+	session := f.login(t, "bob", "bob-pw")
+	page := f.body(t, f.get(t, "/keys", session))
+	if !strings.Contains(page, "old-key") || !strings.Contains(page, "expired") {
+		t.Fatalf("owner keys page lacks the expired key or its marker: %s", page)
+	}
+
+	all := mustListKeysIncludingExpired(t, f.db, bob.ID)
+	if len(all) != 1 {
+		t.Fatalf("including-expired listing = %d keys, want 1", len(all))
+	}
+	token := f.csrfFromGET(t, "/keys", session)
+	resp := f.post(t, "/keys/"+itoa(all[0].ID)+"/revoke", url.Values{"csrf_token": {token}}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("owner revoke expired key: status = %d, want 303", resp.StatusCode)
+	}
+	if rest := mustListKeysIncludingExpired(t, f.db, bob.ID); len(rest) != 0 {
+		t.Fatalf("keys after revoke = %+v, want none", rest)
+	}
+}
+
+func mustListKeysIncludingExpired(t *testing.T, db *storage.DB, userID int64) []storage.APIKey {
+	t.Helper()
+	keys, err := db.ListAPIKeysIncludingExpired(userID)
+	if err != nil {
+		t.Fatalf("ListAPIKeysIncludingExpired: %v", err)
+	}
+	return keys
+}
