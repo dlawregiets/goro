@@ -207,26 +207,21 @@ func (p *Proxy) forward(ctx context.Context, model storage.Model, provider stora
 	return resp.StatusCode, respBody, nil
 }
 
-// sessionHeaders are the request headers with which clients name a
-// conversation for upstream cache affinity. Goro forwards them, with the client
-// id replaced by [scopedSessionID], so a provider can route one conversation's
-// requests to the same replica. x-client-request-id is left out on purpose:
-// many clients and SDKs mint one per request, so it names no conversation.
-var sessionHeaders = []string{
-	"x-session-affinity",
-	"x-session-id",
-	"session-id",
-	"session_id",
-}
+const (
+	// sessionHeader is the client header Goro forwards for upstream cache
+	// affinity. Only this name is unambiguously client-owned; a provider may
+	// treat session-id or session_id as a value it issued.
+	sessionHeader = "x-session-affinity"
+	// openRouterSessionHeader is OpenRouter's client-side session header; the
+	// other OpenAI-compatible names do not mean the same thing there.
+	openRouterSessionHeader = "x-session-id"
+)
 
 // clientSessionID returns the conversation id the client named, preferring the
 // OpenCode header so a client that sends both gets its OpenCode session, or ""
 // when it named none.
 func clientSessionID(in http.Header) string {
-	if v := in.Get("x-opencode-session"); v != "" {
-		return v
-	}
-	for _, name := range sessionHeaders {
+	for _, name := range []string{"x-opencode-session", sessionHeader, openRouterSessionHeader} {
 		if v := in.Get(name); v != "" {
 			return v
 		}
@@ -235,14 +230,17 @@ func clientSessionID(in http.Header) string {
 }
 
 // scopedSessionID derives the id Goro sends upstream from the authenticated
-// user and the client's id. Mixing in the user id keeps two users who pick the
-// same value off each other's provider-side session; the result is UUID-shaped
-// because an OpenCode provider may expect that format.
-func scopedSessionID(userID int64, clientID string) string {
-	sum := sha256.Sum256([]byte(strconv.FormatInt(userID, 10) + "\x00" + clientID))
+// user, the provider and the client's id. Mixing in the user and provider ids
+// keeps users off each other's provider-side sessions and stops two upstreams
+// from linking one user's traffic. The id is stable, not secret. The version
+// bits say 4 because that is the shape upstreams already received, and some
+// validate it.
+func scopedSessionID(userID, providerID int64, clientID string) string {
+	sum := sha256.Sum256([]byte(strconv.FormatInt(userID, 10) + "\x00" +
+		strconv.FormatInt(providerID, 10) + "\x00" + clientID))
 	var id uuid.UUID
 	copy(id[:], sum[:16])
-	id[6] = id[6]&0x0f | 0x80 // RFC 9562 version 8: name-derived, algorithm defined here
+	id[6] = id[6]&0x0f | 0x40 // version 4 shape; the value is derived, not random
 	id[8] = id[8]&0x3f | 0x80 // RFC 9562 variant
 	return id.String()
 }
@@ -259,11 +257,14 @@ func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider 
 	if err != nil {
 		return nil, err
 	}
-	// The client's session headers go first, so a stored extra header can pin a
-	// provider-issued value instead of the client's.
-	for _, name := range sessionHeaders {
-		if v := in.Get(name); v != "" {
-			req.Header.Set(name, scopedSessionID(userID, v))
+	// The client's session header goes first, so a stored extra header can pin
+	// a provider-issued value instead of the client's.
+	if v := in.Get(sessionHeader); v != "" {
+		req.Header.Set(sessionHeader, scopedSessionID(userID, provider.ID, v))
+	}
+	if provider.Kind == "openrouter" {
+		if v := in.Get(openRouterSessionHeader); v != "" {
+			req.Header.Set(openRouterSessionHeader, scopedSessionID(userID, provider.ID, v))
 		}
 	}
 	// Extra headers go next so a stored name cannot override the content type
@@ -284,7 +285,7 @@ func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider 
 		if id == "" {
 			req.Header.Set("x-opencode-session", uuid.New().String())
 		} else {
-			req.Header.Set("x-opencode-session", scopedSessionID(userID, id))
+			req.Header.Set("x-opencode-session", scopedSessionID(userID, provider.ID, id))
 		}
 	}
 

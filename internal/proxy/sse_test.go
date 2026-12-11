@@ -303,14 +303,14 @@ func TestStreamForwardsSessionID(t *testing.T) {
 	f := newFixture(t)
 	u := newSSEUpstream(t)
 	u.rejectOpts = true // force the stream_options retry path as well
-	f.addSSEModel(t, u)
+	m := f.addSSEModel(t, u)
 	alice, err := f.db.UserByUsername("alice")
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
 	}
 
 	const clientSession = "stream-session"
-	want := scopedSessionID(alice.ID, clientSession)
+	want := scopedSessionID(alice.ID, m.ProviderID, clientSession)
 	resp, err := f.postHeader(t, "/v1/chat/completions", streamBody, f.key,
 		http.Header{"X-Session-Affinity": {clientSession}})
 	if err != nil {
