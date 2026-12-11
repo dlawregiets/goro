@@ -8,8 +8,8 @@ import (
 
 func TestFlashMapping(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	session := f.login(t, "admin", "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	session := f.login(t, "admin", "pw-long-enough")
 
 	cases := map[string]string{
 		"provider-added":   "Provider added.",

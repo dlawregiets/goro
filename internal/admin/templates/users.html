@@ -24,7 +24,18 @@
   <tbody>
   {{range .Data.Users}}
     <tr>
-      <td>{{.Username}}{{if .Disabled}} <span class="muted">disabled</span>{{end}}</td>
+      <td>{{.Username}}{{if .Disabled}} <span class="muted">disabled</span>{{end}}
+        {{$uid := .ID}}
+        {{range index $.Data.KeysByUser .ID}}
+        <div class="muted"><code>{{.Name}}</code> key{{if .ExpiresAt}} (expires {{.ExpiresAt.Format "2006-01-02"}}){{end}}{{if .Expired}} <span class="error">expired</span>{{end}}
+          <form class="inline" method="post" action="/admin/users/{{$uid}}/keys/{{.ID}}/revoke"
+                data-confirm-title="Revoke key {{.Name}}?" data-confirm="Any harness using it stops working immediately." data-confirm-ok="revoke">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <button class="secondary" type="submit">revoke</button>
+          </form>
+        </div>
+        {{end}}
+      </td>
       <td>{{.Role}}</td>
       <td>
         <a href="/admin/users/{{.ID}}/models">models</a>
@@ -33,7 +44,7 @@
               data-confirm="They must change it at next sign-in."
               data-confirm-ok="reset">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-          <input name="password" type="password" placeholder="new password" minlength="8" size="14" required>
+          <input name="password" type="password" placeholder="new password" minlength="12" size="14" required>
           <button class="secondary" type="submit">Reset</button>
         </form>
         {{if ne .Username $.User.Username}}

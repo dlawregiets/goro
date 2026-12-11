@@ -6,15 +6,16 @@
   <form class="row" hx-post="/keys" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <div><label for="name">Key name</label><input id="name" name="name" type="text" placeholder="laptop" required></div>
+    <div><label for="expires_days">Expires (days, blank = never)</label><input id="expires_days" name="expires_days" type="number" min="1" max="3650" placeholder="never"></div>
     <button class="primary" type="submit">create key</button>
   </form>
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 </div>
 
 <div id="keys-panel">{{template "keys-panel" .}}</div>
 {{template "footer" .}}{{end}}
 
 {{define "keys-panel"}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{if .Data.Plaintext}}
 <div class="card">
   <p class="ok">New key created. Copy it now — it will not be shown again.</p>
@@ -24,12 +25,13 @@
 {{end}}
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Name</th><th>Created</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Created</th><th>Expires</th><th></th></tr></thead>
   <tbody>
   {{range .Data.Keys}}
     <tr>
       <td>{{.Name}}</td>
       <td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td>
+      <td>{{if .ExpiresAt}}{{.ExpiresAt.Format "2006-01-02"}}{{else}}never{{end}}{{if .Expired}} <span class="error">expired</span>{{end}}</td>
       <td>
         <form class="inline" hx-post="/keys/{{.ID}}/revoke" hx-target="#keys-panel" hx-swap="innerHTML" method="post" action="/keys/{{.ID}}/revoke"
               data-confirm-title="Revoke &quot;{{.Name}}&quot;?"
@@ -41,7 +43,7 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="3" class="empty">No active API keys — create one above and paste it into your harness as the bearer token.</td></tr>
+    <tr><td colspan="4" class="empty">No active API keys — create one above and paste it into your harness as the bearer token.</td></tr>
   {{end}}
   </tbody>
 </table>

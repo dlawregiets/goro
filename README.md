@@ -43,7 +43,7 @@ and users and their individually allowed model access. Users can create API keys
 ```sh
 export GORO_MASTER_KEY=$(head -c32 /dev/urandom | xxd -p -c32)   # save this somewhere safe
 
-docker run -d --name goro -p 8443:8443 \
+docker run -d --name goro -p 127.0.0.1:8443:8443 \
   -v goro-data:/data \
   -e GORO_MASTER_KEY \
   -e GORO_ADMIN_PASSWORD=choose-something \
@@ -165,10 +165,12 @@ Then create an API key and point your harness at `https://localhost:8443/v1`.
 | `GORO_DB` | `goro.db` | SQLite file. `cert.pem`/`key.pem` live in the same directory. |
 | `GORO_LISTEN` | `:8443` | Listen address. |
 | `GORO_TLS_CERT`, `GORO_TLS_KEY` | unset | Use your own certificate instead of the self-signed one. Set both. |
-| `GORO_ADMIN_PASSWORD` | unset | First start only: the password for the initial `admin` account (surrounding whitespace is trimmed). Goro forces a password change at first sign-in, and this value is never re-applied, so changing it later has no effect. Unset it and one is generated and printed once. |
+| `GORO_ADMIN_PASSWORD` | unset | First start only: the password for the initial `admin` account (surrounding whitespace is trimmed), at least 12 characters — a shorter value fails the first start with an error in the log. Goro forces a password change at first sign-in, and this value is never re-applied, so changing it later has no effect. Unset it and one is generated and printed once. |
 | `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy. Session cookies stay `Secure`, so for development with a browser talking to Goro directly, use `GORO_INSECURE_HTTP=1` with a loopback `GORO_LISTEN` instead. |
 | `GORO_INSECURE_HTTP=1` | off | Serve plain HTTP on any `GORO_LISTEN` address, including non-localhost. Only for networks you already trust (a private LAN or a container network); keys and prompts are unencrypted on the wire. Mutually exclusive with `GORO_HTTP_LOOPBACK`. |
 | `GORO_MODE` | `serve` | Which surface this process serves: `admin`, `api` or `serve`. A subcommand wins over this. See [Running modes](#running-modes). |
+| `GORO_ALLOW_PRIVATE_PROVIDERS=1` | off | Allow provider base URLs on private or reserved addresses (LAN gateways, link-local ranges). Off by default; providers on loopback always work. DNS names are checked again when dialed, so a name resolving to a private address is refused too. |
+| `GORO_TRUST_FORWARDED_HOST=1` | off | Trust `X-Forwarded-Host` in the login CSRF check. Required for sign-in to work behind a reverse proxy that rewrites `Host` (outside loopback mode, which implies it); without it every login is refused as cross-site. Set it only when such a trusted proxy is really in front. |
 
 ### Running modes
 
@@ -241,7 +243,8 @@ docker run --rm -it -v goro-data:/data \
 
 Name the account: `admin` on a database the admin app created, or any other
 username you set up. The password in `GORO_ADMIN_PASSWORD` is set once and the
-command exits; the next sign-in must choose a new password. A disabled account
+command exits; the next sign-in must choose a new password. It must meet the
+usual password policy (12+ characters) — a shorter one is refused. A disabled account
 is enabled again, since the new password is useless otherwise. It never runs
 automatically.
 
@@ -263,6 +266,10 @@ restricted key gets `model_not_found` for anything outside the grant, and
   requests record zero tokens.
 - Token counts are per request. Cost is shown only where the provider reports
   pricing, using the price snapshot in effect at request time.
+- Upstream and catalog requests ignore `HTTP_PROXY`/`HTTPS_PROXY` from the
+  environment: sealed provider keys never transit an env-configured proxy,
+  and provider names resolving to private addresses are refused at dial time
+  (see `GORO_ALLOW_PRIVATE_PROVIDERS`).
 
 ## Development
 

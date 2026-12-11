@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dlawregiets/goro/internal/storage"
 )
@@ -40,8 +41,8 @@ func (f *fixture) body(t *testing.T, resp *http.Response) string {
 // before the account is touched.
 func TestAdminCannotDisableItself(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
 	token := f.csrfFromGET(t, "/admin/users", session)
 
 	admin, err := f.db.UserByUsername("admin")
@@ -76,10 +77,10 @@ func TestAdminCannotDisableItself(t *testing.T) {
 
 func TestUsersPageRequiresAdmin(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	f.addUser(t, "bob", "pw", "user")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	f.addUser(t, "bob", "pw-long-enough", "user")
 
-	adminSession := f.login(t, "admin", "pw")
+	adminSession := f.login(t, "admin", "pw-long-enough")
 	if resp := f.get(t, "/admin/users", adminSession); resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		t.Fatalf("admin /admin/users status = %d, want 200", resp.StatusCode)
@@ -87,7 +88,7 @@ func TestUsersPageRequiresAdmin(t *testing.T) {
 		resp.Body.Close()
 	}
 
-	userSession := f.login(t, "bob", "pw")
+	userSession := f.login(t, "bob", "pw-long-enough")
 	resp := f.get(t, "/admin/users", userSession)
 	body := f.body(t, resp)
 	if resp.StatusCode != http.StatusForbidden {
@@ -99,7 +100,7 @@ func TestUsersPageRequiresAdmin(t *testing.T) {
 
 	token := f.csrfFromGET(t, "/", userSession)
 	resp2 := f.post(t, "/admin/users", url.Values{
-		"csrf_token": {token}, "username": {"eve"}, "password": {"pw"}, "role": {"admin"},
+		"csrf_token": {token}, "username": {"eve"}, "password": {"pw-long-enough"}, "role": {"admin"},
 	}, userSession)
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusForbidden {
@@ -112,12 +113,12 @@ func TestUsersPageRequiresAdmin(t *testing.T) {
 
 func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	adminSession := f.login(t, "admin", "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	adminSession := f.login(t, "admin", "pw-long-enough")
 	token := f.csrfFromGET(t, "/admin/users", adminSession)
 
 	resp := f.post(t, "/admin/users", url.Values{
-		"csrf_token": {token}, "username": {"carol"}, "password": {"carol-pw"}, "role": {"user"},
+		"csrf_token": {token}, "username": {"carol"}, "password": {"carol-password-1"}, "role": {"user"},
 	}, adminSession)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
@@ -128,7 +129,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByUsername carol: %v", err)
 	}
-	if carol.Role != "user" || carol.PasswordHash == "carol-pw" {
+	if carol.Role != "user" || carol.PasswordHash == "carol-password-1" {
 		t.Fatalf("carol = %+v", carol)
 	}
 
@@ -142,7 +143,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	}
 
 	// A browser session and an API key must both stop working at disable time.
-	bobSession := f.login(t, "carol", "carol-pw")
+	bobSession := f.login(t, "carol", "carol-password-1")
 	_, plaintext, err := f.db.CreateAPIKey(carol.ID, "carol-laptop")
 	if err != nil {
 		t.Fatalf("CreateAPIKey: %v", err)
@@ -169,7 +170,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	if page.StatusCode != http.StatusSeeOther || page.Header.Get("Location") != "/login" {
 		t.Fatalf("disabled user session status = %d, Location = %q", page.StatusCode, page.Header.Get("Location"))
 	}
-	login, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"carol"}, "password": {"carol-pw"}})
+	login, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"carol"}, "password": {"carol-password-1"}})
 	if err != nil {
 		t.Fatalf("login as disabled user: %v", err)
 	}
@@ -188,7 +189,7 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 	if err != nil || carol.Disabled {
 		t.Fatalf("carol after enable = %+v, %v", carol, err)
 	}
-	f.login(t, "carol", "carol-pw")
+	f.login(t, "carol", "carol-password-1")
 	if _, err := f.db.LookupAPIKey(plaintext); err == nil {
 		t.Fatal("key came back after enable")
 	}
@@ -198,10 +199,10 @@ func TestAdminCreatesAndDisablesUsers(t *testing.T) {
 // which way to go, so repeating a click cannot flip the account back.
 func TestToggleUsesTheRequestedState(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
 	token := f.csrfFromGET(t, "/admin/users", session)
-	bob := f.addUser(t, "bob", "pw", "user")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
 
 	toggle := func(value string) {
 		t.Helper()
@@ -247,10 +248,10 @@ func TestToggleUsesTheRequestedState(t *testing.T) {
 
 func TestKeysAreScopedToTheirOwner(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	bob := f.addUser(t, "bob", "pw", "user")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
 
-	adminSession := f.login(t, "admin", "pw")
+	adminSession := f.login(t, "admin", "pw-long-enough")
 	adminToken := f.csrfFromGET(t, "/keys", adminSession)
 	resp := f.post(t, "/keys", url.Values{"csrf_token": {adminToken}, "name": {"admin-laptop"}}, adminSession)
 	plaintext := f.body(t, resp)
@@ -274,7 +275,7 @@ func TestKeysAreScopedToTheirOwner(t *testing.T) {
 	}
 
 	// Bob sees no keys of his own and cannot revoke the admin's key.
-	bobSession := f.login(t, "bob", "pw")
+	bobSession := f.login(t, "bob", "pw-long-enough")
 	bobPage := f.body(t, f.get(t, "/keys", bobSession))
 	if strings.Contains(bobPage, "admin-laptop") {
 		t.Fatal("bob sees the admin's key")
@@ -322,8 +323,8 @@ func TestKeysAreScopedToTheirOwner(t *testing.T) {
 // as every other password entry point.
 func TestCreateUserRequiresMinimumPassword(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
 	token := f.csrfFromGET(t, "/admin/users", session)
 
 	resp := f.post(t, "/admin/users", url.Values{
@@ -338,7 +339,7 @@ func TestCreateUserRequiresMinimumPassword(t *testing.T) {
 	}
 
 	resp2 := f.post(t, "/admin/users", url.Values{
-		"csrf_token": {token}, "username": {"shorty"}, "password": {"long-enough"}, "role": {"user"},
+		"csrf_token": {token}, "username": {"shorty"}, "password": {"long-enough-pw"}, "role": {"user"},
 	}, session)
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusSeeOther {
@@ -350,9 +351,9 @@ func TestCreateUserRequiresMinimumPassword(t *testing.T) {
 // admin must see what disabling costs, and the modal must be on the page.
 func TestConfirmModalWording(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	bob := f.addUser(t, "bob", "pw", "user")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
+	session := f.login(t, "admin", "admin-password-1")
 
 	page := func() string { return f.body(t, f.get(t, "/admin/users", session)) }
 
@@ -389,11 +390,11 @@ func TestConfirmModalWording(t *testing.T) {
 // clash must still name the clash, not a generic failure.
 func TestDuplicateUserStillSaysTaken(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
 	token := f.csrfFromGET(t, "/admin/users", session)
 
-	form := url.Values{"csrf_token": {token}, "username": {"admin"}, "password": {"long-enough"}, "role": {"user"}}
+	form := url.Values{"csrf_token": {token}, "username": {"admin"}, "password": {"long-enough-pw"}, "role": {"user"}}
 	resp := f.post(t, "/admin/users", form, session)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
@@ -408,8 +409,8 @@ func TestDuplicateUserStillSaysTaken(t *testing.T) {
 // back to "every model", and the admin-only guard.
 func TestAdminSetsUserModelAccess(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	bob := f.addUser(t, "bob", "pw", "user")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
 
 	p, err := f.db.CreateProvider(storage.Provider{
 		Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1},
@@ -423,7 +424,7 @@ func TestAdminSetsUserModelAccess(t *testing.T) {
 		}
 	}
 
-	adminSession := f.login(t, "admin", "pw")
+	adminSession := f.login(t, "admin", "pw-long-enough")
 	grantPath := "/admin/users/" + itoa(bob.ID) + "/models"
 	page := f.body(t, f.get(t, grantPath, adminSession))
 	if !strings.Contains(page, "fast") || !strings.Contains(page, "big") {
@@ -450,10 +451,198 @@ func TestAdminSetsUserModelAccess(t *testing.T) {
 	}
 
 	// A regular user cannot reach it.
-	bobSession := f.login(t, "bob", "pw")
+	bobSession := f.login(t, "bob", "pw-long-enough")
 	denied := f.get(t, grantPath, bobSession)
 	denied.Body.Close()
 	if denied.StatusCode != http.StatusForbidden {
 		t.Fatalf("regular user grant page status = %d, want 403", denied.StatusCode)
 	}
+}
+
+// TestAdminRevokesAnotherUsersKey covers the admin-side key revocation: the
+// owner can be evicted from a leaked key without disabling their account,
+// and a key id under the wrong user does not resolve.
+func TestAdminRevokesAnotherUsersKey(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+	bob := f.addUser(t, "bob", "bob-pw", "user")
+	alice := f.addUser(t, "alice", "alice-pw", "user")
+	_, plain, err := f.db.CreateAPIKey(bob.ID, "bob-key")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	keyID := int64(-1)
+	for _, k := range mustListKeys(t, f.db, bob.ID) {
+		keyID = k.ID
+	}
+
+	session := f.login(t, "admin", "admin-password-1")
+	token := f.csrfFromGET(t, "/admin/users", session)
+
+	resp := f.post(t, "/admin/users/"+itoa(alice.ID)+"/keys/"+itoa(keyID)+"/revoke", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("revoke under wrong user: status = %d, want 404", resp.StatusCode)
+	}
+	if _, err := f.db.LookupAPIKey(plain); err != nil {
+		t.Fatalf("key gone after wrong-owner attempt: %v", err)
+	}
+
+	// User id 0 must not widen into the ListAPIKeys "all users" sentinel.
+	resp = f.post(t, "/admin/users/0/keys/"+itoa(keyID)+"/revoke", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("revoke under user 0: status = %d, want 404", resp.StatusCode)
+	}
+	if _, err := f.db.LookupAPIKey(plain); err != nil {
+		t.Fatalf("key gone after user-0 attempt: %v", err)
+	}
+
+	resp = f.post(t, "/admin/users/"+itoa(bob.ID)+"/keys/"+itoa(keyID)+"/revoke", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("admin revoke: status = %d, want 303", resp.StatusCode)
+	}
+	if _, err := f.db.LookupAPIKey(plain); err == nil {
+		t.Fatal("key still usable after admin revoke")
+	}
+}
+
+func mustListKeys(t *testing.T, db *storage.DB, userID int64) []storage.APIKey {
+	t.Helper()
+	keys, err := db.ListAPIKeys(userID)
+	if err != nil {
+		t.Fatalf("ListAPIKeys: %v", err)
+	}
+	return keys
+}
+
+// TestCreateKeyExpiryDaysParsing pins the handler's expiry parsing: a valid
+// day count lands on the stored key, and every malformed value is a 400
+// that creates nothing.
+func TestCreateKeyExpiryDaysParsing(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
+	token := f.csrfFromGET(t, "/keys", session)
+	admin, err := f.db.UserByUsername("admin")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+
+	before := time.Now()
+	resp := f.post(t, "/keys", url.Values{
+		"csrf_token": {token}, "name": {"expiring"}, "expires_days": {"30"},
+	}, session)
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusOK || extractKey(body) == "" {
+		t.Fatalf("create expiring key: status = %d; body %s", resp.StatusCode, body)
+	}
+	keys := mustListKeys(t, f.db, admin.ID)
+	if len(keys) != 1 || keys[0].ExpiresAt == nil {
+		t.Fatalf("stored keys = %+v, want one with an expiry", keys)
+	}
+	if exp := *keys[0].ExpiresAt; exp.Before(before.Add(29*24*time.Hour)) || exp.After(before.Add(31*24*time.Hour)) {
+		t.Fatalf("expiry = %v, want ~30 days after %v", exp, before)
+	}
+
+	for _, bad := range []string{"0", "-1", "abc", "3651", "1.5"} {
+		resp := f.post(t, "/keys", url.Values{
+			"csrf_token": {token}, "name": {"bad"}, "expires_days": {bad},
+		}, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expires_days=%q: status = %d, want 400", bad, resp.StatusCode)
+		}
+	}
+	if keys := mustListKeys(t, f.db, admin.ID); len(keys) != 1 {
+		t.Fatalf("invalid expiries created keys: %d keys, want 1", len(keys))
+	}
+}
+
+// TestCreateKeyHXErrorIsVisible pins the htmx path: a validation error on an
+// HX-Request must come back 200 with the message inside the swapped panel,
+// because htmx does not swap non-2xx responses.
+func TestCreateKeyHXErrorIsVisible(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
+	token := f.csrfFromGET(t, "/keys", session)
+
+	form := url.Values{
+		"csrf_token": {token}, "name": {"bad-expiry"}, "expires_days": {"abc"},
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.srv.URL+"/keys", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.AddCookie(session)
+	resp, err := f.client().Do(req)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	body := f.body(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HX validation error: status = %d, want 200 so htmx swaps it; body %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, "Expiry must be a whole number of days") {
+		t.Fatalf("HX validation error body lacks the message: %s", body)
+	}
+	if strings.Contains(body, "%!") {
+		t.Fatalf("HX validation error body looks like a template error: %s", body)
+	}
+}
+
+// TestOwnerSeesAndRevokesExpiredKey pins parity with the admin page: an
+// expired key is listed (marked expired) on the owner's keys page and the
+// self-service revoke still works on it.
+func TestOwnerSeesAndRevokesExpiredKey(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+	bob := f.addUser(t, "bob", "bob-pw", "user")
+	past := time.Now().Add(-time.Hour)
+	if _, _, err := f.db.CreateAPIKeyExpiring(bob.ID, "old-key", &past); err != nil {
+		t.Fatalf("CreateAPIKeyExpiring: %v", err)
+	}
+	keys := mustListKeys(t, f.db, bob.ID)
+	if len(keys) != 0 {
+		t.Fatalf("active listing shows expired key: %+v", keys)
+	}
+
+	session := f.login(t, "bob", "bob-pw")
+	page := f.body(t, f.get(t, "/keys", session))
+	if !strings.Contains(page, "old-key") || !strings.Contains(page, "expired") {
+		t.Fatalf("owner keys page lacks the expired key or its marker: %s", page)
+	}
+
+	all := mustListKeysIncludingExpired(t, f.db, bob.ID)
+	if len(all) != 1 {
+		t.Fatalf("including-expired listing = %d keys, want 1", len(all))
+	}
+	token := f.csrfFromGET(t, "/keys", session)
+	resp := f.post(t, "/keys/"+itoa(all[0].ID)+"/revoke", url.Values{"csrf_token": {token}}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("owner revoke expired key: status = %d, want 303", resp.StatusCode)
+	}
+	if rest := mustListKeysIncludingExpired(t, f.db, bob.ID); len(rest) != 0 {
+		t.Fatalf("keys after revoke = %+v, want none", rest)
+	}
+}
+
+func mustListKeysIncludingExpired(t *testing.T, db *storage.DB, userID int64) []storage.APIKey {
+	t.Helper()
+	keys, err := db.ListAPIKeysIncludingExpired(userID)
+	if err != nil {
+		t.Fatalf("ListAPIKeysIncludingExpired: %v", err)
+	}
+	return keys
 }

@@ -36,12 +36,12 @@ func (f *fixture) seedRequests(t *testing.T, user storage.User, m storage.Model,
 
 func TestAuditScopesRowsByUser(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, err := f.db.UserByUsername("admin")
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
 	}
-	bob := f.addUser(t, "bob", "pw", "user")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
 
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
@@ -57,7 +57,7 @@ func TestAuditScopesRowsByUser(t *testing.T) {
 	f.seedRequests(t, bob, m, 3, nil)
 
 	// bob sees only his own rows.
-	bobSession := f.login(t, "bob", "pw")
+	bobSession := f.login(t, "bob", "pw-long-enough")
 	bobPage := f.body(t, f.get(t, "/audit", bobSession))
 	if got := strings.Count(bobPage, "<td><code>up/model-a</code></td>"); got != 3 {
 		t.Fatalf("bob's audit rows = %d, want 3", got)
@@ -66,7 +66,7 @@ func TestAuditScopesRowsByUser(t *testing.T) {
 		t.Fatalf("bob's audit page lacks the user column: %s", bobPage)
 	}
 
-	adminSession := f.login(t, "admin", "pw")
+	adminSession := f.login(t, "admin", "pw-long-enough")
 	adminPage := f.body(t, f.get(t, "/audit", adminSession))
 	if got := strings.Count(adminPage, "<td><code>up/model-a</code></td>"); got != 5 {
 		t.Fatalf("admin audit rows = %d, want 5 (all users)", got)
@@ -78,7 +78,7 @@ func TestAuditScopesRowsByUser(t *testing.T) {
 
 func TestAuditCostColumnBlankWhenUnknown(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, _ := f.db.UserByUsername("admin")
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
@@ -90,7 +90,7 @@ func TestAuditCostColumnBlankWhenUnknown(t *testing.T) {
 	}
 	f.seedRequests(t, admin, m, 1, nil)
 
-	page := f.body(t, f.get(t, "/audit", f.login(t, "admin", "pw")))
+	page := f.body(t, f.get(t, "/audit", f.login(t, "admin", "pw-long-enough")))
 	if strings.Contains(page, "$") {
 		t.Fatalf("audit page shows a cost for a row with unknown pricing: %s", page)
 	}
@@ -98,7 +98,7 @@ func TestAuditCostColumnBlankWhenUnknown(t *testing.T) {
 
 func TestDashboardRendersCharts(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, _ := f.db.UserByUsername("admin")
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
@@ -110,7 +110,7 @@ func TestDashboardRendersCharts(t *testing.T) {
 	}
 	f.seedRequests(t, admin, m, 2, nil)
 
-	session := f.login(t, "admin", "pw")
+	session := f.login(t, "admin", "pw-long-enough")
 	page := f.body(t, f.get(t, "/", session))
 	if !strings.Contains(page, "<svg") {
 		t.Fatalf("dashboard has no chart: %s", page)
@@ -144,7 +144,7 @@ func assertChartGrid(t *testing.T, page string) {
 
 func TestStatsFilterRanges(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, _ := f.db.UserByUsername("admin")
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
@@ -155,7 +155,7 @@ func TestStatsFilterRanges(t *testing.T) {
 		t.Fatalf("CreateModel: %v", err)
 	}
 	f.seedRequests(t, admin, m, 2, nil)
-	session := f.login(t, "admin", "pw")
+	session := f.login(t, "admin", "pw-long-enough")
 
 	page := f.body(t, f.get(t, "/stats?range=14h", session))
 	if !strings.Contains(page, "Last 14 hours") {
@@ -178,9 +178,9 @@ func TestStatsFilterRanges(t *testing.T) {
 // TestStatsScopesRowsByUser keeps a user's stats off other users' traffic.
 func TestStatsScopesRowsByUser(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, _ := f.db.UserByUsername("admin")
-	f.addUser(t, "bob", "pw", "user")
+	f.addUser(t, "bob", "pw-long-enough", "user")
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
@@ -192,11 +192,11 @@ func TestStatsScopesRowsByUser(t *testing.T) {
 	f.seedRequests(t, admin, m, 2, nil)
 
 	// seedRequests writes 15 tokens a row, so bob's page must show no traffic.
-	bobPage := f.body(t, f.get(t, "/stats", f.login(t, "bob", "pw")))
+	bobPage := f.body(t, f.get(t, "/stats", f.login(t, "bob", "pw-long-enough")))
 	if !strings.Contains(bobPage, "No traffic in this window") {
 		t.Fatalf("bob's stats show the admin's traffic: %s", bobPage)
 	}
-	adminPage := f.body(t, f.get(t, "/stats", f.login(t, "admin", "pw")))
+	adminPage := f.body(t, f.get(t, "/stats", f.login(t, "admin", "pw-long-enough")))
 	if !strings.Contains(adminPage, "<strong>30</strong>") {
 		t.Fatalf("admin stats lack the combined token total: %s", adminPage)
 	}
@@ -205,7 +205,7 @@ func TestStatsScopesRowsByUser(t *testing.T) {
 // TestDashboardAbbreviatesThousands keeps long token totals readable.
 func TestDashboardAbbreviatesThousands(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, _ := f.db.UserByUsername("admin")
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
@@ -218,7 +218,7 @@ func TestDashboardAbbreviatesThousands(t *testing.T) {
 	// seedRequests writes 15 tokens each, so 67 requests make 1005.
 	f.seedRequests(t, admin, m, 67, nil)
 
-	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
+	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw-long-enough")))
 	if !strings.Contains(page, "<strong>1K</strong>") {
 		t.Fatalf("dashboard token total is not abbreviated: %s", page)
 	}
@@ -227,7 +227,7 @@ func TestDashboardAbbreviatesThousands(t *testing.T) {
 // TestAuditGroupsThousands covers the usage table's token columns.
 func TestAuditGroupsThousands(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, _ := f.db.UserByUsername("admin")
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
@@ -245,7 +245,7 @@ func TestAuditGroupsThousands(t *testing.T) {
 		t.Fatalf("InsertRequest: %v", err)
 	}
 
-	page := f.body(t, f.get(t, "/audit", f.login(t, "admin", "pw")))
+	page := f.body(t, f.get(t, "/audit", f.login(t, "admin", "pw-long-enough")))
 	// Fresh input, then the cache reads inside the prompt total, then output.
 	if !strings.Contains(page, "1,234,333 / 234 / 8,901") {
 		t.Fatalf("audit token columns are not grouped: %s", page)
@@ -276,11 +276,11 @@ func TestComma(t *testing.T) {
 
 func TestDashboardEmptyState(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
 	// With no traffic the dashboard explains what to do instead of drawing
 	// three flat charts.
-	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
+	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw-long-enough")))
 	if !strings.Contains(page, "No traffic yet") {
 		t.Fatalf("dashboard with no traffic lacks guidance: %s", page)
 	}
@@ -293,7 +293,7 @@ func TestDashboardEmptyState(t *testing.T) {
 // alias with its token split for the window, biggest first.
 func TestDashboardShowsPerModelTokens(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, _ := f.db.UserByUsername("admin")
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
@@ -310,7 +310,7 @@ func TestDashboardShowsPerModelTokens(t *testing.T) {
 	f.seedRequests(t, admin, big, 3, nil)   // 3 * 10 in, 3 * 5 out, 3 * 2 cache
 	f.seedRequests(t, admin, small, 1, nil) // 1 * 10/5/2
 
-	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw")))
+	page := f.body(t, f.get(t, "/", f.login(t, "admin", "pw-long-enough")))
 	for _, want := range []string{"up/big", "up/small", "Tokens by model"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("dashboard lacks %q: %s", want, page)
@@ -340,12 +340,12 @@ type auditSetup struct {
 func newAuditSetup(t *testing.T) *auditSetup {
 	t.Helper()
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	admin, err := f.db.UserByUsername("admin")
 	if err != nil {
 		t.Fatalf("UserByUsername: %v", err)
 	}
-	bob := f.addUser(t, "bob", "pw", "user")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
 	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
@@ -358,7 +358,7 @@ func newAuditSetup(t *testing.T) *auditSetup {
 	if err != nil {
 		t.Fatalf("CreateModel: %v", err)
 	}
-	return &auditSetup{f: f, session: f.login(t, "admin", "pw"), admin: admin, bob: bob, a: a, b: b}
+	return &auditSetup{f: f, session: f.login(t, "admin", "pw-long-enough"), admin: admin, bob: bob, a: a, b: b}
 }
 
 // seed inserts n rows for user on model, newest minute first, returning the
@@ -496,7 +496,7 @@ func TestAuditUserCannotEscapeScope(t *testing.T) {
 	s.seed(t, s.admin, s.a, 2)
 	s.seed(t, s.bob, s.b, 1)
 
-	bobSession := s.f.login(t, "bob", "pw")
+	bobSession := s.f.login(t, "bob", "pw-long-enough")
 	page := s.f.body(t, s.f.get(t, "/audit?user="+itoa(s.admin.ID), bobSession))
 	if got := strings.Count(page, "<td>bob</td>"); got != 1 {
 		t.Fatalf("bob's rows = %d, want only his own", got)
@@ -561,7 +561,7 @@ func TestAuditModelFilterFollowsGrant(t *testing.T) {
 		t.Fatalf("SetUserAllowedModels: %v", err)
 	}
 
-	bobSession := s.f.login(t, "bob", "pw")
+	bobSession := s.f.login(t, "bob", "pw-long-enough")
 	page := s.f.body(t, s.f.get(t, "/audit", bobSession))
 	if !strings.Contains(page, `<option value="up/model-a"`) {
 		t.Fatalf("bob's dropdown lacks his granted alias: %s", page)

@@ -21,6 +21,13 @@ type config struct {
 	adminPW      string
 	httpLoopback bool
 	insecureHTTP bool
+	// allowPrivateProviders permits provider base URLs on private or
+	// reserved addresses (GORO_ALLOW_PRIVATE_PROVIDERS=1, for LAN gateways).
+	allowPrivateProviders bool
+	// trustForwardedHost honors X-Forwarded-Host in the login CSRF check
+	// (GORO_TRUST_FORWARDED_HOST=1, for proxies that rewrite Host). Loopback
+	// mode implies it: that mode only exists behind a TLS proxy.
+	trustForwardedHost bool
 	// mode is the resolved running mode: admin, api or serve. runWithArgs sets
 	// it, because a subcommand wins over GORO_MODE.
 	mode string
@@ -43,9 +50,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		tlsKey:    getenv("GORO_TLS_KEY"),
 		// Trimmed so a password pasted from a file or a shell substitution does
 		// not carry a stray newline into the hash.
-		adminPW:      strings.TrimSpace(getenv("GORO_ADMIN_PASSWORD")),
-		httpLoopback: getenv("GORO_HTTP_LOOPBACK") == "1",
-		insecureHTTP: getenv("GORO_INSECURE_HTTP") == "1",
+		adminPW:               strings.TrimSpace(getenv("GORO_ADMIN_PASSWORD")),
+		httpLoopback:          getenv("GORO_HTTP_LOOPBACK") == "1",
+		insecureHTTP:          getenv("GORO_INSECURE_HTTP") == "1",
+		allowPrivateProviders: getenv("GORO_ALLOW_PRIVATE_PROVIDERS") == "1",
+		trustForwardedHost:    getenv("GORO_TRUST_FORWARDED_HOST") == "1",
 	}
 
 	if cfg.masterKey == "" {

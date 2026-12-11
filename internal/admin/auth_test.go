@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,7 +54,7 @@ func newFixture(t *testing.T) *fixture {
 
 	// Dead port by default: tests must never fetch the real snapshot. The
 	// provider tests point this at their fake upstream.
-	a := New(db, c, false, "http://127.0.0.1:1/api.json")
+	a := New(db, c, false, "http://127.0.0.1:1/api.json", false, true)
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
 	return &fixture{db: db, admin: a, srv: srv}
@@ -66,10 +68,11 @@ func (f *fixture) client() *http.Client {
 	}
 }
 
-// sessionFrom returns the session cookie a response issued, if any.
+// sessionFrom returns the session cookie a response issued, if any. Secure
+// mode names it __Host-goro_session; either name may come back.
 func (f *fixture) sessionFrom(resp *http.Response) *http.Cookie {
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookie || c.Name == hostSessionCookie {
 			return c
 		}
 	}
@@ -110,7 +113,7 @@ func (f *fixture) login(t *testing.T, username, password string) *http.Cookie {
 		t.Fatalf("login status = %d, want 303; body %s", resp.StatusCode, body)
 	}
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookie || c.Name == hostSessionCookie {
 			return c
 		}
 	}
@@ -201,9 +204,9 @@ func TestBootstrapAdmin(t *testing.T) {
 
 func TestLoginSuccess(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
-	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"pw"}})
+	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"pw-long-enough"}})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -217,7 +220,7 @@ func TestLoginSuccess(t *testing.T) {
 
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookie || c.Name == hostSessionCookie {
 			session = c
 		}
 	}
@@ -238,11 +241,11 @@ func TestLoginSuccess(t *testing.T) {
 
 func TestLoginFailure(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
 	for name, form := range map[string]url.Values{
 		"wrong password": {"username": {"admin"}, "password": {"nope"}},
-		"unknown user":   {"username": {"ghost"}, "password": {"pw"}},
+		"unknown user":   {"username": {"ghost"}, "password": {"pw-long-enough"}},
 	} {
 		f.admin.guard = loginGuard{} // throttling has its own test; skip the sleeps here
 		resp, err := f.client().PostForm(f.srv.URL+"/login", form)
@@ -265,8 +268,8 @@ func TestLoginFailure(t *testing.T) {
 
 func TestCSRFRequired(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	session := f.login(t, "admin", "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	session := f.login(t, "admin", "pw-long-enough")
 
 	// POST without a token is rejected.
 	resp := f.post(t, "/logout", nil, session)
@@ -276,7 +279,7 @@ func TestCSRFRequired(t *testing.T) {
 	}
 
 	// A token minted for another session is rejected too.
-	other := f.login(t, "admin", "pw")
+	other := f.login(t, "admin", "pw-long-enough")
 	otherToken := f.csrfFromGET(t, "/", other)
 
 	resp2 := f.post(t, "/logout", url.Values{"csrf_token": {otherToken}}, session)
@@ -288,8 +291,8 @@ func TestCSRFRequired(t *testing.T) {
 
 func TestLogoutDeletesSession(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
-	session := f.login(t, "admin", "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
+	session := f.login(t, "admin", "pw-long-enough")
 	token := f.csrfFromGET(t, "/", session)
 
 	resp := f.post(t, "/logout", url.Values{"csrf_token": {token}}, session)
@@ -396,7 +399,7 @@ func TestBootstrapAdminRequiresPasswordChange(t *testing.T) {
 
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookie {
+		if c.Name == sessionCookie || c.Name == hostSessionCookie {
 			session = c
 		}
 	}
@@ -490,9 +493,9 @@ func TestBootstrapAdminNeverInventsASecondAdmin(t *testing.T) {
 // restart while the server-side session is still valid.
 func TestSessionCookieOutlivesTheBrowser(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 
-	session := f.login(t, "admin", "admin-pw")
+	session := f.login(t, "admin", "admin-password-1")
 	want := int(storage.SessionLifetime / time.Second)
 	if session.MaxAge != want {
 		t.Fatalf("session cookie MaxAge = %d, want %d (a zero MaxAge is a session cookie)", session.MaxAge, want)
@@ -508,7 +511,10 @@ func TestSessionCookieOutlivesTheBrowser(t *testing.T) {
 // looping between / and /login.
 func TestStaleSessionCookieIsCleared(t *testing.T) {
 	f := newFixture(t)
-	stale := &http.Cookie{Name: sessionCookie, Value: "stale-session-token"}
+	// The correctly named (__Host-) cookie with a bogus value: this reaches
+	// the SessionUser failure branch that expires unknown sessions. (The
+	// bare-name cookie is covered by TestBareSessionCookieRejectedInSecureMode.)
+	stale := &http.Cookie{Name: hostSessionCookie, Value: "stale-session-token"}
 
 	resp := f.get(t, "/", stale)
 	defer resp.Body.Close()
@@ -535,13 +541,13 @@ func TestStaleSessionCookieIsCleared(t *testing.T) {
 // process that minted it.
 func TestCSRFTokenSurvivesRestart(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
 	token := f.csrfFromGET(t, "/keys", session)
 
 	// A second Admin over the same database stands in for a restart: fresh
 	// in-memory state, same sessions.
-	restarted := New(f.db, f.admin.cipher, false, "http://127.0.0.1:1/api.json")
+	restarted := New(f.db, f.admin.cipher, false, "http://127.0.0.1:1/api.json", false, true)
 	req := httptest.NewRequest(http.MethodPost, "/keys", strings.NewReader(url.Values{
 		"csrf_token": {token}, "name": {"from-an-old-form"},
 	}.Encode()))
@@ -564,7 +570,7 @@ func TestCSRFTokenSurvivesRestart(t *testing.T) {
 // is what dominates a real login.
 func TestLoginHidesUnknownUsernames(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 
 	measure := func(username string) time.Duration {
 		f.admin.guard = loginGuard{} // compare bcrypt cost, not the brute-force delay
@@ -591,8 +597,14 @@ func TestLoginHidesUnknownUsernames(t *testing.T) {
 // proxy: one account's failures must not throttle another account's login.
 func TestLoginThrottleIsPerAccount(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	f.addUser(t, "bob", "bob-pw", "user")
+
+	// Baseline bob login first: bcrypt alone can exceed a second on a slow
+	// -race CI runner, so the comparison below is relative to it.
+	start := time.Now()
+	f.login(t, "bob", "bob-pw")
+	baseline := time.Since(start)
 
 	// Burn three failures as alice from the test client's address.
 	for i := range 3 {
@@ -606,15 +618,17 @@ func TestLoginThrottleIsPerAccount(t *testing.T) {
 	}
 
 	// bob signs in from the same address and must not pay alice's delay.
-	start := time.Now()
+	start = time.Now()
 	f.login(t, "bob", "bob-pw")
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("bob's login took %v: one account's failures throttled another account", took)
+	if took := time.Since(start); took > baseline+time.Second {
+		t.Fatalf("bob's login took %v (baseline %v): one account's failures throttled another account", took, baseline)
 	}
 }
 
-// TestLoginGuardCountsInFlight covers the parallel-guess bypass: attempts that
-// arrive together must not all observe zero failures.
+// TestLoginGuardCountsInFlight covers the guard's inflight accounting at the
+// unit level: attempts that arrive together must not all observe zero delay.
+// The handler-level spread of a concurrent burst is pinned separately by
+// TestLoginConcurrentGuessesAreSpreadOut.
 func TestLoginGuardCountsInFlight(t *testing.T) {
 	g := loginGuard{}
 	const key = "1.2.3.4|alice"
@@ -651,9 +665,9 @@ func TestLoginGuardCountsInFlight(t *testing.T) {
 // the attacker's account. A mismatched Origin must be refused.
 func TestLoginRejectsCrossSitePOST(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
-	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+	form := url.Values{"username": {"admin"}, "password": {"pw-long-enough"}}
 
 	forged, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
 	if err != nil {
@@ -705,9 +719,9 @@ func TestLoginRejectsCrossSitePOST(t *testing.T) {
 // form cannot set, so such a login is same-origin, not forged.
 func TestLoginAcceptsProxiedPOST(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
-	form := url.Values{"username": {"admin"}, "password": {"pw"}}
+	form := url.Values{"username": {"admin"}, "password": {"pw-long-enough"}}
 	proxied := func(origin, forwardedHost string) *http.Response {
 		req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
 		if err != nil {
@@ -749,7 +763,7 @@ func TestLoginAcceptsProxiedPOST(t *testing.T) {
 // stolen old password timed into a change mints a session that outlives it.
 func TestStaleAuthSessionIsRevoked(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 
 	admin, err := f.db.UserByUsername("admin")
 	if err != nil {
@@ -789,5 +803,267 @@ func TestStaleAuthSessionIsRevoked(t *testing.T) {
 	}
 	if _, err := f.db.SessionUser(keep); err != nil {
 		t.Fatalf("session wrongly revoked: %v", err)
+	}
+}
+
+// TestStaticDirectoryIsNotListed and TestUnknownPathIs404 pin the two routing
+// tightenings: files are served but their directory is not, and unknown
+// paths are 404 rather than the dashboard catch-all.
+func TestStaticDirectoryIsNotListed(t *testing.T) {
+	f := newFixture(t)
+	resp, err := f.client().Get(f.srv.URL + "/static/")
+	if err != nil {
+		t.Fatalf("GET /static/: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /static/ = %d, want 404", resp.StatusCode)
+	}
+	resp, err = f.client().Get(f.srv.URL + "/static/logo.svg")
+	if err != nil {
+		t.Fatalf("GET /static/logo.svg: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /static/logo.svg = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestUnknownPathIs404(t *testing.T) {
+	f := newFixture(t)
+	resp, err := f.client().Get(f.srv.URL + "/no-such-page")
+	if err != nil {
+		t.Fatalf("GET /no-such-page: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /no-such-page = %d, want 404", resp.StatusCode)
+	}
+}
+
+// TestLoginRejectsForgedForwardedHostByDefault pins the default-off gate: a
+// directly exposed listener must not let a caller forge X-Forwarded-Host to
+// match a cross-site Origin. The fixture enables trust for the proxied-login
+// test; this one turns it back off. Deleting the trustForwardedHost check in
+// crossSiteLogin must fail here.
+func TestLoginRejectsForgedForwardedHostByDefault(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw-long-enough")
+	f.admin.trustForwardedHost = false
+
+	form := url.Values{"username": {"admin"}, "password": {"pw-long-enough"}}
+	req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("X-Forwarded-Host", "evil.example")
+	resp, err := f.client().Do(req)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("forged forwarded host: status = %d, want 403", resp.StatusCode)
+	}
+}
+
+// TestAccountLoginDelayCapsAtEightSeconds pins the persistent backoff
+// schedule, including the range where a naive 1<<(n-6) * time.Second
+// overflows int64 and the delay would vanish (n >= 40).
+func TestAccountLoginDelayCapsAtEightSeconds(t *testing.T) {
+	f := newFixture(t)
+	recorded := 0
+	recordUntil := func(target int) {
+		for recorded < target {
+			if err := f.db.RecordLoginFailure("admin"); err != nil {
+				t.Fatalf("RecordLoginFailure: %v", err)
+			}
+			recorded++
+		}
+	}
+	cases := []struct {
+		failures int
+		want     time.Duration
+	}{
+		{5, 0},
+		{6, time.Second},
+		{8, 4 * time.Second},
+		{9, 8 * time.Second},
+		{40, 8 * time.Second},
+		{200, 8 * time.Second},
+	}
+	for _, tc := range cases {
+		recordUntil(tc.failures)
+		if got := f.admin.accountLoginDelay("admin"); got != tc.want {
+			t.Fatalf("after %d failures: delay = %v, want %v", tc.failures, got, tc.want)
+		}
+	}
+}
+
+// TestLoginConcurrentGuessesAreSpreadOut pins the handler-level burst
+// behavior: concurrent wrong attempts run their bcrypt comparisons under the
+// per-account permit (2 at a time), and their responses finish spread out by
+// the guard's inflight accounting instead of together. (The delay is paid on
+// failure only — see login.) A guess that queues past the permit wait on a
+// slow runner answers 429 instead of 401; that is the bound working, not a
+// failure, so most — not necessarily all — must still be real 401s.
+func TestLoginConcurrentGuessesAreSpreadOut(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+
+	const guesses = 6
+	start := make(chan struct{})
+	statuses := make(chan int, guesses)
+	var wg sync.WaitGroup
+	for range guesses {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{
+				"username": {"concurrent-victim"}, "password": {"wrong-guess"},
+			})
+			if err != nil {
+				statuses <- -1
+				return
+			}
+			resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+	t0 := time.Now()
+	close(start)
+	wg.Wait()
+	close(statuses)
+	unauthorized := 0
+	for s := range statuses {
+		if s == http.StatusUnauthorized {
+			unauthorized++
+		} else if s != http.StatusTooManyRequests {
+			t.Fatalf("concurrent guess status = %d, want 401 or 429", s)
+		}
+	}
+	if unauthorized < 3 {
+		t.Fatalf("only %d of %d concurrent guesses reached a comparison (rest 429); permits too strict", unauthorized, guesses)
+	}
+	if elapsed := time.Since(t0); elapsed < 2*time.Second {
+		t.Fatalf("%d concurrent guesses finished in %v; want the burst spread over at least 2s", guesses, elapsed)
+	}
+}
+
+// TestLoginGuardComparePermits pins the comparison bound: at most
+// loginComparePermits bcrypt comparisons per account run at once, and a
+// permit frees up on release.
+func TestLoginGuardComparePermits(t *testing.T) {
+	var g loginGuard
+	for range loginComparePermits {
+		if !g.acquireCompare("acct|alice", loginComparePermits, 50*time.Millisecond) {
+			t.Fatal("permit denied below the limit")
+		}
+	}
+	if g.acquireCompare("acct|alice", loginComparePermits, 50*time.Millisecond) {
+		t.Fatal("third concurrent comparison permit granted")
+	}
+	if !g.acquireCompare("acct|bob", loginComparePermits, 50*time.Millisecond) {
+		t.Fatal("permit denied for a different account")
+	}
+	g.releaseCompare("acct|alice")
+	if !g.acquireCompare("acct|alice", loginComparePermits, 50*time.Millisecond) {
+		t.Fatal("permit still denied after a release")
+	}
+	// The server-wide bound is separate: filling the global permits must not
+	// depend on which account asks.
+	var g2 loginGuard
+	for range loginGlobalComparePermits {
+		if !g2.acquireCompare("global", loginGlobalComparePermits, 50*time.Millisecond) {
+			t.Fatal("global permit denied below the limit")
+		}
+	}
+	if g2.acquireCompare("global", loginGlobalComparePermits, 50*time.Millisecond) {
+		t.Fatal("global comparison bound exceeded")
+	}
+}
+
+// TestBareSessionCookieRejectedInSecureMode pins the __Host- defence: a valid
+// token presented under the bare goro_session name must NOT authenticate in
+// secure mode (a hostile subdomain can toss that name with Domain=...). The
+// stale-cookie test covers the other-name clearing branch; this one covers
+// the credential rejection itself.
+func TestBareSessionCookieRejectedInSecureMode(t *testing.T) {
+	f := newFixture(t) // plainHTTP=false: secure mode
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
+
+	bare := &http.Cookie{Name: sessionCookie, Value: session.Value}
+	resp := f.get(t, "/", bare)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+		t.Fatalf("bare cookie with valid token: status = %d Location = %q, want 303 /login",
+			resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+// TestLoginGuardEvictsToNinetyPercent pins the lazy bound: once the map
+// crosses the cap, enter trims it to 90% instead of sorting on every
+// subsequent attempt.
+func TestLoginGuardEvictsToNinetyPercent(t *testing.T) {
+	var g loginGuard
+	for i := range loginGuardMaxKeys + 10 {
+		key := "user-" + strconv.Itoa(i)
+		g.enter(key)
+		g.leave(key, false)
+	}
+	g.mu.Lock()
+	n := len(g.fails)
+	g.mu.Unlock()
+	if n > loginGuardMaxKeys*9/10+20 {
+		t.Fatalf("guard map after crossing the cap = %d entries, want trimmed near 90%% of %d", n, loginGuardMaxKeys)
+	}
+}
+
+// TestLoginNullOrigin covers browsers that serialize Origin as "null" on
+// same-origin form POSTs (Firefox private/resist-fingerprinting modes):
+// accepted unless fetch metadata marks the request cross-site, which is the
+// signal a sandboxed cross-origin frame would carry.
+func TestLoginNullOrigin(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+
+	post := func(fetchSite string) *http.Response {
+		form := url.Values{"username": {"admin"}, "password": {"admin-password-1"}}
+		req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "null")
+		if fetchSite != "" {
+			req.Header.Set("Sec-Fetch-Site", fetchSite)
+		}
+		resp, err := f.client().Do(req)
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		return resp
+	}
+
+	resp := post("same-origin")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("null Origin + same-origin fetch metadata: status = %d, want 303", resp.StatusCode)
+	}
+
+	resp = post("cross-site")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("null Origin + cross-site fetch metadata: status = %d, want 403", resp.StatusCode)
+	}
+
+	resp = post("")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("null Origin without fetch metadata: status = %d, want 303", resp.StatusCode)
 	}
 }

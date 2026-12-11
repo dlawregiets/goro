@@ -84,13 +84,13 @@ func devServer(t *testing.T) *httptest.Server {
 // loaded synchronously so the picker never races its background refresh.
 func setupProviders(t *testing.T, f *fixture, upstream *httptest.Server) (*http.Cookie, string) {
 	t.Helper()
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	f.admin.openRouterBase = upstream.URL
 	f.admin.dev = catalog.NewDevSource(upstream.URL + "/api.json")
 	if err := f.admin.dev.Refresh(t.Context()); err != nil {
 		t.Fatalf("load the fake models.dev snapshot: %v", err)
 	}
-	session := f.login(t, "admin", "pw")
+	session := f.login(t, "admin", "pw-long-enough")
 	return session, f.csrfFromGET(t, "/admin/providers", session)
 }
 
@@ -632,7 +632,7 @@ func TestToggleAndDeleteModel(t *testing.T) {
 func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
@@ -647,8 +647,8 @@ func TestProviderRoutesRejectRegularUsers(t *testing.T) {
 		t.Fatalf("CreateModel: %v", err)
 	}
 
-	f.addUser(t, "bob", "pw", "user")
-	bobSession := f.login(t, "bob", "pw")
+	f.addUser(t, "bob", "pw-long-enough", "user")
+	bobSession := f.login(t, "bob", "pw-long-enough")
 	bobToken := f.csrfFromGET(t, "/", bobSession)
 
 	gets := []string{
@@ -1651,6 +1651,40 @@ func TestModelsPageHasUpstreamFilter(t *testing.T) {
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("models page lacks %q", want)
+		}
+	}
+}
+
+// TestValidateProviderSSRFRules pins the base-URL rules added for SSRF
+// hardening: scheme allowlist, no credentials/fragment, and private or
+// reserved literals refused unless the operator opted in. Loopback literals
+// stay allowed (local gateways), at any setting.
+func TestValidateProviderSSRFRules(t *testing.T) {
+	cases := []struct {
+		name         string
+		baseURL      string
+		allowPrivate bool
+		wantErr      string // substring; "" means accepted
+	}{
+		{"ftp scheme", "ftp://api.example.com/v1", false, "http or https"},
+		{"userinfo", "https://user:pass@api.example.com/v1", false, "credentials"},
+		{"fragment", "https://api.example.com/v1#frag", false, "fragment"},
+		{"rfc1918 literal", "http://192.168.1.10/v1", false, "private or reserved"},
+		{"link-local metadata", "https://169.254.169.254/latest", false, "private or reserved"},
+		{"ula literal", "https://[fd00::1]/v1", false, "private or reserved"},
+		{"cgnat literal", "https://100.64.0.1/v1", false, "private or reserved"},
+		{"private opted in", "http://192.168.1.10/v1", true, ""},
+		{"loopback literal", "http://127.0.0.1:11434/v1", false, ""},
+		{"localhost name", "http://localhost:11434/v1", false, ""},
+		{"public https", "https://api.example.com/v1", false, ""},
+	}
+	for _, tc := range cases {
+		got := validateProvider("n", "s", tc.baseURL, "openai", false, tc.allowPrivate)
+		if tc.wantErr == "" && got != "" {
+			t.Errorf("%s: validateProvider(%q) = %q, want accepted", tc.name, tc.baseURL, got)
+		}
+		if tc.wantErr != "" && !strings.Contains(got, tc.wantErr) {
+			t.Errorf("%s: validateProvider(%q) = %q, want error containing %q", tc.name, tc.baseURL, got, tc.wantErr)
 		}
 	}
 }

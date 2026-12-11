@@ -1,8 +1,12 @@
 package admin
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/dlawregiets/goro/internal/storage"
 )
@@ -21,7 +25,9 @@ func (a *Admin) keysPage(w http.ResponseWriter, r *http.Request) {
 // renderKeys renders the keys page, or only its panel for htmx requests.
 func (a *Admin) renderKeys(w http.ResponseWriter, status int, r *http.Request, plaintext, errMsg string) {
 	user, _ := userFrom(r)
-	keys, err := a.db.ListAPIKeys(user.ID)
+	// Including expired (marked Expired in the template): owners must be
+	// able to see and revoke their own expired keys, matching the admin page.
+	keys, err := a.db.ListAPIKeysIncludingExpired(user.ID)
 	if err != nil {
 		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list keys."})
 		return
@@ -30,10 +36,17 @@ func (a *Admin) renderKeys(w http.ResponseWriter, status int, r *http.Request, p
 	name := "keys.html"
 	if r.Header.Get("HX-Request") == "true" {
 		name = "keys-panel"
+		// htmx does not swap non-2xx responses, so a validation error
+		// rendered into the panel would never reach the user. The error
+		// lives in the panel template; answer 200 for HX form errors so
+		// the swap actually happens.
+		if errMsg != "" {
+			status = http.StatusOK
+		}
 	}
 	a.render(w, status, name, viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "keys",
 		Flash:  a.flash(r),
 		Error:  errMsg,
@@ -41,19 +54,31 @@ func (a *Admin) renderKeys(w http.ResponseWriter, status int, r *http.Request, p
 	})
 }
 
-// createKey issues a new key and shows its plaintext once.
+// createKey issues a new key and shows its plaintext once. An optional
+// expires_days field bounds the key's life; blank means it never expires.
 func (a *Admin) createKey(w http.ResponseWriter, r *http.Request) {
 	name := formValue(r, "name")
 	if name == "" {
 		a.renderKeys(w, http.StatusBadRequest, r, "", "A key name is required.")
 		return
 	}
+	var expiresAt *time.Time
+	if days := strings.TrimSpace(r.PostFormValue("expires_days")); days != "" {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 1 || n > 3650 {
+			a.renderKeys(w, http.StatusBadRequest, r, "", "Expiry must be a whole number of days between 1 and 3650, or blank for never.")
+			return
+		}
+		t := time.Now().UTC().Add(time.Duration(n) * 24 * time.Hour)
+		expiresAt = new(t)
+	}
 	user, _ := userFrom(r)
-	_, plaintext, err := a.db.CreateAPIKey(user.ID, name)
+	_, plaintext, err := a.db.CreateAPIKeyExpiring(user.ID, name, expiresAt)
 	if err != nil {
 		a.renderKeys(w, http.StatusInternalServerError, r, "", "Cannot create the key.")
 		return
 	}
+	log.Printf("goro: user %q created API key %q", user.Username, name)
 	a.renderKeys(w, http.StatusOK, r, plaintext, "")
 }
 
@@ -82,6 +107,7 @@ func (a *Admin) revokeKey(w http.ResponseWriter, r *http.Request) {
 		a.renderKeys(w, http.StatusNotFound, r, "", "Unknown key.")
 		return
 	}
+	log.Printf("goro: user %q revoked API key id=%d", user.Username, id)
 	if r.Header.Get("HX-Request") == "true" {
 		a.renderKeys(w, http.StatusOK, r, "", "")
 		return
@@ -90,15 +116,20 @@ func (a *Admin) revokeKey(w http.ResponseWriter, r *http.Request) {
 }
 
 // ownsKey reports whether id belongs to userID.
+// ownsKey reports whether key id belongs to userID. It resolves the owner
+// directly rather than listing the user's keys: the list view hides expired
+// keys (which must still be revocable) and treats userID 0 as "every user",
+// which a scoped ownership check must never silently mean.
 func (a *Admin) ownsKey(userID, id int64) (bool, error) {
-	keys, err := a.db.ListAPIKeys(userID)
+	if userID <= 0 {
+		return false, nil
+	}
+	owner, err := a.db.APIKeyUserID(id)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	for _, k := range keys {
-		if k.ID == id {
-			return true, nil
-		}
-	}
-	return false, nil
+	return owner == userID, nil
 }

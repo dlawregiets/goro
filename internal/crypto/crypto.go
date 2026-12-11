@@ -14,15 +14,30 @@ import (
 // keySize is the AES-256 key length.
 const keySize = 32
 
-// ParseMasterKey decodes a 32-byte master key given as hex or base64.
+// ParseMasterKey decodes a 32-byte master key given as hex or base64. A key
+// made of one repeated byte (all zeros included) carries almost no entropy
+// and is refused: anyone who knows the pattern can open every sealed key.
 func ParseMasterKey(s string) ([]byte, error) {
-	if key, err := hex.DecodeString(s); err == nil && len(key) == keySize {
-		return key, nil
+	var key []byte
+	if decoded, err := hex.DecodeString(s); err == nil && len(decoded) == keySize {
+		key = decoded
+	} else if decoded, err := base64.StdEncoding.DecodeString(s); err == nil && len(decoded) == keySize {
+		key = decoded
 	}
-	if key, err := base64.StdEncoding.DecodeString(s); err == nil && len(key) == keySize {
-		return key, nil
+	if key == nil {
+		return nil, fmt.Errorf("master key must be %d bytes encoded as hex or base64", keySize)
 	}
-	return nil, fmt.Errorf("master key must be %d bytes encoded as hex or base64", keySize)
+	repeated := true
+	for _, b := range key[1:] {
+		if b != key[0] {
+			repeated = false
+			break
+		}
+	}
+	if repeated {
+		return nil, errors.New("master key must not be a single repeated byte")
+	}
+	return key, nil
 }
 
 // Cipher seals and opens upstream API keys with AES-256-GCM.

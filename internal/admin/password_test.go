@@ -53,10 +53,10 @@ func TestChangeOwnPassword(t *testing.T) {
 
 func TestAdminResetsUserPassword(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "pw")
+	f.bootstrapAdmin(t, "pw-long-enough")
 	bob := f.addUser(t, "bob", "bob-old-password", "user")
 
-	session := f.login(t, "admin", "pw")
+	session := f.login(t, "admin", "pw-long-enough")
 	token := f.csrfFromGET(t, "/admin/users", session)
 
 	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/password", url.Values{
@@ -153,7 +153,7 @@ func TestResetUserPassword(t *testing.T) {
 // disabled account cannot sign in, so recovering it enables it too.
 func TestResetUserPasswordEnables(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 	bob := f.addUser(t, "bob", "bob-pw", "user")
 	if err := f.db.SetUserDisabled(bob.ID, true); err != nil {
 		t.Fatalf("SetUserDisabled: %v", err)
@@ -166,23 +166,23 @@ func TestResetUserPasswordEnables(t *testing.T) {
 	if err != nil || got.Disabled {
 		t.Fatalf("bob after recovery = %+v, %v; want enabled", got, err)
 	}
-	f.loginAfterChange(t, "bob", "bob-recovered-pw", "bob-own-pw")
+	f.loginAfterChange(t, "bob", "bob-recovered-pw", "bob-own-password")
 }
 
 // TestAdminResetKeepsDisabledUserDisabled keeps the two resets apart: the UI
 // reset changes a password, while only recovery also lifts a disable.
 func TestAdminResetKeepsDisabledUserDisabled(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 	bob := f.addUser(t, "bob", "bob-pw", "user")
 	if err := f.db.SetUserDisabled(bob.ID, true); err != nil {
 		t.Fatalf("SetUserDisabled: %v", err)
 	}
 
-	session := f.login(t, "admin", "admin-pw")
+	session := f.login(t, "admin", "admin-password-1")
 	token := f.csrfFromGET(t, "/admin/users", session)
 	resp := f.post(t, "/admin/users/"+itoa(bob.ID)+"/password", url.Values{
-		"csrf_token": {token}, "password": {"bob-temp-pw"},
+		"csrf_token": {token}, "password": {"bob-temp-password"},
 	}, session)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
@@ -260,5 +260,30 @@ func TestAdminResetSignsTheUserOut(t *testing.T) {
 
 	if _, err := f.db.SessionUser(bobSession); err == nil {
 		t.Fatal("bob's session survived an admin password reset")
+	}
+}
+
+// TestPasswordProblem pins the shared password rule: length bounds and the
+// common-password denylist.
+func TestPasswordProblem(t *testing.T) {
+	cases := []struct {
+		password string
+		problem  bool
+	}{
+		{"short", true},
+		{"password1234", true},
+		{"Password1234!", true},
+		{strings.Repeat("a", 73), true},
+		{"a-distinct-passphrase", false},
+		{"correct-horse-battery", false},
+		// The minimum counts characters, not bytes: six 3-byte runes are
+		// 18 bytes but only 6 characters; twelve of them pass.
+		{"éééééé", true},
+		{"éééééééééééé", false},
+	}
+	for _, tc := range cases {
+		if got := passwordProblem(tc.password) != ""; got != tc.problem {
+			t.Errorf("passwordProblem(%q) problem = %v, want %v", tc.password, got, tc.problem)
+		}
 	}
 }

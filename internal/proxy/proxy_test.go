@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -43,7 +44,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("CreateAPIKey: %v", err)
 	}
 
-	p := New(db, c)
+	p := New(db, c, false)
 	srv := httptest.NewServer(p.Handler())
 	t.Cleanup(srv.Close)
 	return &fixture{db: db, p: p, srv: srv, key: plain}
@@ -386,5 +387,100 @@ func TestModelsListEmptyGrantHidesEverything(t *testing.T) {
 	}
 	if len(body.Data) != 0 {
 		t.Fatalf("data = %+v, want none", body.Data)
+	}
+}
+
+// TestAuthFailGuard pins the invalid-key allowance: 30 failures from one IP
+// block further attempts, other IPs are unaffected.
+func TestAuthFailGuard(t *testing.T) {
+	p := &Proxy{}
+	if p.authBlocked("203.0.113.1") {
+		t.Fatal("fresh IP blocked")
+	}
+	for range authFailLimit {
+		p.recordAuthFail("203.0.113.1")
+	}
+	if !p.authBlocked("203.0.113.1") {
+		t.Fatal("IP at the limit not blocked")
+	}
+	if p.authBlocked("203.0.113.2") {
+		t.Fatal("unrelated IP blocked by another IP's failures")
+	}
+}
+
+// TestAuthFailGuardIsBounded pins the map cap: spraying distinct source IPs
+// must not grow authFails without bound.
+func TestAuthFailGuardIsBounded(t *testing.T) {
+	p := &Proxy{}
+	for i := range authFailMaxKeys + 1000 {
+		p.recordAuthFail("10.0." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256))
+	}
+	p.authMu.Lock()
+	n := len(p.authFails)
+	p.authMu.Unlock()
+	if n > authFailMaxKeys {
+		t.Fatalf("authFails grew to %d entries, want <= %d", n, authFailMaxKeys)
+	}
+}
+
+// TestAuthThrottleDoesNotBlockValidKey pins the ordering: once an IP has
+// burned its invalid-key allowance, bogus keys get 429 but a valid key from
+// the same IP still works (a shared/NAT/proxied source address must not let
+// an attacker disable the API for everyone else).
+func TestAuthThrottleDoesNotBlockValidKey(t *testing.T) {
+	f := newFixture(t)
+	for range authFailLimit {
+		resp, err := f.get(t, "/v1/models", "goro-bogus")
+		if err != nil {
+			t.Fatalf("bogus key request: %v", err)
+		}
+		resp.Body.Close()
+	}
+	resp, err := f.get(t, "/v1/models", "goro-bogus")
+	if err != nil {
+		t.Fatalf("bogus key request at limit: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("bogus key at limit: status = %d, want 429", resp.StatusCode)
+	}
+	resp, err = f.get(t, "/v1/models", f.key)
+	if err != nil {
+		t.Fatalf("valid key request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid key from throttled IP: status = %d, want 200", resp.StatusCode)
+	}
+}
+
+// TestProxyRefusesPrivateProviderAddress pins the SSRF wiring end to end: a
+// provider whose base URL is a private literal must fail closed (502) through
+// the handler, with the netguard dialer doing the refusing — deleting the
+// DialContext wiring in New would turn this into a dial timeout instead.
+func TestProxyRefusesPrivateProviderAddress(t *testing.T) {
+	f := newFixture(t)
+	sealed, err := f.p.cipher.Seal([]byte("sk-test"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p, err := f.db.CreateProvider(storage.Provider{
+		Name: "Private", Slug: "private", BaseURL: "http://10.0.0.1:9/v1",
+		Kind: "openai", APIKeyEnc: sealed,
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if _, err := f.db.CreateModel(p.ID, "some-model", "priv/model", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.postAs(t, "/v1/chat/completions", `{"model":"priv/model","messages":[]}`, f.key)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("private provider status = %d, want 502 (fail closed)", resp.StatusCode)
 	}
 }

@@ -26,8 +26,8 @@ func captureLog(t *testing.T) *bytes.Buffer {
 // plain HTTP behind a TLS-terminating proxy. The cookie must still be Secure.
 func TestSessionCookieSecureByDefault(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
-	session := f.login(t, "admin", "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
+	session := f.login(t, "admin", "admin-password-1")
 	if !session.Secure {
 		t.Fatal("session cookie lacks Secure; behind a TLS proxy it would travel over plain HTTP")
 	}
@@ -37,7 +37,7 @@ func TestSessionCookieSecureByDefault(t *testing.T) {
 // chose GORO_INSECURE_HTTP needs a cookie the browser sends over plain HTTP.
 func TestSessionCookiePlainHTTPMode(t *testing.T) {
 	f := newFixture(t)
-	a := New(f.db, f.admin.cipher, true, "http://127.0.0.1:1/api.json")
+	a := New(f.db, f.admin.cipher, true, "http://127.0.0.1:1/api.json", false, true)
 	rec := httptest.NewRecorder()
 	a.setSessionCookie(rec, httptest.NewRequest(http.MethodPost, "/login", nil), "tok")
 	cookies := rec.Result().Cookies()
@@ -91,25 +91,46 @@ func TestLoginGuardDelaysAndResets(t *testing.T) {
 	}
 }
 
-// TestLoginSlowsAfterFailure drives the guard through the real handler: one
-// wrong password must make the next attempt from that IP wait.
+// TestLoginSlowsAfterFailure drives the guard through the real handler:
+// failures slow down subsequent *failures*, while a correct password is
+// never delayed by an attacker's failures (the delay is paid after a failed
+// comparison, not before it).
 func TestLoginSlowsAfterFailure(t *testing.T) {
 	f := newFixture(t)
-	f.bootstrapAdmin(t, "admin-pw")
+	f.bootstrapAdmin(t, "admin-password-1")
 
-	resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"wrong"}})
-	if err != nil {
-		t.Fatalf("login: %v", err)
+	// Baseline first: bcrypt alone can exceed a second on a slow -race CI
+	// runner, so "no lockout delay" must be measured against an unthrottled
+	// correct login on the same machine, not an absolute bound.
+	loginTime := func() time.Duration {
+		start := time.Now()
+		f.login(t, "admin", "admin-password-1")
+		return time.Since(start)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("wrong password status = %d, want 401", resp.StatusCode)
+	baseline := loginTime()
+
+	wrong := func() {
+		resp, err := f.client().PostForm(f.srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"wrong"}})
+		if err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong password status = %d, want 401", resp.StatusCode)
+		}
 	}
+	wrong()
 
 	start := time.Now()
-	f.login(t, "admin", "admin-pw")
+	wrong()
 	if elapsed := time.Since(start); elapsed < time.Second {
-		t.Fatalf("attempt after a failure took %v, want at least 1s", elapsed)
+		t.Fatalf("second failure took %v, want at least 1s of throttle", elapsed)
+	}
+
+	// A throttle delay on the correct attempt would be >= 2s (two failures
+	// recorded); baseline+1s separates that from machine noise.
+	if elapsed := loginTime(); elapsed > baseline+time.Second {
+		t.Fatalf("correct password took %v vs baseline %v despite the failures, want no lockout delay", elapsed, baseline)
 	}
 }
 

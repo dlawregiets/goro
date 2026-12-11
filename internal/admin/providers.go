@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/dlawregiets/goro/internal/catalog"
+	"github.com/dlawregiets/goro/internal/netguard"
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
@@ -97,7 +98,7 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 
 	a.render(w, status, "providers.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "providers",
 		Flash:  a.flash(r),
 		Error:  errMsg,
@@ -108,8 +109,12 @@ func (a *Admin) renderProviders(w http.ResponseWriter, status int, r *http.Reque
 // validateProvider checks the fields both provider forms share. The API key is
 // not one of them: it is required on create and optional on edit. httpsOnly
 // rejects cleartext base URLs, which the manual form may need for a local
-// gateway but a third-party snapshot entry must not supply.
-func validateProvider(name, slug, baseURL, kind string, httpsOnly bool) string {
+// gateway but a third-party snapshot entry must not supply. Only http/https
+// are accepted, with no userinfo or fragment. A literal private or reserved
+// IP is refused unless allowPrivate (GORO_ALLOW_PRIVATE_PROVIDERS) is set;
+// DNS names are re-checked at dial time by netguard. Loopback always passes:
+// a provider on this host is a supported setup.
+func validateProvider(name, slug, baseURL, kind string, httpsOnly, allowPrivate bool) string {
 	switch {
 	case name == "":
 		return "A name is required."
@@ -124,8 +129,20 @@ func validateProvider(name, slug, baseURL, kind string, httpsOnly bool) string {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "The base URL must be absolute, for example https://api.example.com/v1."
 	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "The base URL must use http or https."
+	}
+	if u.User != nil {
+		return "The base URL cannot contain credentials; use the API key field."
+	}
+	if u.Fragment != "" {
+		return "The base URL cannot contain a fragment."
+	}
 	if httpsOnly && u.Scheme != "https" {
 		return "The base URL must use https."
+	}
+	if netguard.LiteralBlocked(u.Hostname(), allowPrivate) {
+		return "The base URL is a private or reserved address. Set GORO_ALLOW_PRIVATE_PROVIDERS=1 to allow local-network providers."
 	}
 	if kind != "openai" && kind != "openrouter" {
 		return "Kind must be openai or openrouter."
@@ -174,7 +191,7 @@ func (a *Admin) providerPage(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r)
 	a.render(w, http.StatusOK, "provider.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "providers",
 		Flash:  a.flash(r),
 		Data:   data,
@@ -196,7 +213,7 @@ func (a *Admin) editProviderPage(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r)
 	a.render(w, http.StatusOK, "provider-edit.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "providers",
 		Data:   provider,
 	})
@@ -222,7 +239,7 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	kind := formValue(r, "kind")
 	apiKey := formValue(r, "api_key")
 
-	if msg := validateProvider(name, slug, baseURL, kind, false); msg != "" {
+	if msg := validateProvider(name, slug, baseURL, kind, false, a.allowPrivateProviders); msg != "" {
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
 		return
 	}
@@ -259,6 +276,8 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, saveError(err, "That slug is already in use."))
 		return
 	}
+	actor, _ := userFrom(r)
+	log.Printf("goro: admin %q updated provider %q", actor.Username, slug)
 	http.Redirect(w, r, okWith("/admin/providers", "provider-updated"), http.StatusSeeOther)
 }
 
@@ -412,7 +431,7 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		}
 		name, slug, baseURL, kind = dev.Name, dev.ID, dev.API, dev.Kind()
 	}
-	if msg := validateProvider(name, slug, baseURL, kind, devID != ""); msg != "" {
+	if msg := validateProvider(name, slug, baseURL, kind, devID != "", a.allowPrivateProviders); msg != "" {
 		// The snapshot filter only checks api and npm, so the fields it supplies
 		// are validated like typed ones.
 		if devID != "" {
@@ -445,6 +464,8 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, saveError(err, "That slug is already in use."))
 		return
 	}
+	actor, _ := userFrom(r)
+	log.Printf("goro: admin %q created provider %q", actor.Username, slug)
 	http.Redirect(w, r, okWith("/admin/providers", "provider-added"), http.StatusSeeOther)
 }
 
@@ -464,6 +485,8 @@ func (a *Admin) toggleProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot change that provider.")
 		return
 	}
+	actor, _ := userFrom(r)
+	log.Printf("goro: admin %q toggled provider id=%d", actor.Username, id)
 	http.Redirect(w, r, okWith("/admin/providers", "provider-toggled"), http.StatusSeeOther)
 }
 
@@ -482,6 +505,8 @@ func (a *Admin) deleteProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot delete that provider.")
 		return
 	}
+	actor, _ := userFrom(r)
+	log.Printf("goro: admin %q deleted provider id=%d", actor.Username, id)
 	http.Redirect(w, r, okWith("/admin/providers", "provider-deleted"), http.StatusSeeOther)
 }
 
@@ -541,7 +566,7 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 
 	a.render(w, status, "models.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "providers",
 		Flash:  a.flash(r),
 		Error:  data.Err,

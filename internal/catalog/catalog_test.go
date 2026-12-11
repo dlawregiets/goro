@@ -1,12 +1,16 @@
 package catalog
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/dlawregiets/goro/internal/netguard"
 )
 
 // TestSnippetKeepsValidUTF8 covers the error summary cut: a byte-offset cut can
@@ -132,5 +136,29 @@ func TestDevSnapshotDoesNotFollowRedirects(t *testing.T) {
 
 	if err := NewDevSource(srv.URL + "/api.json").Refresh(t.Context()); err == nil || reached.Load() {
 		t.Fatalf("redirect followed: err = %v, target reached = %v", err, reached.Load())
+	}
+}
+
+func TestEscapeModelPath(t *testing.T) {
+	cases := map[string]string{
+		"deepseek/deepseek-chat": "deepseek/deepseek-chat",
+		"a/../b":                 "a/%2E%2E/b",
+		"a/./b":                  "a/%2E/b",
+		"a b/c?d":                "a%20b/c%3Fd",
+	}
+	for in, want := range cases {
+		if got := escapeModelPath(in); got != want {
+			t.Errorf("escapeModelPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestGetJSONRefusesPrivateLiteral pins the catalog transport wiring: a
+// private-literal URL must fail closed with ErrBlocked instead of dialing.
+func TestGetJSONRefusesPrivateLiteral(t *testing.T) {
+	var out any
+	err := getJSON(context.Background(), "http://192.168.0.1:9/api.json", "", &out)
+	if !errors.Is(err, netguard.ErrBlocked) {
+		t.Fatalf("getJSON private literal: err = %v, want ErrBlocked", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -16,6 +17,9 @@ import (
 // usersData is the users page payload.
 type usersData struct {
 	Users []storage.User
+	// KeysByUser lists each user's live API keys so an admin can revoke a
+	// compromised key without disabling the whole account.
+	KeysByUser map[int64][]storage.APIKey
 }
 
 // userModelsData is the per-user model access page payload.
@@ -47,13 +51,24 @@ func (a *Admin) renderUsers(w http.ResponseWriter, status int, r *http.Request, 
 		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list users."})
 		return
 	}
+	// Including expired: the admin must be able to see (marked Expired) and
+	// revoke a key whose expiry has passed, not lose sight of it.
+	keys, err := a.db.ListAPIKeysIncludingExpired(0)
+	if err != nil {
+		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot list API keys."})
+		return
+	}
+	keysByUser := make(map[int64][]storage.APIKey)
+	for _, k := range keys {
+		keysByUser[k.UserID] = append(keysByUser[k.UserID], k)
+	}
 	a.render(w, status, "users.html", viewData{
 		User:   user,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "users",
 		Flash:  a.flash(r),
 		Error:  errMsg,
-		Data:   usersData{Users: users},
+		Data:   usersData{Users: users, KeysByUser: keysByUser},
 	})
 }
 
@@ -67,8 +82,14 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusBadRequest, r, "Username and a valid role are required.")
 		return
 	}
-	if len(password) < minPasswordLength {
-		a.renderUsers(w, http.StatusBadRequest, r, "The password must be at least 8 characters.")
+	if len(username) > 64 || strings.ContainsFunc(username, func(c rune) bool {
+		return unicode.IsSpace(c) || unicode.IsControl(c)
+	}) {
+		a.renderUsers(w, http.StatusBadRequest, r, "The username cannot contain spaces or control characters, and must be at most 64 characters.")
+		return
+	}
+	if msg := passwordProblem(password); msg != "" {
+		a.renderUsers(w, http.StatusBadRequest, r, msg)
 		return
 	}
 
@@ -81,6 +102,8 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request) {
 		a.renderUsers(w, http.StatusBadRequest, r, saveError(err, "That username is already taken."))
 		return
 	}
+	actor, _ := userFrom(r)
+	log.Printf("goro: admin %q created user %q role=%s", actor.Username, username, role)
 	http.Redirect(w, r, okWith("/admin/users", "user-added"), http.StatusSeeOther)
 }
 
@@ -121,7 +144,40 @@ func (a *Admin) toggleUser(w http.ResponseWriter, r *http.Request) {
 	if !disabled {
 		flash = "user-enabled"
 	}
+	log.Printf("goro: admin %q set user id=%d disabled=%v", user.Username, id, disabled)
 	http.Redirect(w, r, okWith("/admin/users", flash), http.StatusSeeOther)
+}
+
+// revokeUserKey revokes one of user {id}'s API keys at an admin's request. A
+// key id that belongs to somebody else is indistinguishable from a missing
+// one (mirrors the self-service revoke in keys.go).
+func (a *Admin) revokeUserKey(w http.ResponseWriter, r *http.Request) {
+	userID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown user.")
+		return
+	}
+	keyID, err := strconv.ParseInt(r.PathValue("key_id"), 10, 64)
+	if err != nil {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown key.")
+		return
+	}
+	owns, err := a.ownsKey(userID, keyID)
+	if err != nil {
+		a.renderUsers(w, http.StatusInternalServerError, r, "Cannot revoke the key.")
+		return
+	}
+	if !owns {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown key.")
+		return
+	}
+	if err := a.db.RevokeAPIKey(keyID); err != nil {
+		a.renderUsers(w, http.StatusNotFound, r, "Unknown key.")
+		return
+	}
+	actor, _ := userFrom(r)
+	log.Printf("goro: admin %q revoked API key id=%d of user id=%d", actor.Username, keyID, userID)
+	http.Redirect(w, r, okWith("/admin/users", "key-revoked"), http.StatusSeeOther)
 }
 
 // userModelsPage shows which models one user may use.
@@ -164,7 +220,7 @@ func (a *Admin) renderUserModels(w http.ResponseWriter, status int, r *http.Requ
 
 	a.render(w, status, "user-models.html", viewData{
 		User:   admin,
-		CSRF:   a.csrfToken(sessionToken(r)),
+		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "users",
 		Flash:  a.flash(r),
 		Error:  errMsg,

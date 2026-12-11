@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 	"uuid"
 
@@ -150,14 +151,19 @@ func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.P
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, false, err
 	}
+	for key := range payload {
+		switch strings.ToLower(key) {
+		case "model", "models", "fallbacks":
+			delete(payload, key)
+		case "provider":
+			if key != "provider" && provider.Kind == "openrouter" {
+				delete(payload, key)
+			}
+		}
+	}
 	if payload["model"], err = json.Marshal(model.UpstreamID); err != nil {
 		return nil, false, err
 	}
-	// OpenRouter's top-level models/fallbacks would let a client reach a
-	// model Goro never exposed under an allowed alias, billed as the alias.
-	// The provider routing below is the only fallback control Goro honors.
-	delete(payload, "models")
-	delete(payload, "fallbacks")
 
 	// Ask for usage on streams so the audit has token counts. A client that set
 	// stream_options itself keeps full control of the field.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -45,6 +46,11 @@ var schema string
 // DB owns the SQLite connection pool.
 type DB struct {
 	sql *sql.DB
+
+	// loginPrunes counts RecordLoginFailure calls so the login_attempts
+	// prune/cap housekeeping runs every 256th write rather than on every
+	// unauthenticated failure (see RecordLoginFailure).
+	loginPrunes atomic.Uint64
 }
 
 // dsnPragmas ride on the DSN so every pooled connection gets them, not just the
@@ -55,6 +61,12 @@ const dsnPragmas = "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma
 // schema. It is safe to call repeatedly on the same file. Only the admin app
 // calls it: this is the one call that provisions storage.
 func Open(path string) (*DB, error) {
+	// Create the file owner-only before SQLite opens it, so the database
+	// (which holds password hashes and sealed keys) is never briefly
+	// world-readable under the process umask.
+	if err := ensurePrivateFile(path); err != nil {
+		return nil, err
+	}
 	conn, err := sql.Open("sqlite", "file:"+path+"?"+dsnPragmas)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -99,6 +111,20 @@ func OpenExisting(path string) (*DB, error) {
 		return nil, err
 	}
 	return &DB{sql: conn}, nil
+}
+
+// ensurePrivateFile creates the database file mode 0600 if it does not exist
+// yet. An existing file keeps its permissions; restrictFiles tightens it
+// after the schema is applied.
+func ensurePrivateFile(path string) error {
+	if path == ":memory:" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	return f.Close()
 }
 
 // restrictFiles keeps the database (and its WAL/SHM siblings) private regardless
@@ -154,6 +180,10 @@ var migrations = []struct {
 		`ALTER TABLE models ADD COLUMN reasoning_effort TEXT`, ""},
 	{"users", "disabled",
 		`ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`, ""},
+	// Schema v10: API keys may expire, and failed sign-ins are counted per
+	// account in the database (login_attempts, created by schema.sql).
+	{"api_keys", "expires_at",
+		`ALTER TABLE api_keys ADD COLUMN expires_at TEXT`, ""},
 }
 
 // currentSchemaVersion is the newest PRAGMA user_version this build writes, and
@@ -162,7 +192,7 @@ var migrations = []struct {
 // rewrite, not only a column in migrations above — must bump this and add the
 // step that carries an existing database along, or an api process will accept a
 // file that is missing what this build expects.
-const currentSchemaVersion = 9
+const currentSchemaVersion = 10
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
 // to be part of the SQL text; it is built once from the constant above.
@@ -242,12 +272,13 @@ func rebuildAPIKeys(conn *sql.DB) error {
 			name       TEXT NOT NULL,
 			key_hash   TEXT UNIQUE,
 			created_at TEXT NOT NULL,
+			expires_at TEXT,
 			revoked_at TEXT
 		);
-		INSERT INTO api_keys_v9 (id, user_id, name, key_hash, created_at, revoked_at)
+		INSERT INTO api_keys_v9 (id, user_id, name, key_hash, created_at, expires_at, revoked_at)
 			SELECT id, user_id, name,
 			       CASE WHEN revoked_at IS NULL THEN key_hash END,
-			       created_at, revoked_at
+			       created_at, expires_at, revoked_at
 			FROM api_keys;
 		DROP TABLE api_keys;
 		ALTER TABLE api_keys_v9 RENAME TO api_keys;`); err != nil {

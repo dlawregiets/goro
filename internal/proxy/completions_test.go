@@ -784,3 +784,21 @@ func TestModelExtraHeaders(t *testing.T) {
 		t.Fatalf("authorization = %q, want the provider key", got)
 	}
 }
+
+// TestRewriteBodyStripsCaseVariants makes sure a capitalised MODEL field
+// cannot ride along to an upstream that matches fields case-insensitively.
+func TestRewriteBodyStripsCaseVariants(t *testing.T) {
+	body := []byte(`{"model":"alias","MODEL":"evil","Models":["evil"],"FALLBACKS":["evil"],"messages":[]}`)
+	out, _, err := (&Proxy{}).rewriteBody(body, storage.Model{UpstreamID: "m"}, storage.Provider{Kind: "openai"}, false)
+	if err != nil {
+		t.Fatalf("rewriteBody: %v", err)
+	}
+	for _, banned := range []string{"evil", "MODEL", "Models", "FALLBACKS"} {
+		if strings.Contains(string(out), banned) {
+			t.Fatalf("rewritten body kept %q: %s", banned, out)
+		}
+	}
+	if !strings.Contains(string(out), `"model":"m"`) {
+		t.Fatalf("alias not swapped for the upstream id: %s", out)
+	}
+}
