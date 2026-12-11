@@ -4,7 +4,10 @@ package crypto
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -42,7 +45,8 @@ func ParseMasterKey(s string) ([]byte, error) {
 
 // Cipher seals and opens upstream API keys with AES-256-GCM.
 type Cipher struct {
-	aead cipher.AEAD
+	aead   cipher.AEAD
+	macKey []byte
 }
 
 // NewCipher builds a Cipher from a 32-byte key.
@@ -58,7 +62,13 @@ func NewCipher(key []byte) (*Cipher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Cipher{aead: aead}, nil
+	// A separate key for MAC, so deriving a session id never reuses the sealing
+	// key and another install with another master key derives another id.
+	macKey, err := hkdf.Key(sha256.New, key, nil, "goro session ids", keySize)
+	if err != nil {
+		return nil, err
+	}
+	return &Cipher{aead: aead, macKey: macKey}, nil
 }
 
 // Seal encrypts plaintext, returning nonce||ciphertext.
@@ -81,4 +91,12 @@ func (c *Cipher) Open(sealed []byte) ([]byte, error) {
 		return nil, fmt.Errorf("decrypt: %w", err)
 	}
 	return plaintext, nil
+}
+
+// MAC returns a keyed digest of data, so a value derived from it is specific to
+// this install's master key and cannot be reproduced by another.
+func (c *Cipher) MAC(data []byte) []byte {
+	h := hmac.New(sha256.New, c.macKey)
+	h.Write(data)
+	return h.Sum(nil)
 }

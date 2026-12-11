@@ -42,15 +42,17 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 - A client's conversation id now reaches the provider: Goro forwards
   `x-session-affinity` (and OpenRouter's `x-session-id` to an OpenRouter
-  provider), derived from the authenticated user and provider so two users who
-  pick the same value never share a provider-side session and two upstreams
-  cannot link one user's traffic. The provider can then keep one conversation's
-  requests on the same cache replica. Other session header names a client may
-  send are not forwarded, because a provider may issue those itself. An OpenCode
-  provider reuses that id for `x-opencode-session`, preferring the client's own
-  OpenCode header, instead of minting a UUID per request; a client that names no
-  session still gets one per request. A stored Extra header with the same name
-  takes precedence.
+  provider, from that header or from `x-session-affinity` when only that name
+  was sent), derived from the authenticated user, the provider, the client's
+  value and the operator's master key, so two users who pick the same value
+  never share a provider-side session, two upstreams cannot link one user's
+  traffic, and two Goro installs sharing an upstream derive different ids. The
+  provider can then keep one conversation's requests on the same cache replica.
+  Other session header names a client may send are not forwarded, because a
+  provider may issue those itself. An OpenCode provider reuses that id for
+  `x-opencode-session`, preferring the client's own OpenCode header, instead of
+  minting a UUID per request; a client that names no session still gets one per
+  request. A stored Extra header with the same name takes precedence.
 
 ## [0.12.0] - 2026-12-09
 

@@ -133,12 +133,15 @@ one; otherwise Goro mints a UUID per request.
 Goro forwards a client's conversation id so an upstream can route one
 conversation's requests to the same cache replica. It sends `x-session-affinity`
 to any provider, and OpenRouter's `x-session-id` to a provider of kind
-OpenRouter. The other names a client might use (`session-id`, `session_id`) are
-not forwarded: a provider may issue those itself. The id is derived from the
-authenticated user, the provider and the client's value, so two users who pick
-the same value never share a provider-side session and two upstreams cannot link
-one user's traffic, while one conversation keeps the same id across requests. A
-stored Extra header with the same name takes precedence.
+OpenRouter (from the client's `x-session-id`, or from `x-session-affinity` when
+that is the only name sent). The other names a client might use (`session-id`,
+`session_id`) are not forwarded: a provider may issue those itself. The id is
+derived from the authenticated user, the provider, the client's value and the
+operator's master key, so two users who pick the same value never share a
+provider-side session, two upstreams cannot link one user's traffic, and two
+Goro installs that share an upstream derive different ids, while one
+conversation keeps the same id across requests. A stored Extra header with the
+same name takes precedence.
 
 A provider's **Extra headers** rows on its edit page take a static name and
 value each, for example `x-cmd-zdr` / `1`. Goro sends them on every request to

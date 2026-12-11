@@ -13,6 +13,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/dlawregiets/goro/internal/crypto"
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
@@ -444,7 +445,7 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 
 	// A client that names a session keeps one derived id, not its raw value.
 	const clientSession = "client-session-1"
-	want := scopedSessionID(alice.ID, oc.ID, clientSession)
+	want := f.p.scopedSessionID(alice.ID, oc.ID, clientSession)
 	for range 2 {
 		resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
 			http.Header{"X-Session-Affinity": {clientSession}})
@@ -470,7 +471,7 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 		t.Fatalf("opencode session post: %v", err)
 	}
 	resp.Body.Close()
-	if got, want := u.gotHeader("X-Opencode-Session"), scopedSessionID(alice.ID, oc.ID, openCodeSession); got != want {
+	if got, want := u.gotHeader("X-Opencode-Session"), f.p.scopedSessionID(alice.ID, oc.ID, openCodeSession); got != want {
 		t.Fatalf("x-opencode-session = %q, want the derived OpenCode id %q", got, want)
 	}
 
@@ -494,10 +495,11 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 }
 
 // TestScopedSessionID pins the derived id: a UUIDv4 shape (some upstreams
-// validate it), stable for the same input, and distinct per user, provider and
-// client id.
+// validate it), stable for the same input, distinct per user, provider and
+// client id, and different on another install that shares the upstream.
 func TestScopedSessionID(t *testing.T) {
-	id := scopedSessionID(7, 3, "client")
+	f := newFixture(t)
+	id := f.p.scopedSessionID(7, 3, "client")
 	parsed, err := uuid.Parse(id)
 	if err != nil {
 		t.Fatalf("scopedSessionID = %q, want a UUID: %v", id, err)
@@ -508,17 +510,27 @@ func TestScopedSessionID(t *testing.T) {
 	if variant := parsed[8] >> 6; variant != 2 {
 		t.Fatalf("variant bits = %d, want 2 (RFC 9562)", variant)
 	}
-	if again := scopedSessionID(7, 3, "client"); again != id {
+	if again := f.p.scopedSessionID(7, 3, "client"); again != id {
 		t.Fatalf("same input gave %q then %q", id, again)
 	}
 	for name, other := range map[string]string{
-		"other user":      scopedSessionID(8, 3, "client"),
-		"other provider":  scopedSessionID(7, 4, "client"),
-		"other client id": scopedSessionID(7, 3, "client-2"),
+		"other user":      f.p.scopedSessionID(8, 3, "client"),
+		"other provider":  f.p.scopedSessionID(7, 4, "client"),
+		"other client id": f.p.scopedSessionID(7, 3, "client-2"),
 	} {
 		if other == id {
 			t.Fatalf("%s: got the same id %q", name, id)
 		}
+	}
+
+	// Another install with another master key must not derive the same id, or
+	// deployments sharing an upstream would merge one client value's traffic.
+	other, err := crypto.NewCipher(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	if got := (&Proxy{cipher: other}).scopedSessionID(7, 3, "client"); got == id {
+		t.Fatalf("another install derived the same id %q", got)
 	}
 }
 
@@ -580,7 +592,7 @@ func TestSessionHeadersForwarded(t *testing.T) {
 		t.Fatalf("affinity post: %v", err)
 	}
 	resp.Body.Close()
-	if got, want := u.gotHeader("X-Session-Affinity"), scopedSessionID(alice.ID, p.ID, "sess-affinity"); got != want {
+	if got, want := u.gotHeader("X-Session-Affinity"), f.p.scopedSessionID(alice.ID, p.ID, "sess-affinity"); got != want {
 		t.Fatalf("x-session-affinity = %q, want the derived %q", got, want)
 	}
 
@@ -607,8 +619,24 @@ func TestSessionHeadersForwarded(t *testing.T) {
 		t.Fatalf("openrouter post: %v", err)
 	}
 	resp2.Body.Close()
-	if got, want := u.gotHeader("X-Session-Id"), scopedSessionID(alice.ID, or.ID, "or-session"); got != want {
+	if got, want := u.gotHeader("X-Session-Id"), f.p.scopedSessionID(alice.ID, or.ID, "or-session"); got != want {
 		t.Fatalf("x-session-id = %q, want the derived %q", got, want)
+	}
+
+	// A client that only sends the generic affinity name still gets an
+	// OpenRouter x-session-id, carrying the same derived id.
+	resp2, err = f.postHeader(t, "/v1/chat/completions", `{"model":"or/m","messages":[]}`, f.key,
+		http.Header{"X-Session-Affinity": {"or-affinity"}})
+	if err != nil {
+		t.Fatalf("openrouter affinity post: %v", err)
+	}
+	resp2.Body.Close()
+	want := f.p.scopedSessionID(alice.ID, or.ID, "or-affinity")
+	if got := u.gotHeader("X-Session-Id"); got != want {
+		t.Fatalf("x-session-id = %q, want the derived affinity id %q", got, want)
+	}
+	if got := u.gotHeader("X-Session-Affinity"); got != want {
+		t.Fatalf("x-session-affinity = %q, want %q", got, want)
 	}
 
 	// One conversation keeps its upstream id across requests.
@@ -644,7 +672,7 @@ func TestSessionHeadersForwarded(t *testing.T) {
 		t.Fatalf("bob post: %v", err)
 	}
 	resp3.Body.Close()
-	if got, want := u.gotHeader("X-Session-Affinity"), scopedSessionID(bob.ID, p.ID, clientSession); got != want {
+	if got, want := u.gotHeader("X-Session-Affinity"), f.p.scopedSessionID(bob.ID, p.ID, clientSession); got != want {
 		t.Fatalf("bob's derived id = %q, want %q", got, want)
 	}
 	if got := u.gotHeader("X-Session-Affinity"); got == first {
@@ -659,7 +687,7 @@ func TestSessionHeadersForwarded(t *testing.T) {
 		t.Fatalf("second provider post: %v", err)
 	}
 	resp4.Body.Close()
-	if got, want := u.gotHeader("X-Session-Affinity"), scopedSessionID(alice.ID, q.ID, clientSession); got != want {
+	if got, want := u.gotHeader("X-Session-Affinity"), f.p.scopedSessionID(alice.ID, q.ID, clientSession); got != want {
 		t.Fatalf("second provider derived id = %q, want %q", got, want)
 	}
 	if got := u.gotHeader("X-Session-Affinity"); got == first {

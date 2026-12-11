@@ -3,7 +3,6 @@ package proxy
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -232,11 +231,12 @@ func clientSessionID(in http.Header) string {
 // scopedSessionID derives the id Goro sends upstream from the authenticated
 // user, the provider and the client's id. Mixing in the user and provider ids
 // keeps users off each other's provider-side sessions and stops two upstreams
-// from linking one user's traffic. The id is stable, not secret. The version
-// bits say 4 because that is the shape upstreams already received, and some
-// validate it.
-func scopedSessionID(userID, providerID int64, clientID string) string {
-	sum := sha256.Sum256([]byte(strconv.FormatInt(userID, 10) + "\x00" +
+// from linking one user's traffic; keying the digest with the install's master
+// key stops two Goro installs that share an upstream from deriving the same id
+// for the same client value. The id is stable but opaque. The version bits say
+// 4 because that is the shape upstreams already received, and some validate it.
+func (p *Proxy) scopedSessionID(userID, providerID int64, clientID string) string {
+	sum := p.cipher.MAC([]byte(strconv.FormatInt(userID, 10) + "\x00" +
 		strconv.FormatInt(providerID, 10) + "\x00" + clientID))
 	var id uuid.UUID
 	copy(id[:], sum[:16])
@@ -260,11 +260,17 @@ func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider 
 	// The client's session header goes first, so a stored extra header can pin
 	// a provider-issued value instead of the client's.
 	if v := in.Get(sessionHeader); v != "" {
-		req.Header.Set(sessionHeader, scopedSessionID(userID, provider.ID, v))
+		req.Header.Set(sessionHeader, p.scopedSessionID(userID, provider.ID, v))
 	}
 	if provider.Kind == "openrouter" {
-		if v := in.Get(openRouterSessionHeader); v != "" {
-			req.Header.Set(openRouterSessionHeader, scopedSessionID(userID, provider.ID, v))
+		// OpenRouter routes on x-session-id, so a client that only knows the
+		// generic affinity name still gets one.
+		value := in.Get(openRouterSessionHeader)
+		if value == "" {
+			value = in.Get(sessionHeader)
+		}
+		if value != "" {
+			req.Header.Set(openRouterSessionHeader, p.scopedSessionID(userID, provider.ID, value))
 		}
 	}
 	// Extra headers go next so a stored name cannot override the content type
@@ -285,7 +291,7 @@ func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider 
 		if id == "" {
 			req.Header.Set("x-opencode-session", uuid.New().String())
 		} else {
-			req.Header.Set("x-opencode-session", scopedSessionID(userID, provider.ID, id))
+			req.Header.Set("x-opencode-session", p.scopedSessionID(userID, provider.ID, id))
 		}
 	}
 

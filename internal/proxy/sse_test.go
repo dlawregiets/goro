@@ -310,7 +310,7 @@ func TestStreamForwardsSessionID(t *testing.T) {
 	}
 
 	const clientSession = "stream-session"
-	want := scopedSessionID(alice.ID, m.ProviderID, clientSession)
+	want := f.p.scopedSessionID(alice.ID, m.ProviderID, clientSession)
 	resp, err := f.postHeader(t, "/v1/chat/completions", streamBody, f.key,
 		http.Header{"X-Session-Affinity": {clientSession}})
 	if err != nil {
