@@ -453,3 +453,34 @@ func TestAuthThrottleDoesNotBlockValidKey(t *testing.T) {
 		t.Fatalf("valid key from throttled IP: status = %d, want 200", resp.StatusCode)
 	}
 }
+
+// TestProxyRefusesPrivateProviderAddress pins the SSRF wiring end to end: a
+// provider whose base URL is a private literal must fail closed (502) through
+// the handler, with the netguard dialer doing the refusing — deleting the
+// DialContext wiring in New would turn this into a dial timeout instead.
+func TestProxyRefusesPrivateProviderAddress(t *testing.T) {
+	f := newFixture(t)
+	sealed, err := f.p.cipher.Seal([]byte("sk-test"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	p, err := f.db.CreateProvider(storage.Provider{
+		Name: "Private", Slug: "private", BaseURL: "http://10.0.0.1:9/v1",
+		Kind: "openai", APIKeyEnc: sealed,
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if _, err := f.db.CreateModel(p.ID, "some-model", "priv/model", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.postAs(t, "/v1/chat/completions", `{"model":"priv/model","messages":[]}`, f.key)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("private provider status = %d, want 502 (fail closed)", resp.StatusCode)
+	}
+}

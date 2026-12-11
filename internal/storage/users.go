@@ -299,16 +299,16 @@ const loginAttemptsMaxRows = 10000
 const loginFailureDecay = 15 * time.Minute
 
 // RecordLoginFailure counts one more consecutive failure for a username.
-// Rows nobody has failed against in 30 days are pruned first (idx on last_at
-// keeps that an index range delete, not a scan), and the table is capped at
-// loginAttemptsMaxRows rows oldest-first, so sprayed random usernames can
-// neither bloat the table nor keep a stale count alive: a failure arriving
-// after loginFailureDecay restarts the count at 1.
+// A failure arriving after loginFailureDecay restarts the count at 1 instead
+// of incrementing a stale streak.
+//
+// Housekeeping stays off the per-attempt path: the 30-day prune (idx on
+// last_at keeps it an index range delete) and the loginAttemptsMaxRows cap
+// run only every 256th write, so a login flood costs one upsert per attempt
+// rather than three writes against the same file the audit log appends to.
+// Between runs the table can exceed the cap by at most that many rows.
 func (db *DB) RecordLoginFailure(username string) error {
 	now := time.Now().UTC()
-	if _, err := db.sql.Exec(`DELETE FROM login_attempts WHERE last_at < ?`, formatTime(now.Add(-30*24*time.Hour))); err != nil {
-		return err
-	}
 	_, err := db.sql.Exec(
 		`INSERT INTO login_attempts (username, fails, last_at) VALUES (?, 1, ?)
 		 ON CONFLICT(username) DO UPDATE SET
@@ -316,6 +316,12 @@ func (db *DB) RecordLoginFailure(username string) error {
 		   last_at = excluded.last_at`,
 		loginAttemptKey(username), formatTime(now), formatTime(now.Add(-loginFailureDecay)))
 	if err != nil {
+		return err
+	}
+	if db.loginPrunes.Add(1)%256 != 1 {
+		return nil
+	}
+	if _, err := db.sql.Exec(`DELETE FROM login_attempts WHERE last_at < ?`, formatTime(now.Add(-30*24*time.Hour))); err != nil {
 		return err
 	}
 	_, err = db.sql.Exec(fmt.Sprintf(

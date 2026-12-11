@@ -878,16 +878,27 @@ func TestAPIModeRefusesMissingDatabase(t *testing.T) {
 	}
 }
 
-// TestSecurityHeaders pins the hardening headers and their TLS-only HSTS.
+// TestSecurityHeaders pins the hardening headers and their conditions:
+// HSTS only with an operator-configured certificate (never on the generated
+// self-signed one).
 func TestSecurityHeaders(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 
 	rec := httptest.NewRecorder()
 	securityHeaders(inner, config{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	for _, h := range []string{"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy", "Strict-Transport-Security"} {
+	for _, h := range []string{"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy"} {
 		if rec.Header().Get(h) == "" {
 			t.Errorf("missing header %s", h)
 		}
+	}
+	if rec.Header().Get("Strict-Transport-Security") != "" {
+		t.Error("HSTS set without an operator-configured certificate")
+	}
+
+	rec = httptest.NewRecorder()
+	securityHeaders(inner, config{tlsCert: "cert.pem"}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := rec.Header().Get("Strict-Transport-Security"); got != "max-age=31536000" {
+		t.Errorf("HSTS with configured cert = %q, want max-age=31536000 (no includeSubDomains)", got)
 	}
 
 	rec = httptest.NewRecorder()
@@ -897,5 +908,32 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 	if rec.Header().Get("Content-Security-Policy") == "" {
 		t.Error("CSP missing in plain-HTTP mode")
+	}
+}
+
+// TestHandlerServesSecurityHeaders pins the wiring: the headers must come
+// from app.handler() itself, not just from the middleware in isolation —
+// deleting the wrapper in handler() must fail here.
+func TestHandlerServesSecurityHeaders(t *testing.T) {
+	cfg := config{
+		masterKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		adminPW:      "admin-password-1",
+		dbPath:       filepath.Join(t.TempDir(), "headers.db"),
+		listen:       "127.0.0.1:0",
+		insecureHTTP: true,
+	}
+	app, err := newApp(cfg)
+	if err != nil {
+		t.Fatalf("newApp: %v", err)
+	}
+	defer app.db.Close()
+
+	rec := httptest.NewRecorder()
+	app.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if rec.Header().Get("Content-Security-Policy") == "" {
+		t.Error("app.handler() response lacks Content-Security-Policy")
+	}
+	if rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("app.handler() X-Frame-Options = %q, want DENY", rec.Header().Get("X-Frame-Options"))
 	}
 }

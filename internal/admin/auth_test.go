@@ -939,3 +939,27 @@ func TestLoginConcurrentGuessesAreSpreadOut(t *testing.T) {
 		t.Fatalf("12 concurrent guesses finished in %v; want the burst spread over at least 2s", elapsed)
 	}
 }
+
+// TestLoginGuardComparePermits pins the comparison bound: at most
+// loginComparePermits bcrypt comparisons per account run at once, and a
+// permit frees up on release.
+func TestLoginGuardComparePermits(t *testing.T) {
+	var g loginGuard
+	for range loginComparePermits {
+		if !g.acquireCompare("acct|alice") {
+			t.Fatal("permit denied below the limit")
+		}
+	}
+	if g.acquireCompare("acct|alice") {
+		// The call above waits loginCompareWait; a granted third permit
+		// means the bound does not hold.
+		t.Fatal("third concurrent comparison permit granted")
+	}
+	if !g.acquireCompare("acct|bob") {
+		t.Fatal("permit denied for a different account")
+	}
+	g.releaseCompare("acct|alice")
+	if !g.acquireCompare("acct|alice") {
+		t.Fatal("permit still denied after a release")
+	}
+}

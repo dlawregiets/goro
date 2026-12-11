@@ -170,7 +170,7 @@ Then create an API key and point your harness at `https://localhost:8443/v1`.
 | `GORO_INSECURE_HTTP=1` | off | Serve plain HTTP on any `GORO_LISTEN` address, including non-localhost. Only for networks you already trust (a private LAN or a container network); keys and prompts are unencrypted on the wire. Mutually exclusive with `GORO_HTTP_LOOPBACK`. |
 | `GORO_MODE` | `serve` | Which surface this process serves: `admin`, `api` or `serve`. A subcommand wins over this. See [Running modes](#running-modes). |
 | `GORO_ALLOW_PRIVATE_PROVIDERS=1` | off | Allow provider base URLs on private or reserved addresses (LAN gateways, link-local ranges). Off by default; providers on loopback always work. DNS names are checked again when dialed, so a name resolving to a private address is refused too. |
-| `GORO_TRUST_FORWARDED_HOST=1` | off | Trust `X-Forwarded-Host` in the login CSRF check, for a trusted reverse proxy that rewrites `Host`. Set it only when such a proxy is really in front; loopback mode implies it. |
+| `GORO_TRUST_FORWARDED_HOST=1` | off | Trust `X-Forwarded-Host` in the login CSRF check. Required for sign-in to work behind a reverse proxy that rewrites `Host` (outside loopback mode, which implies it); without it every login is refused as cross-site. Set it only when such a trusted proxy is really in front. |
 
 ### Running modes
 

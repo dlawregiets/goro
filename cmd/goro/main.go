@@ -325,8 +325,12 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'unsafe-inl
 	"form-action 'self'; frame-ancestors 'none'"
 
 // securityHeaders sets the browser-facing hardening headers on every
-// response, UI and API alike. HSTS only makes sense when Goro itself serves
-// TLS; behind a TLS-terminating proxy (loopback mode) the proxy owns it.
+// response, UI and API alike. HSTS is sent only when the operator configured
+// a real certificate (GORO_TLS_CERT/KEY): the generated self-signed cert can
+// be regenerated (fresh data volume, lost cert.pem), and a browser that has
+// pinned HSTS for the host loses its certificate-error bypass — with
+// includeSubDomains and a long max-age that would lock the UI away for
+// years. Behind a TLS-terminating proxy (loopback mode) the proxy owns HSTS.
 func securityHeaders(next http.Handler, cfg config) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -334,8 +338,8 @@ func securityHeaders(next http.Handler, cfg config) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		if !cfg.httpLoopback && !cfg.insecureHTTP {
-			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		if cfg.tlsCert != "" {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		next.ServeHTTP(w, r)
 	})

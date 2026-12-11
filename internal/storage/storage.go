@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -45,6 +46,11 @@ var schema string
 // DB owns the SQLite connection pool.
 type DB struct {
 	sql *sql.DB
+
+	// loginPrunes counts RecordLoginFailure calls so the login_attempts
+	// prune/cap housekeeping runs every 256th write rather than on every
+	// unauthenticated failure (see RecordLoginFailure).
+	loginPrunes atomic.Uint64
 }
 
 // dsnPragmas ride on the DSN so every pooled connection gets them, not just the

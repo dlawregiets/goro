@@ -29,7 +29,9 @@ Sections marked as generated were built from commit subjects, not release prose.
   Upstream and catalog requests also ignore `HTTP_PROXY`/`HTTPS_PROXY`: a
   deployment that must egress through a proxy can no longer use the
   environment variables for provider traffic, so sealed keys never transit
-  an env-configured proxy by accident.
+  an env-configured proxy by accident. Upgrade note: deployments behind a
+  reverse proxy that rewrites `Host` (anything other than loopback mode)
+  must set `GORO_TRUST_FORWARDED_HOST=1`, or logins are refused as cross-site.
 
 - Hovering, clicking or focusing a bar in the tokens-per-hour/day graph now
   swaps the legend under the graph from the window totals to that bar's own
