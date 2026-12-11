@@ -32,6 +32,9 @@ Sections marked as generated were built from commit subjects, not release prose.
   an env-configured proxy by accident. Upgrade note: deployments behind a
   reverse proxy that rewrites `Host` (anything other than loopback mode)
   must set `GORO_TRUST_FORWARDED_HOST=1`, or logins are refused as cross-site.
+  Logins whose browser sends `Origin: null` (e.g. Firefox private or
+  resist-fingerprinting modes) are accepted unless fetch metadata marks
+  them cross-site.
 
 - Hovering, clicking or focusing a bar in the tokens-per-hour/day graph now
   swaps the legend under the graph from the window totals to that bar's own

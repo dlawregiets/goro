@@ -476,8 +476,24 @@ func (a *Admin) recheckSession(userID int64, authenticatedHash, token string) bo
 // No Origin header means a non-browser client or an old same-origin form post;
 // both are fine.
 func (a *Admin) crossSiteLogin(r *http.Request) bool {
+	// Fetch metadata is set by the browser and cannot be forged by a
+	// cross-origin form: a plain cross-site refusal here covers every
+	// Origin shape below, including serialized opaque origins.
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return true
+	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
+		return false
+	}
+	if origin == "null" {
+		// Serialized opaque origin: some browsers (Firefox private windows,
+		// resist-fingerprinting/hardened forks) send Origin: null on
+		// same-origin form POSTs even from a top-level HTTPS page, leaving
+		// no host to compare. The cross-site fetch-metadata check above is
+		// what stops a sandboxed cross-origin frame from using this path;
+		// browsers old enough to send neither header behave like the
+		// absent-Origin case (non-browser clients), which passes anyway.
 		return false
 	}
 	u, err := url.Parse(origin)

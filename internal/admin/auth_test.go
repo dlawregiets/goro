@@ -1022,3 +1022,48 @@ func TestLoginGuardEvictsToNinetyPercent(t *testing.T) {
 		t.Fatalf("guard map after crossing the cap = %d entries, want trimmed near 90%% of %d", n, loginGuardMaxKeys)
 	}
 }
+
+// TestLoginNullOrigin covers browsers that serialize Origin as "null" on
+// same-origin form POSTs (Firefox private/resist-fingerprinting modes):
+// accepted unless fetch metadata marks the request cross-site, which is the
+// signal a sandboxed cross-origin frame would carry.
+func TestLoginNullOrigin(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "admin-password-1")
+
+	post := func(fetchSite string) *http.Response {
+		form := url.Values{"username": {"admin"}, "password": {"admin-password-1"}}
+		req, err := http.NewRequest(http.MethodPost, f.srv.URL+"/login", strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "null")
+		if fetchSite != "" {
+			req.Header.Set("Sec-Fetch-Site", fetchSite)
+		}
+		resp, err := f.client().Do(req)
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		return resp
+	}
+
+	resp := post("same-origin")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("null Origin + same-origin fetch metadata: status = %d, want 303", resp.StatusCode)
+	}
+
+	resp = post("cross-site")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("null Origin + cross-site fetch metadata: status = %d, want 403", resp.StatusCode)
+	}
+
+	resp = post("")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("null Origin without fetch metadata: status = %d, want 303", resp.StatusCode)
+	}
+}
