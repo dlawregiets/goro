@@ -13,6 +13,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/dlawregiets/goro/internal/crypto"
 	"github.com/dlawregiets/goro/internal/storage"
 )
 
@@ -88,6 +89,22 @@ func (f *fixture) postAs(t *testing.T, path, body, bearer string) (*http.Respons
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
+	return http.DefaultClient.Do(req)
+}
+
+// postHeader sends a completion request as an arbitrary key with extra request
+// headers, so a test can act as two users.
+func (f *fixture) postHeader(t *testing.T, path, body, bearer string, header http.Header) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Content-Type", "application/json")
+	for name, values := range header {
+		req.Header[http.CanonicalHeaderKey(name)] = values
+	}
 	return http.DefaultClient.Do(req)
 }
 
@@ -380,6 +397,10 @@ func TestChatCompletionsRejectsOversizedBody(t *testing.T) {
 func TestOpenCodeSessionHeader(t *testing.T) {
 	f := newFixture(t)
 	u := newUpstream(t, http.StatusOK, upstreamOK)
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
 
 	sealed, err := f.p.cipher.Seal([]byte("sk-oc"))
 	if err != nil {
@@ -404,38 +425,329 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 		t.Fatalf("CreateModel plain: %v", err)
 	}
 
-	// The OpenCode provider gets a session id.
-	resp, err := f.post(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`)
+	// A client that names no session gets a fresh UUID per request.
+	var session string
+	for range 2 {
+		resp, err := f.post(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`)
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		resp.Body.Close()
+		got := u.gotHeader("X-Opencode-Session")
+		if _, err := uuid.Parse(got); err != nil {
+			t.Fatalf("x-opencode-session = %q, want a UUID: %v", got, err)
+		}
+		if session != "" && got == session {
+			t.Fatalf("session id reused across requests: %q", got)
+		}
+		session = got
+	}
+
+	// A client that names a session keeps one derived id, not its raw value.
+	const clientSession = "client-session-1"
+	want := f.p.scopedSessionID(alice.ID, oc.ID, clientSession)
+	for range 2 {
+		resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
+			http.Header{"X-Session-Affinity": {clientSession}})
+		if err != nil {
+			t.Fatalf("session post: %v", err)
+		}
+		resp.Body.Close()
+		if got := u.gotHeader("X-Opencode-Session"); got != want {
+			t.Fatalf("x-opencode-session = %q, want the derived %q", got, want)
+		}
+	}
+
+	// The OpenCode header wins over the other names. x-client-request-id is
+	// not read at all, so this guard fails if it is added to the session set.
+	const openCodeSession = "opencode-client-session"
+	resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
+		http.Header{
+			"X-Opencode-Session":  {openCodeSession},
+			"X-Session-Affinity":  {"other-session"},
+			"X-Client-Request-Id": {"per-request"},
+		})
 	if err != nil {
-		t.Fatalf("post: %v", err)
+		t.Fatalf("opencode session post: %v", err)
 	}
 	resp.Body.Close()
-	session := u.gotHeader("X-Opencode-Session")
-	if session == "" {
-		t.Fatal("x-opencode-session header not sent")
-	}
-	if _, err := uuid.Parse(session); err != nil {
-		t.Fatalf("x-opencode-session = %q, want a UUID: %v", session, err)
+	if got, want := u.gotHeader("X-Opencode-Session"), f.p.scopedSessionID(alice.ID, oc.ID, openCodeSession); got != want {
+		t.Fatalf("x-opencode-session = %q, want the derived OpenCode id %q", got, want)
 	}
 
-	// Each request gets its own session id.
-	resp2, err := f.post(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`)
+	// A plain provider must not receive the header, and a per-request
+	// x-client-request-id is never forwarded.
+	resp2, err := f.postHeader(t, "/v1/chat/completions", `{"model":"plain/m","messages":[]}`, f.key,
+		http.Header{
+			"X-Opencode-Session":  {openCodeSession},
+			"X-Client-Request-Id": {"per-request"},
+		})
 	if err != nil {
-		t.Fatalf("second post: %v", err)
+		t.Fatalf("last post: %v", err)
 	}
 	resp2.Body.Close()
-	if again := u.gotHeader("X-Opencode-Session"); again == session {
-		t.Fatalf("session id reused across requests: %q", again)
-	}
-
-	// A plain provider must not receive the header.
-	resp3, err := f.post(t, "/v1/chat/completions", `{"model":"plain/m","messages":[]}`)
-	if err != nil {
-		t.Fatalf("third post: %v", err)
-	}
-	resp3.Body.Close()
 	if got := u.gotHeader("X-Opencode-Session"); got != "" {
 		t.Fatalf("plain provider received x-opencode-session = %q", got)
+	}
+	if got := u.gotHeader("X-Client-Request-Id"); got != "" {
+		t.Fatalf("x-client-request-id forwarded: %q", got)
+	}
+}
+
+// TestScopedSessionID pins the derived id: a UUIDv4 shape (some upstreams
+// validate it), stable for the same input, distinct per user, provider and
+// client id, and different on another install that shares the upstream.
+func TestScopedSessionID(t *testing.T) {
+	f := newFixture(t)
+	id := f.p.scopedSessionID(7, 3, "client")
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		t.Fatalf("scopedSessionID = %q, want a UUID: %v", id, err)
+	}
+	if version := parsed[6] >> 4; version != 4 {
+		t.Fatalf("version = %d, want 4", version)
+	}
+	if variant := parsed[8] >> 6; variant != 2 {
+		t.Fatalf("variant bits = %d, want 2 (RFC 9562)", variant)
+	}
+	if again := f.p.scopedSessionID(7, 3, "client"); again != id {
+		t.Fatalf("same input gave %q then %q", id, again)
+	}
+	for name, other := range map[string]string{
+		"other user":      f.p.scopedSessionID(8, 3, "client"),
+		"other provider":  f.p.scopedSessionID(7, 4, "client"),
+		"other client id": f.p.scopedSessionID(7, 3, "client-2"),
+	} {
+		if other == id {
+			t.Fatalf("%s: got the same id %q", name, id)
+		}
+	}
+
+	// Another install with another master key must not derive the same id, or
+	// deployments sharing an upstream would merge one client value's traffic.
+	other, err := crypto.NewCipher(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	if got := (&Proxy{cipher: other}).scopedSessionID(7, 3, "client"); got == id {
+		t.Fatalf("another install derived the same id %q", got)
+	}
+}
+
+// TestSessionHeadersForwarded covers upstream cache affinity: x-session-affinity
+// reaches the provider under a per-user, per-provider derived id; the other
+// affinity names do not cross except OpenRouter's x-session-id; a stored header
+// wins; and nothing else crosses.
+func TestSessionHeadersForwarded(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, upstreamOK)
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "m", "up/m", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	storedModel, err := f.db.CreateModel(p.ID, "m", "up/stored", nil)
+	if err != nil {
+		t.Fatalf("CreateModel stored: %v", err)
+	}
+	if err := f.db.SetModelExtraHeaders(storedModel.ID, map[string]string{"x-session-affinity": "stored"}); err != nil {
+		t.Fatalf("SetModelExtraHeaders: %v", err)
+	}
+	sealed, err := f.p.cipher.Seal([]byte("sk-hdr"))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	// A provider-level stored header is a separate loop from the model's.
+	withHeaders, err := f.db.CreateProvider(storage.Provider{Name: "Hdr", Slug: "hdr", BaseURL: u.URL,
+		Kind: "openai", APIKeyEnc: sealed, ExtraHeaders: map[string]string{"x-session-affinity": "stored"}})
+	if err != nil {
+		t.Fatalf("CreateProvider hdr: %v", err)
+	}
+	if _, err := f.db.CreateModel(withHeaders.ID, "m", "hdr/m", nil); err != nil {
+		t.Fatalf("CreateModel hdr: %v", err)
+	}
+	// A second plain provider shows the derivation is per provider.
+	q, err := f.db.CreateProvider(storage.Provider{Name: "Q", Slug: "q", BaseURL: u.URL, Kind: "openai", APIKeyEnc: sealed})
+	if err != nil {
+		t.Fatalf("CreateProvider q: %v", err)
+	}
+	if _, err := f.db.CreateModel(q.ID, "m", "q/m", nil); err != nil {
+		t.Fatalf("CreateModel q: %v", err)
+	}
+	or, err := f.db.CreateProvider(storage.Provider{Name: "OpenRouter", Slug: "openrouter", BaseURL: u.URL, Kind: "openrouter", APIKeyEnc: sealed})
+	if err != nil {
+		t.Fatalf("CreateProvider openrouter: %v", err)
+	}
+	if _, err := f.db.CreateModel(or.ID, "m", "or/m", nil); err != nil {
+		t.Fatalf("CreateModel openrouter: %v", err)
+	}
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+
+	// x-session-affinity is the conversation header forwarded for any provider.
+	resp, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key,
+		http.Header{"X-Session-Affinity": {"sess-affinity"}})
+	if err != nil {
+		t.Fatalf("affinity post: %v", err)
+	}
+	resp.Body.Close()
+	if got, want := u.gotHeader("X-Session-Affinity"), f.p.scopedSessionID(alice.ID, p.ID, "sess-affinity"); got != want {
+		t.Fatalf("x-session-affinity = %q, want the derived %q", got, want)
+	}
+
+	// The other names are not forwarded: a provider may issue them itself.
+	for name, value := range map[string]string{
+		"X-Session-Id": "sess-id",
+		"Session-Id":   "sess-dash",
+		"Session_id":   "sess-underscore",
+	} {
+		resp, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key, http.Header{name: {value}})
+		if err != nil {
+			t.Fatalf("%s: post: %v", name, err)
+		}
+		resp.Body.Close()
+		if got := u.gotHeader(name); got != "" {
+			t.Fatalf("%s = %q forwarded to a non-OpenRouter provider", name, got)
+		}
+	}
+
+	// x-session-id is OpenRouter's client-owned session header.
+	resp2, err := f.postHeader(t, "/v1/chat/completions", `{"model":"or/m","messages":[]}`, f.key,
+		http.Header{"X-Session-Id": {"or-session"}})
+	if err != nil {
+		t.Fatalf("openrouter post: %v", err)
+	}
+	resp2.Body.Close()
+	if got, want := u.gotHeader("X-Session-Id"), f.p.scopedSessionID(alice.ID, or.ID, "or-session"); got != want {
+		t.Fatalf("x-session-id = %q, want the derived %q", got, want)
+	}
+
+	// A client that only sends the generic affinity name still gets an
+	// OpenRouter x-session-id, carrying the same derived id.
+	resp2, err = f.postHeader(t, "/v1/chat/completions", `{"model":"or/m","messages":[]}`, f.key,
+		http.Header{"X-Session-Affinity": {"or-affinity"}})
+	if err != nil {
+		t.Fatalf("openrouter affinity post: %v", err)
+	}
+	resp2.Body.Close()
+	want := f.p.scopedSessionID(alice.ID, or.ID, "or-affinity")
+	if got := u.gotHeader("X-Session-Id"); got != want {
+		t.Fatalf("x-session-id = %q, want the derived affinity id %q", got, want)
+	}
+	if got := u.gotHeader("X-Session-Affinity"); got != want {
+		t.Fatalf("x-session-affinity = %q, want %q", got, want)
+	}
+
+	// One conversation keeps its upstream id across requests.
+	const clientSession = "conversation-1"
+	first := ""
+	for range 2 {
+		resp, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key,
+			http.Header{"X-Session-Affinity": {clientSession}})
+		if err != nil {
+			t.Fatalf("same conversation post: %v", err)
+		}
+		resp.Body.Close()
+		got := u.gotHeader("X-Session-Affinity")
+		if first == "" {
+			first = got
+		} else if got != first {
+			t.Fatalf("same conversation got %q then %q", first, got)
+		}
+	}
+
+	// Another user who picks the same client id gets a different upstream id.
+	bob, err := f.db.CreateUser("bob", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_, bobKey, err := f.db.CreateAPIKey(bob.ID, "bob")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	resp3, err := f.postHeader(t, "/v1/chat/completions", completionBody, bobKey,
+		http.Header{"X-Session-Affinity": {clientSession}})
+	if err != nil {
+		t.Fatalf("bob post: %v", err)
+	}
+	resp3.Body.Close()
+	if got, want := u.gotHeader("X-Session-Affinity"), f.p.scopedSessionID(bob.ID, p.ID, clientSession); got != want {
+		t.Fatalf("bob's derived id = %q, want %q", got, want)
+	}
+	if got := u.gotHeader("X-Session-Affinity"); got == first {
+		t.Fatal("two users shared one derived session id")
+	}
+
+	// The same user and client id on another provider gets another id, so two
+	// upstreams cannot link one user's traffic.
+	resp4, err := f.postHeader(t, "/v1/chat/completions", `{"model":"q/m","messages":[]}`, f.key,
+		http.Header{"X-Session-Affinity": {clientSession}})
+	if err != nil {
+		t.Fatalf("second provider post: %v", err)
+	}
+	resp4.Body.Close()
+	if got, want := u.gotHeader("X-Session-Affinity"), f.p.scopedSessionID(alice.ID, q.ID, clientSession); got != want {
+		t.Fatalf("second provider derived id = %q, want %q", got, want)
+	}
+	if got := u.gotHeader("X-Session-Affinity"); got == first {
+		t.Fatal("two providers shared one derived session id")
+	}
+
+	// A stored header pins its value at model level...
+	resp5, err := f.postHeader(t, "/v1/chat/completions", `{"model":"up/stored","messages":[]}`, f.key,
+		http.Header{"X-Session-Affinity": {"client-session"}})
+	if err != nil {
+		t.Fatalf("stored model header post: %v", err)
+	}
+	resp5.Body.Close()
+	if got := u.gotHeader("X-Session-Affinity"); got != "stored" {
+		t.Fatalf("model header: x-session-affinity = %q, want the stored value to win", got)
+	}
+
+	// ...and at provider level, which is a separate loop.
+	resp6, err := f.postHeader(t, "/v1/chat/completions", `{"model":"hdr/m","messages":[]}`, f.key,
+		http.Header{"X-Session-Affinity": {"client-session"}})
+	if err != nil {
+		t.Fatalf("stored provider header post: %v", err)
+	}
+	resp6.Body.Close()
+	if got := u.gotHeader("X-Session-Affinity"); got != "stored" {
+		t.Fatalf("provider header: x-session-affinity = %q, want the stored value to win", got)
+	}
+
+	// x-client-request-id names no conversation and never crosses; the guard
+	// exists so adding it to the forwarded set breaks this test.
+	resp7, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key,
+		http.Header{"X-Client-Request-Id": {"per-request"}})
+	if err != nil {
+		t.Fatalf("per-request post: %v", err)
+	}
+	resp7.Body.Close()
+	if got := u.gotHeader("X-Client-Request-Id"); got != "" {
+		t.Fatalf("x-client-request-id forwarded: %q", got)
+	}
+	for _, name := range []string{"x-session-affinity", "x-session-id", "session-id", "session_id"} {
+		if got := u.gotHeader(name); got != "" {
+			t.Fatalf("%s = %q sent without a client value", name, got)
+		}
+	}
+
+	// A client's cookie or key must never be forwarded.
+	resp8, err := f.postHeader(t, "/v1/chat/completions", completionBody, f.key,
+		http.Header{"Cookie": {"session=leak"}, "X-Api-Key": {"leak"}})
+	if err != nil {
+		t.Fatalf("plain post: %v", err)
+	}
+	resp8.Body.Close()
+	if got := u.gotHeader("Cookie"); got != "" {
+		t.Fatalf("cookie forwarded: %q", got)
+	}
+	if got := u.gotHeader("X-Api-Key"); got != "" {
+		t.Fatalf("client API key forwarded: %q", got)
+	}
+	if got := u.gotAuth; got != "Bearer sk-upstream" {
+		t.Fatalf("authorization = %q, want the provider key", got)
 	}
 }
 

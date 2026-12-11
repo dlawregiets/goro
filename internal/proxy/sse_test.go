@@ -24,6 +24,7 @@ type sseUpstream struct {
 
 	mu                 sync.Mutex
 	bodies             []string
+	reqHeaders         []http.Header
 	rejectOpts         bool // reject stream_options with 400
 	rejectOther        bool // reject with an unrelated 400
 	failRetry          bool // reject the follow-up (no stream_options) with its own error
@@ -42,6 +43,7 @@ func newSSEUpstream(t *testing.T) *sseUpstream {
 		body, _ := io.ReadAll(r.Body)
 		u.mu.Lock()
 		u.bodies = append(u.bodies, string(body))
+		u.reqHeaders = append(u.reqHeaders, r.Header.Clone())
 		rejectOpts, rejectOther, slow := u.rejectOpts, u.rejectOther, u.slow
 		failRetry := u.failRetry
 		crlf, usageOnFinalChoice := u.crlf, u.usageOnFinalChoice
@@ -134,6 +136,16 @@ func (u *sseUpstream) calls() []string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return append([]string(nil), u.bodies...)
+}
+
+// gotHeader returns a header from the nth recorded upstream request.
+func (u *sseUpstream) gotHeader(n int, name string) string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if n >= len(u.reqHeaders) {
+		return ""
+	}
+	return u.reqHeaders[n].Get(name)
 }
 
 func (f *fixture) addSSEModel(t *testing.T, u *sseUpstream) storage.Model {
@@ -282,6 +294,43 @@ func TestStreamRetriesWithoutStreamOptions(t *testing.T) {
 	}
 	if len(requests) != 1 || requests[0].TokensIn != 0 {
 		t.Fatalf("audit rows = %+v, want one row with zero tokens", requests)
+	}
+}
+
+// TestStreamForwardsSessionID covers the streaming call and its retry: both
+// carry the client's conversation id, derived per user.
+func TestStreamForwardsSessionID(t *testing.T) {
+	f := newFixture(t)
+	u := newSSEUpstream(t)
+	u.rejectOpts = true // force the stream_options retry path as well
+	m := f.addSSEModel(t, u)
+	alice, err := f.db.UserByUsername("alice")
+	if err != nil {
+		t.Fatalf("UserByUsername: %v", err)
+	}
+
+	const clientSession = "stream-session"
+	want := f.p.scopedSessionID(alice.ID, m.ProviderID, clientSession)
+	resp, err := f.postHeader(t, "/v1/chat/completions", streamBody, f.key,
+		http.Header{"X-Session-Affinity": {clientSession}})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatalf("read stream: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 after the compat retry", resp.StatusCode)
+	}
+
+	if calls := u.calls(); len(calls) != 2 {
+		t.Fatalf("upstream called %d times, want 2 (stream plus retry)", len(calls))
+	}
+	for n := range 2 {
+		if got := u.gotHeader(n, "X-Session-Affinity"); got != want {
+			t.Fatalf("request %d: x-session-affinity = %q, want %q", n+1, got, want)
+		}
 	}
 }
 
