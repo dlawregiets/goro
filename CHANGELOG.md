@@ -17,6 +17,16 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Fixed
 
+- Security hardening from a pentest: sign-in failures now back off per
+  account in the database (surviving restarts and source-IP changes),
+  passwords need 12+ characters and are checked against a common-password
+  list, API keys can expire and are revoked when an admin resets a password
+  (admins can also revoke another user's key from the users page), provider
+  base URLs must be http/https and refuse private or reserved destinations
+  unless `GORO_ALLOW_PRIVATE_PROVIDERS=1`, responses carry security headers,
+  the session cookie uses the `__Host-` prefix in secure mode, a repeated-
+  byte master key is refused, and `/static/` no longer lists its directory.
+
 - Hovering, clicking or focusing a bar in the tokens-per-hour/day graph now
   swaps the legend under the graph from the window totals to that bar's own
   in/out/cache breakdown.

@@ -43,7 +43,7 @@ and users and their individually allowed model access. Users can create API keys
 ```sh
 export GORO_MASTER_KEY=$(head -c32 /dev/urandom | xxd -p -c32)   # save this somewhere safe
 
-docker run -d --name goro -p 8443:8443 \
+docker run -d --name goro -p 127.0.0.1:8443:8443 \
   -v goro-data:/data \
   -e GORO_MASTER_KEY \
   -e GORO_ADMIN_PASSWORD=choose-something \
@@ -169,6 +169,8 @@ Then create an API key and point your harness at `https://localhost:8443/v1`.
 | `GORO_HTTP_LOOPBACK=1` | off | Serve plain HTTP on `127.0.0.1` only, for use behind a TLS-terminating proxy. Session cookies stay `Secure`, so for development with a browser talking to Goro directly, use `GORO_INSECURE_HTTP=1` with a loopback `GORO_LISTEN` instead. |
 | `GORO_INSECURE_HTTP=1` | off | Serve plain HTTP on any `GORO_LISTEN` address, including non-localhost. Only for networks you already trust (a private LAN or a container network); keys and prompts are unencrypted on the wire. Mutually exclusive with `GORO_HTTP_LOOPBACK`. |
 | `GORO_MODE` | `serve` | Which surface this process serves: `admin`, `api` or `serve`. A subcommand wins over this. See [Running modes](#running-modes). |
+| `GORO_ALLOW_PRIVATE_PROVIDERS=1` | off | Allow provider base URLs on private or reserved addresses (LAN gateways, link-local ranges). Off by default; providers on loopback always work. DNS names are checked again when dialed, so a name resolving to a private address is refused too. |
+| `GORO_TRUST_FORWARDED_HOST=1` | off | Trust `X-Forwarded-Host` in the login CSRF check, for a trusted reverse proxy that rewrites `Host`. Set it only when such a proxy is really in front; loopback mode implies it. |
 
 ### Running modes
 

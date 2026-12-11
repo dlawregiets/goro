@@ -9,8 +9,21 @@ services:
     build: .
     image: goro:local
     restart: unless-stopped
+    # Loopback only by default (the self-signed cert is for localhost anyway).
+    # Remove the 127.0.0.1: prefix to reach Goro from your LAN instead.
     ports:
-      - "8443:8443"
+      - "127.0.0.1:8443:8443"
+    read_only: true
+    tmpfs:
+      - /tmp
+    # CHOWN is only for the post_start hook that hands /backups to the
+    # container user; the app itself needs no capabilities.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
     # GORO_MASTER_KEY and GORO_ADMIN_PASSWORD (see .env.example).
     env_file: .env
     # Run as the host user that owns GORO_DATA_DIR, so the database and
@@ -40,10 +53,22 @@ services:
   # Scheduler. Reads the job from the goro labels; the job runs in that
   # container as the container user.
   ofelia:
-    image: mcuadros/ofelia:latest
+    # Pinned by version and digest: this service holds the Docker socket,
+    # which grants full control of the host daemon even mounted read-only,
+    # so what runs here must be a known, reviewed image.
+    image: mcuadros/ofelia:0.3.23@sha256:75c3a3d7ddeb99bc1545a4955155019f0444f6e6d6f812f4e3304bfae8e67304
     restart: unless-stopped
     depends_on:
       - goro
     command: daemon --docker
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HOME: /tmp
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
