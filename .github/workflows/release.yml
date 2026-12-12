@@ -59,7 +59,7 @@ jobs:
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
       # TestProvidersPickerScript runs a page script in node.
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
