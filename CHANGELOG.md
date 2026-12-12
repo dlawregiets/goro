@@ -9,6 +9,8 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-12
+
 ### Added
 
 - The stats page gains 30-day and forever ranges. Forever shows the
