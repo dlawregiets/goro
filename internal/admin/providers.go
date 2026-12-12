@@ -44,6 +44,10 @@ type modelsData struct {
 	Upstream    []catalog.DevModel
 	Endpoints   []catalog.Endpoint
 	EndpointFor string
+	// Manual marks exposed models no catalog entry describes, so nothing
+	// overwrites their reasoning: unlinked providers, and IDs the snapshot
+	// lacks. Only those offer a reasoning edit form.
+	Manual map[int64]bool
 	// Notice explains a normal empty catalog (unlinked provider, cold
 	// snapshot). It is not an error and renders without the error style.
 	Notice string
@@ -297,7 +301,7 @@ func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
 		return
 	}
-	if err := a.db.SetModelAllowlist(id, parseAllowlist(r.PostForm["allowlist"])); err != nil {
+	if err := a.db.SetModelAllowlist(id, parseCommaList(r.PostForm["allowlist"])); err != nil {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the allowlist.")
 		return
 	}
@@ -331,6 +335,53 @@ func (a *Admin) setModelExtraHeaders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "headers-saved"), http.StatusSeeOther)
+}
+
+// setModelReasoning replaces a manually added model's reasoning flag and
+// effort levels. Catalog models get no form: refreshCatalog would overwrite
+// the edit on the next page view.
+func (a *Admin) setModelReasoning(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	model, err := a.db.ModelByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	reasoning, efforts, msg := parseModelReasoning(r.PostFormValue("reasoning") != "", r.PostForm["reasoning_effort"])
+	if msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+	if err := a.db.SetModelReasoning(id, reasoning, efforts); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the reasoning.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "reasoning-saved"), http.StatusSeeOther)
+}
+
+// parseModelReasoning reads the reasoning checkbox and levels text shared by
+// the typed-ID expose form and the reasoning edit form. Naming levels implies
+// reasoning, so a form that fills them in needs no second gesture; levels are
+// deduplicated in order and must be single tokens a harness can send back.
+func parseModelReasoning(checked bool, values []string) (bool, []string, string) {
+	var efforts []string
+	for _, level := range parseCommaList(values) {
+		if !validHeaderValue(level) || strings.ContainsAny(level, " \t\r\n\v\f") {
+			return false, nil, "A reasoning level cannot contain spaces."
+		}
+		if !slices.Contains(efforts, level) {
+			efforts = append(efforts, level)
+		}
+	}
+	return checked || len(efforts) > 0, efforts, ""
 }
 
 // wantsOpenCodeSession reports whether the form asked for the OpenCode header.
@@ -399,9 +450,9 @@ func validHeaderValue(value string) bool {
 	return true
 }
 
-// parseAllowlist accepts both repeated form values (checkboxes) and one
-// comma-separated field (the edit form), trimming blanks.
-func parseAllowlist(values []string) []string {
+// parseCommaList accepts both repeated form values (checkboxes) and one
+// comma-separated field (the edit forms), trimming blanks.
+func parseCommaList(values []string) []string {
 	var out []string
 	for _, value := range values {
 		for slug := range strings.SplitSeq(value, ",") {
@@ -528,7 +579,7 @@ func (a *Admin) providerModelsPage(w http.ResponseWriter, r *http.Request) {
 // renderModels renders the catalog page for one provider.
 func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request, provider storage.Provider, errMsg, endpointFor string) {
 	user, _ := userFrom(r)
-	data := modelsData{Provider: provider, Err: errMsg, EndpointFor: endpointFor}
+	data := modelsData{Provider: provider, Err: errMsg, EndpointFor: endpointFor, Manual: map[int64]bool{}}
 
 	if models, err := a.db.ListModels(false); err == nil {
 		for _, m := range models {
@@ -542,6 +593,7 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 	// view. The source rate-limits itself, so this only refetches an expired or
 	// failed snapshot instead of waiting for the next 12h tick.
 	a.dev.RefreshInBackground()
+	noCatalog := provider.DevID == ""
 	switch {
 	case provider.DevID == "":
 		data.Notice = notLinkedMsg
@@ -551,8 +603,19 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 		if dev, ok := a.dev.Provider(provider.DevID); ok {
 			data.Upstream = dev.Models
 			a.refreshCatalog(data.Models, dev.Models)
+			for _, m := range data.Models {
+				if slices.IndexFunc(dev.Models, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID }) < 0 {
+					data.Manual[m.ID] = true
+				}
+			}
 		} else {
 			data.Notice = notLinkedMsg
+			noCatalog = true
+		}
+	}
+	if noCatalog {
+		for _, m := range data.Models {
+			data.Manual[m.ID] = true
 		}
 	}
 
@@ -639,8 +702,13 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 		a.renderModels(w, http.StatusBadRequest, r, provider, "Malformed form submission.", "")
 		return
 	}
-	allowlist := parseAllowlist(r.PostForm["allowlist"])
+	allowlist := parseCommaList(r.PostForm["allowlist"])
 	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"])
+	if msg != "" {
+		a.renderModels(w, http.StatusBadRequest, r, provider, msg, "")
+		return
+	}
+	reasoning, efforts, msg := parseModelReasoning(r.PostFormValue("reasoning") != "", r.PostForm["reasoning_effort"])
 	if msg != "" {
 		a.renderModels(w, http.StatusBadRequest, r, provider, msg, "")
 		return
@@ -659,10 +727,14 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 	// Snapshot the pricing, limits and reasoning the catalog reports, so
 	// historical cost stays correct after the upstream changes prices. A typed
 	// ID the snapshot lacks saves nothing; a later refresh fills it in if it
-	// appears there.
+	// appears there. For such an ID the typed form's reasoning levels are the
+	// only source, so they are saved instead — and a catalog entry still wins
+	// over the form, since the refresh would overwrite the form's values.
+	inCatalog := false
 	if provider.DevID != "" {
 		if dev, ok := a.dev.Provider(provider.DevID); ok {
 			if i := slices.IndexFunc(dev.Models, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+				inCatalog = true
 				u := dev.Models[i]
 				if err := a.db.SavePrices(model.ID, u.Prices); err != nil {
 					log.Printf("goro: save prices for %s: %v", alias, err)
@@ -674,6 +746,11 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 					log.Printf("goro: save reasoning for %s: %v", alias, err)
 				}
 			}
+		}
+	}
+	if !inCatalog && reasoning {
+		if err := a.db.SetModelReasoning(model.ID, reasoning, efforts); err != nil {
+			log.Printf("goro: save reasoning for %s: %v", alias, err)
 		}
 	}
 

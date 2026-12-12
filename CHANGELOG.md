@@ -14,6 +14,9 @@ Sections marked as generated were built from commit subjects, not release prose.
 - `/v1/models` publishes each model's `reasoning` flag and the
   `reasoning_efforts` its upstream accepts, so a harness can offer exactly the
   effort levels that work instead of guessing.
+- A model added by typing its upstream ID can set its reasoning levels on
+  the expose form and edit them later from its row; listed models keep
+  taking theirs from the snapshot.
 
 ### Fixed
 

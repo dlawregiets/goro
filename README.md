@@ -162,7 +162,10 @@ entry fills in its name, slug, base URL and kind, leaving only the API key. The
 models you can then expose, with their pricing and reasoning support, come from
 that same snapshot, which Goro caches for 12 hours. A model the snapshot does not
 list can still be exposed by typing its upstream ID; it starts with no prices or
-limits and picks them up once the snapshot lists it.
+limits and picks them up once the snapshot lists it. On that form you can set
+its reasoning levels, and change them later from the model's row: a model the
+snapshot does not list has nothing to overwrite them with, while a listed
+model's levels always come from the snapshot.
 
 Providers created before Goro read models.dev are not linked to it, so their
 model list is unavailable. To link one, delete it and create it again from the

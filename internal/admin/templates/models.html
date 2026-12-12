@@ -27,6 +27,19 @@
         <p class="muted hint">Comma-separated provider slugs; blank allows any.</p>
         {{else}}{{if .Allowlist}}{{range .Allowlist}}<code>{{.}}</code> {{end}}{{else}}<span class="muted">any</span>{{end}}{{end}}
       </div>
+      {{if index $.Data.Manual .ID}}
+      <div>
+        <label>Reasoning levels</label>
+        <form class="row" method="post" action="/admin/models/{{.ID}}/reasoning">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <div><label class="check"><input type="checkbox" name="reasoning" value="1" {{if .Reasoning}}checked{{end}}> reasoning</label></div>
+          <div><label>Levels</label>
+            <input name="reasoning_effort" type="text" size="28" placeholder="low, medium, high" value="{{range .ReasoningEffort}}{{.}},{{end}}"></div>
+          <button class="secondary" type="submit">Set</button>
+          <div class="wide"><p class="muted hint">Comma-separated levels this model accepts; blank levels with the box checked is a plain on/off toggle. Uncheck and clear the levels to remove reasoning.</p></div>
+        </form>
+      </div>
+      {{end}}
       <div>
         <label>Extra headers</label>
         <form method="post" action="/admin/models/{{.ID}}/headers">
@@ -119,10 +132,14 @@
       <input id="typed_upstream_id" name="upstream_id" type="text" placeholder="z-ai/glm-4.6" required></div>
     <div><label for="typed_alias">Alias</label>
       <input id="typed_alias" name="alias" type="text" placeholder="{{.Data.Provider.Slug}}/model-name" required></div>
+    <div><label class="check"><input id="typed_reasoning" name="reasoning" type="checkbox" value="1"> reasoning</label></div>
+    <div><label for="typed_reasoning_effort">Reasoning levels</label>
+      <input id="typed_reasoning_effort" name="reasoning_effort" type="text" size="28" placeholder="low, medium, high"></div>
     <div class="wide">
       <label>Extra headers</label>
       {{template "header-rows"}}
       <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
+      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. If models.dev lists this model, its reasoning is used instead of these.</p>
     </div>
     <button class="secondary" type="submit">Expose</button>
   </form>

@@ -1453,6 +1453,149 @@ func TestModelExtraHeaders(t *testing.T) {
 	}
 }
 
+// TestManualModelReasoning covers setting and editing reasoning levels for
+// manually added models: set on the typed-ID expose form, edited from the
+// exposed row, cleared again. A catalog model keeps the snapshot's levels
+// and offers no edit form, even when exposed through the typed form.
+func TestManualModelReasoning(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Gateway", Slug: "gateway",
+		BaseURL: upstream.URL, Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	expose := "/admin/providers/" + itoa(p.ID) + "/models"
+
+	// A level with a space is not a token a harness can send back, so the
+	// exposure is refused without creating the alias.
+	resp := f.post(t, expose, url.Values{
+		"csrf_token": {token}, "upstream_id": {"gw-model"}, "alias": {"gateway/bad"},
+		"reasoning_effort": {"very high"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid level status = %d, want 400", resp.StatusCode)
+	}
+	if _, err := f.db.ModelByAlias("gateway/bad"); err == nil {
+		t.Fatal("refused exposure still created the alias")
+	}
+
+	resp = f.post(t, expose, url.Values{
+		"csrf_token": {token}, "upstream_id": {"gw-model"}, "alias": {"gateway/model"},
+		"reasoning": {"1"}, "reasoning_effort": {"low, medium,high, low"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expose status = %d, want 303", resp.StatusCode)
+	}
+	m, err := f.db.ModelByAlias("gateway/model")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if !m.Reasoning || len(m.ReasoningEffort) != 3 ||
+		m.ReasoningEffort[0] != "low" || m.ReasoningEffort[1] != "medium" || m.ReasoningEffort[2] != "high" {
+		t.Fatalf("reasoning = %v, effort = %v, want true and [low medium high]", m.Reasoning, m.ReasoningEffort)
+	}
+
+	page := f.body(t, f.get(t, expose, session))
+	for _, want := range []string{
+		`action="/admin/models/` + itoa(m.ID) + `/reasoning"`,
+		`name="reasoning_effort" type="text" size="28" placeholder="low, medium, high" value="low,medium,high,"`,
+		`id="typed_reasoning_effort"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page lacks %q: %s", want, page)
+		}
+	}
+
+	// Editing with levels alone implies reasoning and replaces the old ones.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/reasoning", url.Values{
+		"csrf_token": {token}, "reasoning_effort": {"xhigh"},
+	}, session)
+	resp.Body.Close()
+	if got, want := resp.Header.Get("Location"), expose+"?ok=reasoning-saved"; got != want {
+		t.Fatalf("reasoning redirect = %q, want %q", got, want)
+	}
+	if got, err := f.db.ModelByID(m.ID); err != nil || !got.Reasoning || len(got.ReasoningEffort) != 1 || got.ReasoningEffort[0] != "xhigh" {
+		t.Fatalf("reasoning after edit = %v, %v; want true [xhigh]", got.ReasoningEffort, err)
+	}
+
+	// The checkbox alone is a toggle: reasoning with no levels.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/reasoning", url.Values{
+		"csrf_token": {token}, "reasoning": {"1"},
+	}, session)
+	resp.Body.Close()
+	if got, _ := f.db.ModelByID(m.ID); !got.Reasoning || len(got.ReasoningEffort) != 0 {
+		t.Fatalf("toggle reasoning = %v, %v; want true and no levels", got.Reasoning, got.ReasoningEffort)
+	}
+
+	// An invalid level is refused and leaves the stored values alone.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/reasoning", url.Values{
+		"csrf_token": {token}, "reasoning_effort": {"very high"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid edit status = %d, want 400", resp.StatusCode)
+	}
+	if got, _ := f.db.ModelByID(m.ID); !got.Reasoning || len(got.ReasoningEffort) != 0 {
+		t.Fatalf("rejected edit changed reasoning = %v, %v", got.Reasoning, got.ReasoningEffort)
+	}
+
+	// Clearing both fields removes reasoning.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/reasoning", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if got, _ := f.db.ModelByID(m.ID); got.Reasoning || got.ReasoningEffort != nil {
+		t.Fatalf("reasoning after clearing = %v, %v; want false and nil", got.Reasoning, got.ReasoningEffort)
+	}
+
+	// On a linked provider the catalog still wins on the typed form, and its
+	// models get no edit form; a typed ID the snapshot lacks is manual there
+	// too and does get one.
+	resp = f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	linked := providers[len(providers)-1]
+	linkedExpose := "/admin/providers/" + itoa(linked.ID) + "/models"
+	for _, form := range []url.Values{
+		{"csrf_token": {token}, "upstream_id": {"z-ai/glm-4.6"}, "alias": {"or/glm"}, "reasoning_effort": {"bogus"}},
+		{"csrf_token": {token}, "upstream_id": {"gw-model"}, "alias": {"or/custom"}, "reasoning_effort": {"low"}},
+	} {
+		resp = f.post(t, linkedExpose, form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("linked expose %v: status = %d, want 303", form["alias"], resp.StatusCode)
+		}
+	}
+	cat, err := f.db.ModelByAlias("or/glm")
+	if err != nil {
+		t.Fatalf("ModelByAlias or/glm: %v", err)
+	}
+	if !cat.Reasoning || len(cat.ReasoningEffort) != 3 || cat.ReasoningEffort[1] != "medium" {
+		t.Fatalf("catalog reasoning = %v, %v; want the snapshot's levels, not the form's", cat.Reasoning, cat.ReasoningEffort)
+	}
+	custom, err := f.db.ModelByAlias("or/custom")
+	if err != nil {
+		t.Fatalf("ModelByAlias or/custom: %v", err)
+	}
+	if !custom.Reasoning || len(custom.ReasoningEffort) != 1 || custom.ReasoningEffort[0] != "low" {
+		t.Fatalf("manual reasoning on linked provider = %v, %v; want true [low]", custom.Reasoning, custom.ReasoningEffort)
+	}
+	page = f.body(t, f.get(t, linkedExpose, session))
+	if strings.Contains(page, "/admin/models/"+itoa(cat.ID)+"/reasoning") {
+		t.Fatalf("catalog model offers a reasoning edit form: %s", page)
+	}
+	if !strings.Contains(page, "/admin/models/"+itoa(custom.ID)+"/reasoning") {
+		t.Fatalf("manual model on linked provider lacks the reasoning form: %s", page)
+	}
+}
+
 // TestModelsPageRendersWholePageWithReasoning guards the page as a whole: a
 // template error inside one row stops rendering there, which once hid every
 // later model and the entire upstream list from a real page.
