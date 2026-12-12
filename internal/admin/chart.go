@@ -45,10 +45,8 @@ func svgBarChart(days []storage.UsageBucket, label string, series ...chartSeries
 
 func svgBarChartOpts(days []storage.UsageBucket, label string, opts chartOptions, series ...chartSeries) template.HTML {
 	const (
-		barWidth = 24
-		gap      = 12
-		labelH   = 16
-		legendH  = 18
+		labelH  = 16
+		legendH = 18
 		// charW is the monospace advance of the legend at 10px (0.6em), used to
 		// lay its items out. charW18 is the same for the 18px total, used to place
 		// the share readout right after it.
@@ -92,7 +90,22 @@ func svgBarChartOpts(days []storage.UsageBucket, label string, opts chartOptions
 	dayLegendText := func(i, j int) string {
 		return series[j].label + " " + abbr(series[j].value(days[i]))
 	}
-	width := max(len(days)*(barWidth+gap), 1)
+	// Bars past 14 narrow to hold the chart at its 14-bar natural width
+	// (504 units), matching the width that pairs two-per-row on desktop.
+	// Without this a 30-day chart is 1080 units wide, the card shrinks the
+	// SVG to fit its half-row cell, and every number renders at roughly
+	// half size. Narrower bars keep the type at full size; axis labels
+	// thin out below so they do not collide at the narrower pitch.
+	step := 24 + 12
+	if len(days) > 14 {
+		step = max(504/len(days), 1)
+	}
+	barWidth := step * 2 / 3 // the rest of the pitch is the gap
+	// An axis label is ~28 units of 9px mono type; show only every
+	// labelEvery-th bar's, counting back from the newest so the last
+	// bucket (today) is always labelled.
+	labelEvery := max(1, (28+step-1)/step)
+	width := max(len(days)*step, 1)
 	showLegend := len(series) > 1
 	// legendX is each legend item's left edge. A slot is as wide as its widest
 	// text - the window total or any bar's breakdown - so swapping the legend
@@ -157,7 +170,7 @@ func svgBarChartOpts(days []storage.UsageBucket, label string, opts chartOptions
 	legendY := totalBand + chartHeight + labelH + 12
 
 	for i, d := range days {
-		x := i * (barWidth + gap)
+		x := i * step
 		// Each column is a focusable group: hovering, clicking or tapping it
 		// reveals that day's values and share in the header, so touch works
 		// without JavaScript. The values are not drawn on the bar itself.
@@ -199,8 +212,10 @@ func svgBarChartOpts(days []storage.UsageBucket, label string, opts chartOptions
 			fmt.Fprintf(&b, `</g>`)
 		}
 		fmt.Fprintf(&b, `</g>`)
-		fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d">%s</text>`,
-			x, totalBand+chartHeight+12, shortBucket(d.Bucket))
+		if (len(days)-1-i)%labelEvery == 0 {
+			fmt.Fprintf(&b, `<text class="axis" x="%d" y="%d">%s</text>`,
+				x, totalBand+chartHeight+12, shortBucket(d.Bucket))
+		}
 	}
 
 	if showLegend {

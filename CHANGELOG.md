@@ -11,6 +11,11 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Added
 
+- The stats page gains 30-day and forever ranges. Forever shows the
+  all-time totals only, with no graphs. The main dashboard now defaults
+  to the last 30 days instead of 14, and 30-day charts narrow their bars
+  so their numbers render at the same size as the 14-day charts.
+
 - `/v1/models` publishes each model's `reasoning` flag and the
   `reasoning_efforts` its upstream accepts, so a harness can offer exactly the
   effort levels that work instead of guessing.

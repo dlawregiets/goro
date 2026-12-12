@@ -160,6 +160,42 @@ func TestHourlyUsage(t *testing.T) {
 	}
 }
 
+func TestTotalUsage(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	other := mustUser(t, db, "bob")
+	m := mustModel(t, db)
+	cost := 0.5
+
+	rows := []Request{
+		// Far outside any windowed range: forever still counts it.
+		{TS: time.Now().UTC().AddDate(0, 0, -365), UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 5, Cost: &cost, Status: 200},
+		{TS: time.Now().UTC(), UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 20, TokensOut: 2, Status: 200},
+		{TS: time.Now().UTC(), UserID: other.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 7, TokensOut: 3, Status: 200},
+	}
+	for _, r := range rows {
+		if err := db.InsertRequest(r); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	mine, err := db.TotalUsage(u.ID)
+	if err != nil {
+		t.Fatalf("TotalUsage: %v", err)
+	}
+	if mine.Requests != 2 || mine.TokensIn != 30 || mine.TokensOut != 3 || mine.TokensCacheRead != 5 || mine.Cost != 0.5 {
+		t.Fatalf("TotalUsage(alice) = %+v, want 2 requests / 30 in / 3 out / 5 cache / $0.5", mine)
+	}
+
+	all, err := db.TotalUsage(0)
+	if err != nil {
+		t.Fatalf("TotalUsage: %v", err)
+	}
+	if all.Requests != 3 || all.TokensIn != 37 || all.TokensOut != 6 {
+		t.Fatalf("TotalUsage(all) = %+v, want 3 requests / 37 in / 6 out", all)
+	}
+}
+
 func TestConcurrentInserts(t *testing.T) {
 	db := newTestDB(t)
 	u := mustUser(t, db, "alice")

@@ -205,54 +205,67 @@ func (a *Admin) statsPage(w http.ResponseWriter, r *http.Request) {
 		scope = 0
 	}
 
-	var usage []storage.UsageBucket
-	var err error
-	if rng.Hourly {
-		usage, err = a.db.HourlyUsage(scope, rng.Count)
+	data := statsData{Range: rng, Ranges: usageRanges, IsAdmin: user.Role == "admin"}
+	if rng.All {
+		// Forever shows the headline totals only, so no charts are built.
+		total, err := a.db.TotalUsage(scope)
+		if err != nil {
+			a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load usage."})
+			return
+		}
+		data.Totals = totals([]storage.UsageBucket{total})
 	} else {
-		usage, err = a.db.DailyUsage(scope, rng.Count)
-	}
-	if err != nil {
-		a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load usage."})
-		return
+		var usage []storage.UsageBucket
+		var err error
+		if rng.Hourly {
+			usage, err = a.db.HourlyUsage(scope, rng.Count)
+		} else {
+			usage, err = a.db.DailyUsage(scope, rng.Count)
+		}
+		if err != nil {
+			a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load usage."})
+			return
+		}
+		data.dashboardData = dashboardFor(usage, nil, user.Role == "admin", rng.Unit)
 	}
 
 	a.render(w, http.StatusOK, "stats.html", viewData{
 		User:   user,
 		CSRF:   a.csrfToken(a.sessionToken(r)),
 		Active: "stats",
-		Data: statsData{
-			dashboardData: dashboardFor(usage, nil, user.Role == "admin", rng.Unit),
-			Range:         rng,
-			Ranges:        usageRanges,
-		},
+		Data:   data,
 	})
 }
 
-// usageRange is one stats window: count hourly or daily buckets.
+// usageRange is one stats window: count hourly or daily buckets. All marks
+// the forever window, which has no buckets and shows totals only.
 type usageRange struct {
 	Slug   string
 	Label  string // "3 hours", for the page lede
-	Unit   string // chart title unit: "hour" or "day"
+	Unit   string // chart title unit: "hour" or "day"; empty when All
 	Count  int
 	Hourly bool
+	All    bool
 }
 
 // usageRanges are the windows the stats page offers.
 var usageRanges = []usageRange{
-	{"14h", "14 hours", "hour", 14, true},
-	{"14d", "14 days", "day", 14, false},
+	{"14h", "14 hours", "hour", 14, true, false},
+	{"14d", "14 days", "day", 14, false, false},
+	{"30d", "30 days", "day", 30, false, false},
+	{"forever", "all time", "", 0, false, true},
 }
 
-// usageRangeFor returns the range the query names, or the longest window for a
-// missing or hand-edited one.
+// usageRangeFor returns the range the query names, or 14 days for a missing
+// or hand-edited one. Forever is the longest window but shows no charts, so
+// it is not the landing view.
 func usageRangeFor(slug string) usageRange {
 	for _, r := range usageRanges {
 		if r.Slug == slug {
 			return r
 		}
 	}
-	return usageRanges[len(usageRanges)-1]
+	return usageRanges[1] // 14d
 }
 
 // statsData is the stats page payload: the dashboard charts for the selected
@@ -292,7 +305,7 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 // usageDays is the window every dashboard covers.
-const usageDays = 14
+const usageDays = 30
 
 // tokenSeries splits a bucket's prompt volume the way it is billed: fresh
 // input at the prompt price, cached input at the cache price, and output.

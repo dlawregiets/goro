@@ -216,6 +216,36 @@ func TestSVGBarChartSizesToContent(t *testing.T) {
 	}
 }
 
+// TestSVGBarChartManyBarsKeepTypeSize covers a 30-bar window: bars narrow
+// to hold the 14-bar natural width (30 bars at a 16-unit pitch = 480), so
+// the card does not shrink the SVG and halve every number. Axis labels
+// thin to every other bar, anchored on the newest.
+func TestSVGBarChartManyBarsKeepTypeSize(t *testing.T) {
+	days := make([]storage.UsageBucket, 30)
+	for i := range days {
+		days[i] = storage.UsageBucket{Bucket: fmt.Sprintf("2026-11-%02d", i+1), TokensIn: 10}
+	}
+	svg := string(svgBarChart(days, "Tokens per day", inSeries))
+
+	if !strings.Contains(svg, `width="480"`) {
+		t.Fatalf("30-bar chart does not hold the paired width: %s", svg[:strings.Index(svg, ">")])
+	}
+	if !strings.Contains(svg, `width="10"`) { // bar width at a 16-unit pitch
+		t.Fatalf("30-bar chart bars did not narrow: %s", svg)
+	}
+	if got := strings.Count(svg, `class="axis"`); got != 15 {
+		t.Fatalf("axis labels = %d, want every other bar (15)", got)
+	}
+	for _, want := range []string{">11-02<", ">11-30<"} { // second bar through today
+		if !strings.Contains(svg, want) {
+			t.Fatalf("axis lacks %q: %s", want, svg)
+		}
+	}
+	if strings.Contains(svg, ">11-01<") {
+		t.Fatalf("axis labels did not thin from the newest bar: %s", svg)
+	}
+}
+
 // TestSVGBarChartStacksSeries covers the stacked token chart: one segment per
 // series, stacked from the baseline without gaps or overlaps, scaled by the
 // day's total rather than by one series, with a legend naming them and their

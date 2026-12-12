@@ -187,6 +187,24 @@ func (db *DB) DailyUsageForProvider(providerID int64, days int) ([]UsageBucket, 
 	return db.usageBuckets(0, providerID, start, days, 24*time.Hour, "DATE(requests.ts)", "2006-01-02")
 }
 
+// TotalUsage returns one bucket summing all traffic, with no window.
+// userID 0 means every user. The bucket label is empty: there is no period
+// to name.
+func (db *DB) TotalUsage(userID int64) (UsageBucket, error) {
+	query := `SELECT COUNT(*), COALESCE(SUM(tokens_in), 0),
+		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(cost), 0)
+		FROM requests`
+	args := []any{}
+	if userID != 0 {
+		query += ` WHERE user_id = ?`
+		args = append(args, userID)
+	}
+
+	var u UsageBucket
+	err := db.sql.QueryRow(query, args...).Scan(&u.Requests, &u.TokensIn, &u.TokensOut, &u.TokensCacheRead, &u.Cost)
+	return u, err
+}
+
 // HourlyUsage returns per-hour totals for the last hours hours, oldest first,
 // with hours that saw no traffic included as zero rows.
 func (db *DB) HourlyUsage(userID int64, hours int) ([]UsageBucket, error) {

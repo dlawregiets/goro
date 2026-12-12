@@ -164,10 +164,11 @@ dialog.confirm p { margin:0 0 16px; font-size:12.5px; color:var(--dim); }
   text-transform:uppercase; }
 .stat strong { font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; }
 /* Dashboard charts: two per row on desktop, one per row on phones (the
-   max-width:720px layout below). A chart's natural width (14 days at 36px,
-   plus card padding) is just over half the desktop content width, so
-   fit-content cards never pair up; the minmax(0, ...) tracks let each cell
-   claim half of the row and the SVG shrinks to fit its card. */
+   max-width:720px layout below). A chart's natural width (14 bars at 36px;
+   longer windows narrow their bars to hold that width, so the type stays
+   full size) plus card padding is just over half the desktop content
+   width, so fit-content cards never pair up; the minmax(0, ...) tracks
+   let each cell claim half of the row and the SVG shrinks to fit its card. */
 .charts { display:grid; grid-template-columns:minmax(0, 1fr); column-gap:14px; row-gap:24px;
   margin:8px 0 0; }
 @media (min-width:721px) {

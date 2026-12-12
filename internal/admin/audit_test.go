@@ -115,6 +115,9 @@ func TestDashboardRendersCharts(t *testing.T) {
 	if !strings.Contains(page, "<svg") {
 		t.Fatalf("dashboard has no chart: %s", page)
 	}
+	if !strings.Contains(page, "Last 30 days") {
+		t.Fatalf("dashboard does not default to 30 days: %s", page)
+	}
 	// Tokens per day: 2 requests * 10 in = 20.
 	if !strings.Contains(page, "20") {
 		t.Fatalf("dashboard lacks token totals: %s", page)
@@ -155,6 +158,14 @@ func TestStatsFilterRanges(t *testing.T) {
 		t.Fatalf("CreateModel: %v", err)
 	}
 	f.seedRequests(t, admin, m, 2, nil)
+	// One old row: outside every windowed range, inside forever.
+	if err := f.db.InsertRequest(storage.Request{
+		TS: time.Now().UTC().AddDate(0, 0, -90), UserID: admin.ID, APIKeyID: 1,
+		ModelID: m.ID, Alias: m.Alias, UpstreamModel: m.UpstreamID,
+		TokensIn: 10, TokensOut: 5, TokensCacheRead: 2, LatencyMS: 100, Status: 200,
+	}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
 	session := f.login(t, "admin", "pw-long-enough")
 
 	page := f.body(t, f.get(t, "/stats?range=14h", session))
@@ -168,7 +179,30 @@ func TestStatsFilterRanges(t *testing.T) {
 	}
 	assertChartGrid(t, page)
 
-	// A missing or hand-edited range falls back to the longest window.
+	// 30 days graphs daily buckets and excludes the 90-day-old row:
+	// 2 recent rows * 15 tokens = 30.
+	page = f.body(t, f.get(t, "/stats?range=30d", session))
+	if !strings.Contains(page, "Last 30 days") || !strings.Contains(page, "Requests per day") {
+		t.Fatalf("stats lacks the 30-day window: %s", page)
+	}
+	if !strings.Contains(page, "<strong>30</strong>") {
+		t.Fatalf("30-day stats include the old row: %s", page)
+	}
+	assertChartGrid(t, page)
+
+	// Forever shows totals only: all 3 rows * 15 tokens = 45, and no graphs.
+	page = f.body(t, f.get(t, "/stats?range=forever", session))
+	if !strings.Contains(page, "All time") {
+		t.Fatalf("stats lacks the all-time window: %s", page)
+	}
+	if !strings.Contains(page, "<strong>3</strong>") || !strings.Contains(page, "<strong>45</strong>") {
+		t.Fatalf("forever totals exclude the old row: %s", page)
+	}
+	if strings.Contains(page, "<svg") || strings.Contains(page, `class="card chart"`) {
+		t.Fatalf("forever stats draw graphs: %s", page)
+	}
+
+	// A missing or hand-edited range falls back to 14 days, not forever.
 	page = f.body(t, f.get(t, "/stats?range=60d", session))
 	if !strings.Contains(page, "Last 14 days") || !strings.Contains(page, "Requests per day") {
 		t.Fatalf("stats does not fall back to 14 days: %s", page)

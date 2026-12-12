@@ -1,6 +1,6 @@
 {{define "stats.html"}}{{template "header" .}}
 <h1>Stats</h1>
-<p class="lede">Last {{.Data.Range.Label}}{{if .Data.IsAdmin}}, across all users{{end}}. Costs appear only where the upstream reports pricing.</p>
+<p class="lede">{{if .Data.Range.All}}All time{{else}}Last {{.Data.Range.Label}}{{end}}{{if .Data.IsAdmin}}, across all users{{end}}. Costs appear only where the upstream reports pricing.</p>
 
 <p class="row">
 {{range .Data.Ranges}}
@@ -16,10 +16,14 @@
 
 {{if not .Data.Totals.Requests}}
 <div class="card">
-  <p><strong>No traffic in this window.</strong></p>
+  <p><strong>No traffic {{if .Data.Range.All}}yet{{else}}in this window{{end}}.</strong></p>
+  {{if not .Data.Range.All}}
   <p class="muted">Pick a longer range{{if .Data.IsAdmin}}, or check that a provider is enabled{{end}}.</p>
+  {{else if .Data.IsAdmin}}
+  <p class="muted">Check that a provider is enabled.</p>
+  {{end}}
 </div>
-{{else}}
+{{else if not .Data.Range.All}}
 <div class="charts">
   <div>
     <h2>Requests per {{.Data.Range.Unit}}</h2>
