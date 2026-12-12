@@ -93,7 +93,8 @@ Set `GORO_MASTER_KEY` (and `GORO_ADMIN_PASSWORD` on the first run) and start it.
 ## Screenshots
 
 The data in these is invented; the layout is what you get after adding a couple
-of providers and pointing a harness at it.
+of providers and pointing a harness at it. They are shot at phone size
+(390 × 844), the layout the admin pages switch to on a narrow screen.
 
 | Dashboard | Usage |
 | --- | --- |
