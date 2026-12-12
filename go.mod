@@ -3,7 +3,7 @@ module github.com/dlawregiets/goro
 go 1.27.5
 
 require (
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	modernc.org/sqlite v1.64.0
 )
 
