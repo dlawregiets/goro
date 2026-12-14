@@ -150,6 +150,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("POST /admin/models/{id}/allowlist", a.requireAdmin(http.HandlerFunc(a.setModelAllowlist)))
 	mux.Handle("POST /admin/models/{id}/headers", a.requireAdmin(http.HandlerFunc(a.setModelExtraHeaders)))
 	mux.Handle("POST /admin/models/{id}/reasoning", a.requireAdmin(http.HandlerFunc(a.setModelReasoning)))
+	mux.Handle("POST /admin/models/{id}/limits", a.requireAdmin(http.HandlerFunc(a.setModelLimits)))
 	mux.Handle("POST /admin/models/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleModel)))
 	mux.Handle("POST /admin/models/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteModel)))
 	return mux
@@ -422,6 +423,7 @@ var flashes = map[string]string{
 	"allowlist-saved":  "Provider allowlist saved.",
 	"headers-saved":    "Model headers saved.",
 	"reasoning-saved":  "Reasoning levels saved.",
+	"limits-saved":     "Context limits saved.",
 	"user-added":       "User added.",
 	"user-disabled":    "User disabled. Their keys were revoked; their history is kept.",
 	"user-enabled":     "User enabled.",

@@ -38,6 +38,16 @@
           <button class="secondary" type="submit">Set</button>
           <div class="wide"><p class="muted hint">Comma-separated levels this model accepts; blank levels with the box checked is a plain on/off toggle. Uncheck and clear the levels to remove reasoning.</p></div>
         </form>
+        <label>Context limits</label>
+        <form class="row" method="post" action="/admin/models/{{.ID}}/limits">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <div><label>Context (tokens)</label>
+            <input name="context_length" type="number" min="0" step="1" size="12" placeholder="unknown" value="{{if .ContextLength}}{{.ContextLength}}{{end}}"></div>
+          <div><label>Output cap (tokens)</label>
+            <input name="max_output_tokens" type="number" min="0" step="1" size="12" placeholder="unknown" value="{{if .MaxOutputTokens}}{{.MaxOutputTokens}}{{end}}"></div>
+          <button class="secondary" type="submit">Set</button>
+          <div class="wide"><p class="muted hint">Blank means unknown, and goro leaves unknown figures out of /v1/models.</p></div>
+        </form>
       </div>
       {{end}}
       <div>
@@ -135,11 +145,15 @@
     <div><label class="check"><input id="typed_reasoning" name="reasoning" type="checkbox" value="1"> reasoning</label></div>
     <div><label for="typed_reasoning_effort">Reasoning levels</label>
       <input id="typed_reasoning_effort" name="reasoning_effort" type="text" size="28" placeholder="low, medium, high"></div>
+    <div><label for="typed_context_length">Context (tokens)</label>
+      <input id="typed_context_length" name="context_length" type="number" min="0" step="1" size="12" placeholder="unknown"></div>
+    <div><label for="typed_max_output_tokens">Output cap (tokens)</label>
+      <input id="typed_max_output_tokens" name="max_output_tokens" type="number" min="0" step="1" size="12" placeholder="unknown"></div>
     <div class="wide">
       <label>Extra headers</label>
       {{template "header-rows"}}
       <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
-      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. If models.dev lists this model, its reasoning is used instead of these.</p>
+      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. Blank token figures mean unknown. If models.dev lists this model, its reasoning and token limits are used instead of these.</p>
     </div>
     <button class="secondary" type="submit">Expose</button>
   </form>

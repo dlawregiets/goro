@@ -9,6 +9,12 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ## [Unreleased]
 
+### Added
+
+- A model added by typing its upstream ID can set its context window and
+  output cap on the expose form and edit them later from its row; listed
+  models keep taking theirs from the snapshot.
+
 ## [0.13.0] - 2026-12-12
 
 ### Added

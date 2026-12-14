@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1593,6 +1594,150 @@ func TestManualModelReasoning(t *testing.T) {
 	}
 	if !strings.Contains(page, "/admin/models/"+itoa(custom.ID)+"/reasoning") {
 		t.Fatalf("manual model on linked provider lacks the reasoning form: %s", page)
+	}
+}
+
+// TestManualModelLimits covers setting and editing the context window and
+// output cap for manually added models: set on the typed-ID expose form,
+// edited from the exposed row, cleared again. A catalog model keeps the
+// snapshot's limits and offers no edit form, even when exposed through the
+// typed form.
+func TestManualModelLimits(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Gateway", Slug: "gateway",
+		BaseURL: upstream.URL, Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	expose := "/admin/providers/" + itoa(p.ID) + "/models"
+
+	// A figure that is not a whole token count is refused without creating
+	// the alias.
+	for _, bad := range []url.Values{
+		{"context_length": {"lots"}},
+		{"max_output_tokens": {"-1"}},
+	} {
+		form := url.Values{
+			"csrf_token": {token}, "upstream_id": {"gw-model"}, "alias": {"gateway/bad"},
+		}
+		maps.Copy(form, bad)
+		resp := f.post(t, expose, form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid limits %v status = %d, want 400", bad, resp.StatusCode)
+		}
+		if _, err := f.db.ModelByAlias("gateway/bad"); err == nil {
+			t.Fatal("refused exposure still created the alias")
+		}
+	}
+
+	resp := f.post(t, expose, url.Values{
+		"csrf_token": {token}, "upstream_id": {"gw-model"}, "alias": {"gateway/model"},
+		"context_length": {"128000"}, "max_output_tokens": {"8192"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expose status = %d, want 303", resp.StatusCode)
+	}
+	m, err := f.db.ModelByAlias("gateway/model")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if m.ContextLength != 128000 || m.MaxOutputTokens != 8192 {
+		t.Fatalf("limits = %d/%d, want 128000/8192", m.ContextLength, m.MaxOutputTokens)
+	}
+
+	page := f.body(t, f.get(t, expose, session))
+	for _, want := range []string{
+		`action="/admin/models/` + itoa(m.ID) + `/limits"`,
+		`name="context_length" type="number" min="0" step="1" size="12" placeholder="unknown" value="128000"`,
+		`name="max_output_tokens" type="number" min="0" step="1" size="12" placeholder="unknown" value="8192"`,
+		`id="typed_context_length"`,
+		`id="typed_max_output_tokens"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page lacks %q: %s", want, page)
+		}
+	}
+
+	// Editing replaces both figures.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/limits", url.Values{
+		"csrf_token": {token}, "context_length": {"262144"}, "max_output_tokens": {"16384"},
+	}, session)
+	resp.Body.Close()
+	if got, want := resp.Header.Get("Location"), expose+"?ok=limits-saved"; got != want {
+		t.Fatalf("limits redirect = %q, want %q", got, want)
+	}
+	if got, err := f.db.ModelByID(m.ID); err != nil || got.ContextLength != 262144 || got.MaxOutputTokens != 16384 {
+		t.Fatalf("limits after edit = %d/%d, %v; want 262144/16384", got.ContextLength, got.MaxOutputTokens, err)
+	}
+
+	// An invalid edit is refused and leaves the stored values alone.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/limits", url.Values{
+		"csrf_token": {token}, "context_length": {"1.5"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid edit status = %d, want 400", resp.StatusCode)
+	}
+	if got, _ := f.db.ModelByID(m.ID); got.ContextLength != 262144 || got.MaxOutputTokens != 16384 {
+		t.Fatalf("rejected edit changed limits = %d/%d", got.ContextLength, got.MaxOutputTokens)
+	}
+
+	// Clearing both fields makes them unknown again.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/limits", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if got, _ := f.db.ModelByID(m.ID); got.ContextLength != 0 || got.MaxOutputTokens != 0 {
+		t.Fatalf("limits after clearing = %d/%d, want 0/0", got.ContextLength, got.MaxOutputTokens)
+	}
+
+	// On a linked provider the catalog still wins on the typed form, and its
+	// models get no edit form; a typed ID the snapshot lacks is manual there
+	// too and does get one.
+	resp = f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	linked := providers[len(providers)-1]
+	linkedExpose := "/admin/providers/" + itoa(linked.ID) + "/models"
+	for _, form := range []url.Values{
+		{"csrf_token": {token}, "upstream_id": {"z-ai/glm-4.6"}, "alias": {"or/glm"},
+			"context_length": {"1000"}, "max_output_tokens": {"1000"}},
+		{"csrf_token": {token}, "upstream_id": {"gw-model"}, "alias": {"or/custom"},
+			"context_length": {"32000"}, "max_output_tokens": {"2048"}},
+	} {
+		resp = f.post(t, linkedExpose, form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("linked expose %v: status = %d, want 303", form["alias"], resp.StatusCode)
+		}
+	}
+	cat, err := f.db.ModelByAlias("or/glm")
+	if err != nil {
+		t.Fatalf("ModelByAlias or/glm: %v", err)
+	}
+	if cat.ContextLength != 200000 || cat.MaxOutputTokens != 131072 {
+		t.Fatalf("catalog limits = %d/%d; want the snapshot's 200000/131072, not the form's", cat.ContextLength, cat.MaxOutputTokens)
+	}
+	custom, err := f.db.ModelByAlias("or/custom")
+	if err != nil {
+		t.Fatalf("ModelByAlias or/custom: %v", err)
+	}
+	if custom.ContextLength != 32000 || custom.MaxOutputTokens != 2048 {
+		t.Fatalf("manual limits on linked provider = %d/%d; want 32000/2048", custom.ContextLength, custom.MaxOutputTokens)
+	}
+	page = f.body(t, f.get(t, linkedExpose, session))
+	if strings.Contains(page, "/admin/models/"+itoa(cat.ID)+"/limits") {
+		t.Fatalf("catalog model offers a limits edit form: %s", page)
+	}
+	if !strings.Contains(page, "/admin/models/"+itoa(custom.ID)+"/limits") {
+		t.Fatalf("manual model on linked provider lacks the limits form: %s", page)
 	}
 }
 

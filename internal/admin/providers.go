@@ -45,8 +45,8 @@ type modelsData struct {
 	Endpoints   []catalog.Endpoint
 	EndpointFor string
 	// Manual marks exposed models no catalog entry describes, so nothing
-	// overwrites their reasoning: unlinked providers, and IDs the snapshot
-	// lacks. Only those offer a reasoning edit form.
+	// overwrites their reasoning or token limits: unlinked providers, and
+	// IDs the snapshot lacks. Only those offer reasoning and limits forms.
 	Manual map[int64]bool
 	// Notice explains a normal empty catalog (unlinked provider, cold
 	// snapshot). It is not an error and renders without the error style.
@@ -365,6 +365,63 @@ func (a *Admin) setModelReasoning(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "reasoning-saved"), http.StatusSeeOther)
+}
+
+// setModelLimits replaces a manually added model's context window and
+// output cap. Catalog models get no form: refreshCatalog would overwrite
+// the edit on the next page view.
+func (a *Admin) setModelLimits(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	model, err := a.db.ModelByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	contextLength, maxOutputTokens, msg := parseModelLimits(r.PostFormValue("context_length"), r.PostFormValue("max_output_tokens"))
+	if msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+	if err := a.db.SetModelLimits(id, contextLength, maxOutputTokens); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the limits.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "limits-saved"), http.StatusSeeOther)
+}
+
+// parseModelLimits reads the context and output-cap fields shared by the
+// typed-ID expose form and the limits edit form. Blank means unknown (0),
+// the value goro already stores and omits from /v1/models.
+func parseModelLimits(contextValue, outputValue string) (int, int, string) {
+	contextLength, msg := parseTokenLimit(contextValue, "Context")
+	if msg != "" {
+		return 0, 0, msg
+	}
+	maxOutputTokens, msg := parseTokenLimit(outputValue, "Output cap")
+	if msg != "" {
+		return 0, 0, msg
+	}
+	return contextLength, maxOutputTokens, ""
+}
+
+func parseTokenLimit(value, label string) (int, string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, ""
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 {
+		return 0, label + " must be a whole number of tokens, or blank if unknown."
+	}
+	return n, ""
 }
 
 // parseModelReasoning reads the reasoning checkbox and levels text shared by
@@ -713,6 +770,11 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 		a.renderModels(w, http.StatusBadRequest, r, provider, msg, "")
 		return
 	}
+	contextLength, maxOutputTokens, msg := parseModelLimits(r.PostFormValue("context_length"), r.PostFormValue("max_output_tokens"))
+	if msg != "" {
+		a.renderModels(w, http.StatusBadRequest, r, provider, msg, "")
+		return
+	}
 
 	model, err := a.db.CreateModel(provider.ID, upstreamID, alias, allowlist)
 	if err != nil {
@@ -727,9 +789,10 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 	// Snapshot the pricing, limits and reasoning the catalog reports, so
 	// historical cost stays correct after the upstream changes prices. A typed
 	// ID the snapshot lacks saves nothing; a later refresh fills it in if it
-	// appears there. For such an ID the typed form's reasoning levels are the
-	// only source, so they are saved instead — and a catalog entry still wins
-	// over the form, since the refresh would overwrite the form's values.
+	// appears there. For such an ID the typed form's reasoning levels and
+	// token limits are the only source, so they are saved instead — and a
+	// catalog entry still wins over the form, since the refresh would
+	// overwrite the form's values.
 	inCatalog := false
 	if provider.DevID != "" {
 		if dev, ok := a.dev.Provider(provider.DevID); ok {
@@ -751,6 +814,11 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 	if !inCatalog && reasoning {
 		if err := a.db.SetModelReasoning(model.ID, reasoning, efforts); err != nil {
 			log.Printf("goro: save reasoning for %s: %v", alias, err)
+		}
+	}
+	if !inCatalog && (contextLength != 0 || maxOutputTokens != 0) {
+		if err := a.db.SetModelLimits(model.ID, contextLength, maxOutputTokens); err != nil {
+			log.Printf("goro: save limits for %s: %v", alias, err)
 		}
 	}
 
