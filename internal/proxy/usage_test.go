@@ -23,6 +23,11 @@ func TestExtractUsage(t *testing.T) {
 			want:  usage{In: 100, Out: 40, CacheRead: 60},
 			found: true,
 		},
+		"top-level cached tokens": {
+			body:  `{"usage":{"prompt_tokens":100,"completion_tokens":40,"cached_tokens":25}}`,
+			want:  usage{In: 100, Out: 40, CacheRead: 25},
+			found: true,
+		},
 		"openai without caching": {
 			body:  `{"usage":{"prompt_tokens":10,"completion_tokens":2}}`,
 			want:  usage{In: 10, Out: 2},

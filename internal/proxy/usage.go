@@ -24,6 +24,8 @@ type usageFields struct {
 	} `json:"prompt_tokens_details"`
 	// OpenRouter reports cache reads here.
 	CacheReadInputTokens int `json:"cache_read_input_tokens"`
+	// Other OpenAI-compatible upstreams put cache reads at the top level.
+	CachedTokens int `json:"cached_tokens"`
 }
 
 // usage converts the wire form to token counts, preferring the most specific
@@ -35,8 +37,10 @@ func (f usageFields) usage() usage {
 		u.CacheRead = f.PromptTokensDetails.CachedTokens
 	case f.PromptCacheHitTokens > 0:
 		u.CacheRead = f.PromptCacheHitTokens
-	default:
+	case f.CacheReadInputTokens > 0:
 		u.CacheRead = f.CacheReadInputTokens
+	default:
+		u.CacheRead = f.CachedTokens
 	}
 	return u
 }
