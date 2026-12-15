@@ -28,6 +28,16 @@ func TestExtractUsage(t *testing.T) {
 			want:  usage{In: 100, Out: 40, CacheRead: 25},
 			found: true,
 		},
+		"openai cache write": {
+			body:  `{"usage":{"prompt_tokens":100,"completion_tokens":40,"prompt_tokens_details":{"cached_tokens":25,"cache_write_tokens":15}}}`,
+			want:  usage{In: 100, Out: 40, CacheRead: 25, CacheWrite: 15},
+			found: true,
+		},
+		"anthropic cache write": {
+			body:  `{"usage":{"prompt_tokens":100,"completion_tokens":40,"cache_creation_input_tokens":30}}`,
+			want:  usage{In: 100, Out: 40, CacheWrite: 30},
+			found: true,
+		},
 		"openai without caching": {
 			body:  `{"usage":{"prompt_tokens":10,"completion_tokens":2}}`,
 			want:  usage{In: 10, Out: 2},
@@ -94,6 +104,38 @@ func TestExtractUsageStreamChunk(t *testing.T) {
 		t.Fatalf("usage = %+v", got)
 	}
 	_ = json.Marshal
+}
+
+// TestCostOfCacheWrite covers the write premium: cache writes bill at the
+// cache-write price, and since writes sit inside the prompt total they must
+// come out of the uncached count. With no published write price the prompt
+// price is the stand-in.
+func TestCostOfCacheWrite(t *testing.T) {
+	u := usage{In: 1000, Out: 500, CacheRead: 400, CacheWrite: 200}
+	prices := storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6, CacheWrite: 1.25e-6,
+		Known: true, CacheReadKnown: true, CacheWriteKnown: true}
+
+	got := costOf(u, prices)
+	if got == nil {
+		t.Fatal("costOf = nil, want a cost")
+	}
+	// 400 uncached * 1e-6 + 400 * 0.1e-6 + 200 * 1.25e-6 + 500 * 2e-6
+	want := 400*1e-6 + 400*0.1e-6 + 200*1.25e-6 + 500*2e-6
+	if diff := *got - want; diff > 1e-12 || diff < -1e-12 {
+		t.Fatalf("costOf = %v, want %v", *got, want)
+	}
+
+	// Cache-write price unknown: writes fall back to the prompt price, never the
+	// cheap cache-read price.
+	fallback := costOf(u, storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6,
+		Known: true, CacheReadKnown: true})
+	if fallback == nil {
+		t.Fatal("costOf with unknown write price = nil, want a cost")
+	}
+	wantFallback := 400*1e-6 + 400*0.1e-6 + 200*1e-6 + 500*2e-6
+	if diff := *fallback - wantFallback; diff > 1e-12 || diff < -1e-12 {
+		t.Fatalf("costOf fallback = %v, want %v", *fallback, wantFallback)
+	}
 }
 
 func TestCostOfZeroVsUnknown(t *testing.T) {

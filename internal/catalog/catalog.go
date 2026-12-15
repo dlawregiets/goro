@@ -66,6 +66,7 @@ type priceStrings struct {
 	Prompt     string `json:"prompt"`
 	Completion string `json:"completion"`
 	CacheRead  string `json:"input_cache_read"`
+	CacheWrite string `json:"input_cache_write"`
 }
 
 // prices converts the string-encoded prices to float64, reporting which
@@ -74,13 +75,16 @@ type priceStrings struct {
 func (p priceStrings) prices() storage.Prices {
 	prompt, promptKnown := parsePriceKnown(p.Prompt)
 	completion, completionKnown := parsePriceKnown(p.Completion)
-	cacheRead, cacheKnown := parsePriceKnown(p.CacheRead)
+	cacheRead, cacheReadKnown := parsePriceKnown(p.CacheRead)
+	cacheWrite, cacheWriteKnown := parsePriceKnown(p.CacheWrite)
 	return storage.Prices{
-		Prompt:         prompt,
-		Completion:     completion,
-		CacheRead:      cacheRead,
-		Known:          promptKnown || completionKnown || cacheKnown,
-		CacheReadKnown: cacheKnown,
+		Prompt:          prompt,
+		Completion:      completion,
+		CacheRead:       cacheRead,
+		CacheWrite:      cacheWrite,
+		Known:           promptKnown || completionKnown || cacheReadKnown || cacheWriteKnown,
+		CacheReadKnown:  cacheReadKnown,
+		CacheWriteKnown: cacheWriteKnown,
 	}
 }
 

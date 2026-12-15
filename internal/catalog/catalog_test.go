@@ -87,7 +87,7 @@ func TestOpenRouterEndpointsError(t *testing.T) {
 func TestEndpointPricePresence(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":{"endpoints":[
-			{"tag":"a","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0"}},
+			{"tag":"a","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0","input_cache_write":"0.000003"}},
 			{"tag":"b","pricing":{"prompt":"0.000001","completion":"0.000002"}},
 			{"tag":"c","pricing":{"prompt":"0","completion":"0"}},
 			{"tag":"d"}
@@ -103,11 +103,11 @@ func TestEndpointPricePresence(t *testing.T) {
 		t.Fatalf("len = %d, want 4", len(endpoints))
 	}
 
-	if p := endpoints[0].Prices; !p.Known || !p.CacheReadKnown {
-		t.Fatalf("explicit zero cache: %+v, want known and cache-known", p)
+	if p := endpoints[0].Prices; !p.Known || !p.CacheReadKnown || !p.CacheWriteKnown || p.CacheWrite != 0.000003 {
+		t.Fatalf("explicit cache prices: %+v, want known read-free and write 0.000003", p)
 	}
-	if p := endpoints[1].Prices; !p.Known || p.CacheReadKnown {
-		t.Fatalf("missing cache field: %+v, want known without cache-known", p)
+	if p := endpoints[1].Prices; !p.Known || p.CacheReadKnown || p.CacheWriteKnown {
+		t.Fatalf("missing cache fields: %+v, want known without cache-known", p)
 	}
 	if p := endpoints[2].Prices; !p.Known {
 		t.Fatalf("all-zero published price: %+v, want known (a real free model)", p)

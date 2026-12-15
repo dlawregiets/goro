@@ -110,7 +110,7 @@ func (f *fixture) postHeader(t *testing.T, path, body, bearer string, header htt
 
 const completionBody = `{"model":"up/m","messages":[{"role":"user","content":"hi"}]}`
 
-const upstreamOK = `{"id":"chatcmpl-1","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":40,"prompt_tokens_details":{"cached_tokens":25}}}`
+const upstreamOK = `{"id":"chatcmpl-1","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":40,"prompt_tokens_details":{"cached_tokens":25,"cache_write_tokens":10}}}`
 
 // TestChatCompletionsRejectsNonGrantedAlias keeps a restricted user out of an
 // alias they were not granted, without revealing that it exists.
@@ -203,7 +203,8 @@ func TestChatCompletionsForwardsAndAudits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateModel: %v", err)
 	}
-	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6, Known: true, CacheReadKnown: true}); err != nil {
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6, CacheWrite: 1.25e-6,
+		Known: true, CacheReadKnown: true, CacheWriteKnown: true}); err != nil {
 		t.Fatalf("SavePrices: %v", err)
 	}
 
@@ -238,10 +239,11 @@ func TestChatCompletionsForwardsAndAudits(t *testing.T) {
 	if r.Alias != "up/m" || r.UpstreamModel != "m" || r.ModelID != m.ID || r.Status != 200 {
 		t.Fatalf("audit row = %+v", r)
 	}
-	if r.TokensIn != 100 || r.TokensOut != 40 || r.TokensCacheRead != 25 {
-		t.Fatalf("tokens = in %d/out %d/cache %d, want 100/40/25", r.TokensIn, r.TokensOut, r.TokensCacheRead)
+	if r.TokensIn != 100 || r.TokensOut != 40 || r.TokensCacheRead != 25 || r.TokensCacheWrite != 10 {
+		t.Fatalf("tokens = in %d/out %d/cache read %d/cache write %d, want 100/40/25/10",
+			r.TokensIn, r.TokensOut, r.TokensCacheRead, r.TokensCacheWrite)
 	}
-	wantCost := 75*1e-6 + 25*0.1e-6 + 40*2e-6
+	wantCost := 65*1e-6 + 25*0.1e-6 + 10*1.25e-6 + 40*2e-6
 	if r.Cost == nil {
 		t.Fatal("audit Cost = nil, want a value")
 	}

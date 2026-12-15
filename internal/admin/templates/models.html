@@ -100,6 +100,7 @@
         <div><span>Output cap</span>{{.MaxOutputTokens}}</div>
         <div><span>In / Out per Mtok</span>{{mtok .Prices.Prompt}} / {{mtok .Prices.Completion}}</div>
         <div><span>Cache read</span>{{if .Prices.CacheRead}}{{mtok .Prices.CacheRead}}{{else}}—{{end}}</div>
+        <div><span>Cache write</span>{{if .Prices.CacheWrite}}{{mtok .Prices.CacheWrite}}{{else}}—{{end}}</div>
         <div><span>Reasoning</span>{{if .Reasoning}}reasoning{{with .Effort}} ({{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}){{end}}{{else}}—{{end}}</div>
       </div>
       <form class="row" method="post" action="/admin/providers/{{$.Data.Provider.ID}}/models">

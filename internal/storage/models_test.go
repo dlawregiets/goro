@@ -346,7 +346,8 @@ func TestToggleModelEnabledIsAtomic(t *testing.T) {
 
 // TestSavePricesKnownVsUnknown covers the snapshot semantics: unknown pricing
 // never becomes a row, and a known zero cache price keeps its known-ness through
-// the round trip so free cache reads are not billed at the prompt price.
+// the round trip so free cache reads and writes are not billed at the prompt
+// price.
 func TestSavePricesKnownVsUnknown(t *testing.T) {
 	db := newTestDB(t)
 	p := mustProvider(t, db)
@@ -367,7 +368,7 @@ func TestSavePricesKnownVsUnknown(t *testing.T) {
 		t.Fatalf("unknown pricing wrote %d rows, want 0", rows)
 	}
 
-	free := Prices{Prompt: 1e-6, Known: true, CacheReadKnown: true}
+	free := Prices{Prompt: 1e-6, Known: true, CacheReadKnown: true, CacheWriteKnown: true}
 	if err := db.SavePrices(m.ID, free); err != nil {
 		t.Fatalf("SavePrices known: %v", err)
 	}
@@ -375,7 +376,7 @@ func TestSavePricesKnownVsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PricesAt: %v", err)
 	}
-	if !at.Known || !at.CacheReadKnown {
+	if !at.Known || !at.CacheReadKnown || !at.CacheWriteKnown || at.CacheWrite != 0 {
 		t.Fatalf("presence flags lost over the round trip: %+v", at)
 	}
 
@@ -388,6 +389,25 @@ func TestSavePricesKnownVsUnknown(t *testing.T) {
 	}
 	if rows != 1 {
 		t.Fatalf("snapshot rows = %d, want 1", rows)
+	}
+
+	// A changed cache-write price is a new snapshot, not a silent reuse.
+	priced := Prices{Prompt: 1e-6, CacheWrite: 1.5e-6, Known: true, CacheReadKnown: true, CacheWriteKnown: true}
+	if err := db.SavePrices(m.ID, priced); err != nil {
+		t.Fatalf("SavePrices cache write change: %v", err)
+	}
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM price_snapshots WHERE model_id = ?`, m.ID).Scan(&rows); err != nil {
+		t.Fatalf("count snapshots: %v", err)
+	}
+	if rows != 2 {
+		t.Fatalf("snapshot rows after cache-write change = %d, want 2", rows)
+	}
+	at, err = db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt updated: %v", err)
+	}
+	if at.CacheWrite != 1.5e-6 || !at.CacheWriteKnown {
+		t.Fatalf("updated cache-write price = %+v, want 1.5e-06 known", at)
 	}
 }
 

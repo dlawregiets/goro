@@ -30,7 +30,7 @@ const devFixture = `{
       "deepseek-chat":{"id":"deepseek-chat","reasoning":true,
         "reasoning_options":[{"type":"effort","values":["low","medium","high"]}],
         "limit":{"context":128000,"output":8192},
-        "cost":{"input":0.28,"output":0.42,"cache_read":0.028}},
+        "cost":{"input":0.28,"output":0.42,"cache_read":0.028,"cache_write":0.35}},
       "no-price":{"id":"no-price","limit":{"context":4096,"output":1024}}
     }},
   "groq": {"id":"groq","name":"Groq","npm":"@ai-sdk/groq",
@@ -102,8 +102,8 @@ func TestDevSourceFiltersAndDecodes(t *testing.T) {
 
 	chat := devModelByID(t, deepseek.Models, "deepseek-chat")
 	want := storage.Prices{
-		Prompt: 0.28 / 1e6, Completion: 0.42 / 1e6, CacheRead: 0.028 / 1e6,
-		Known: true, CacheReadKnown: true,
+		Prompt: 0.28 / 1e6, Completion: 0.42 / 1e6, CacheRead: 0.028 / 1e6, CacheWrite: 0.35 / 1e6,
+		Known: true, CacheReadKnown: true, CacheWriteKnown: true,
 	}
 	if chat.Prices != want {
 		t.Fatalf("deepseek-chat prices = %+v, want %+v", chat.Prices, want)
@@ -119,16 +119,16 @@ func TestDevSourceFiltersAndDecodes(t *testing.T) {
 	}
 
 	free := devModelByID(t, openrouter.Models, "free/model")
-	if !free.Prices.Known || !free.Prices.CacheReadKnown || free.Prices.CacheRead != 0 {
-		t.Fatalf("free/model prices = %+v, want known free with known zero cache", free.Prices)
+	if !free.Prices.Known || !free.Prices.CacheReadKnown || free.Prices.CacheRead != 0 || free.Prices.CacheWriteKnown {
+		t.Fatalf("free/model prices = %+v, want known free with known zero cache read and unknown cache write", free.Prices)
 	}
 
 	glm := devModelByID(t, openrouter.Models, "z-ai/glm-4.6")
 	if !glm.Reasoning || len(glm.Effort) != 0 {
 		t.Fatalf("glm-4.6 reasoning = %v, effort = %v", glm.Reasoning, glm.Effort)
 	}
-	if glm.Prices.CacheReadKnown {
-		t.Fatalf("glm-4.6 cache read = %+v, want unknown", glm.Prices)
+	if glm.Prices.CacheReadKnown || glm.Prices.CacheWriteKnown {
+		t.Fatalf("glm-4.6 cache prices = %+v, want unknown", glm.Prices)
 	}
 
 	noPrice := devModelByID(t, deepseek.Models, "no-price")

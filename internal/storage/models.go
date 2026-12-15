@@ -13,12 +13,17 @@ type Prices struct {
 	Prompt     float64
 	Completion float64
 	CacheRead  float64
+	CacheWrite float64
 	// Known reports whether the upstream published any pricing at all: a
 	// known all-zero price is a real $0, an unknown one is a blank cost.
 	Known bool
 	// CacheReadKnown reports whether the cache-read price specifically was
 	// published, so an explicit free cache is not mistaken for a missing one.
 	CacheReadKnown bool
+	// CacheWriteKnown reports whether the cache-write price specifically was
+	// published, so an explicit free cache write is not mistaken for a missing
+	// one.
+	CacheWriteKnown bool
 }
 
 // Model is an upstream model exposed to clients under an alias.
@@ -197,25 +202,28 @@ func (db *DB) SavePrices(modelID int64, p Prices) error {
 	}
 	return db.withTx(func(tx *sql.Tx) error {
 		var (
-			prompt, completion, cacheRead float64
-			known, cacheKnown             int
+			prompt, completion, cacheRead, cacheWrite float64
+			known, cacheReadKnown, cacheWriteKnown    int
 		)
 		err := tx.QueryRow(
-			`SELECT prompt, completion, cache_read, known, cache_read_known FROM price_snapshots
-			 WHERE model_id = ? ORDER BY ts DESC LIMIT 1`, modelID).
-			Scan(&prompt, &completion, &cacheRead, &known, &cacheKnown)
+			`SELECT prompt, completion, cache_read, cache_write, known, cache_read_known, cache_write_known
+			 FROM price_snapshots WHERE model_id = ? ORDER BY ts DESC LIMIT 1`, modelID).
+			Scan(&prompt, &completion, &cacheRead, &cacheWrite, &known, &cacheReadKnown, &cacheWriteKnown)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err == nil && prompt == p.Prompt && completion == p.Completion && cacheRead == p.CacheRead &&
-			(known == 1) == p.Known && (cacheKnown == 1) == p.CacheReadKnown {
+		if err == nil && prompt == p.Prompt && completion == p.Completion &&
+			cacheRead == p.CacheRead && cacheWrite == p.CacheWrite &&
+			(known == 1) == p.Known && (cacheReadKnown == 1) == p.CacheReadKnown &&
+			(cacheWriteKnown == 1) == p.CacheWriteKnown {
 			return nil
 		}
 		_, err = tx.Exec(
-			`INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read, known, cache_read_known)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			modelID, formatTime(time.Now().UTC()), p.Prompt, p.Completion, p.CacheRead,
-			p.Known, p.CacheReadKnown)
+			`INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read, cache_write,
+				known, cache_read_known, cache_write_known)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			modelID, formatTime(time.Now().UTC()), p.Prompt, p.Completion, p.CacheRead, p.CacheWrite,
+			p.Known, p.CacheReadKnown, p.CacheWriteKnown)
 		return err
 	})
 }
@@ -223,13 +231,14 @@ func (db *DB) SavePrices(modelID int64, p Prices) error {
 // PricesAt returns the pricing in effect at ts, or the zero Prices if none.
 func (db *DB) PricesAt(modelID int64, ts time.Time) (Prices, error) {
 	var (
-		p                 Prices
-		known, cacheKnown int
+		p                                      Prices
+		known, cacheReadKnown, cacheWriteKnown int
 	)
 	err := db.sql.QueryRow(
-		`SELECT prompt, completion, cache_read, known, cache_read_known FROM price_snapshots
-		 WHERE model_id = ? AND ts <= ? ORDER BY ts DESC LIMIT 1`,
-		modelID, formatTime(ts)).Scan(&p.Prompt, &p.Completion, &p.CacheRead, &known, &cacheKnown)
+		`SELECT prompt, completion, cache_read, cache_write, known, cache_read_known, cache_write_known
+		 FROM price_snapshots WHERE model_id = ? AND ts <= ? ORDER BY ts DESC LIMIT 1`,
+		modelID, formatTime(ts)).Scan(&p.Prompt, &p.Completion, &p.CacheRead, &p.CacheWrite,
+		&known, &cacheReadKnown, &cacheWriteKnown)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Prices{}, nil
 	}
@@ -237,7 +246,8 @@ func (db *DB) PricesAt(modelID int64, ts time.Time) (Prices, error) {
 		return Prices{}, err
 	}
 	p.Known = known != 0
-	p.CacheReadKnown = cacheKnown != 0
+	p.CacheReadKnown = cacheReadKnown != 0
+	p.CacheWriteKnown = cacheWriteKnown != 0
 	return p, nil
 }
 

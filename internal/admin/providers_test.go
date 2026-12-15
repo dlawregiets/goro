@@ -1883,8 +1883,8 @@ func TestProviderPageShowsConfiguration(t *testing.T) {
 		"Gateway", "gateway", upstream.URL, "API key</span>set",
 		"gateway/model", "reasoning (low, high)", "x-cmd-zdr: 1", "deepinfra",
 		"/admin/providers/" + itoa(p.ID) + "/models", "/admin/providers/" + itoa(p.ID) + "/edit",
-		`action="` + view + `/delete"`,                      // deleting lives here, behind this page
-		"<svg", "Tokens by model", "32 / 8 / 20", "$1.0000", // this provider's traffic only
+		`action="` + view + `/delete"`,                          // deleting lives here, behind this page
+		"<svg", "Tokens by model", "32 / 8 / 0 / 20", "$1.0000", // this provider's traffic only
 		"</html>", // the page must render to the end, not stop mid-row
 	} {
 		if !strings.Contains(page, want) {

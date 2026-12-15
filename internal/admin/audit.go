@@ -308,11 +308,15 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 const usageDays = 30
 
 // tokenSeries splits a bucket's prompt volume the way it is billed: fresh
-// input at the prompt price, cached input at the cache price, and output.
+// input at the prompt price, cache reads at the cache-read price, cache writes
+// at the cache-write price, and output.
 var tokenSeries = []chartSeries{
-	{"in", func(d storage.UsageBucket) float64 { return float64(uncached(d.TokensIn, d.TokensCacheRead)) }},
+	{"in", func(d storage.UsageBucket) float64 {
+		return float64(uncached(d.TokensIn, d.TokensCacheRead, d.TokensCacheWrite))
+	}},
 	{"out", func(d storage.UsageBucket) float64 { return float64(d.TokensOut) }},
-	{"cache", func(d storage.UsageBucket) float64 { return float64(d.TokensCacheRead) }},
+	{"cache read", func(d storage.UsageBucket) float64 { return float64(d.TokensCacheRead) }},
+	{"cache write", func(d storage.UsageBucket) float64 { return float64(d.TokensCacheWrite) }},
 }
 
 // dashboardFor turns a usage window into the charts and figures the dashboard,
@@ -355,8 +359,8 @@ type dayTotals struct {
 }
 
 // uncached returns the prompt tokens billed at the full prompt rate. Upstreams
-// report the prompt total with the cache reads inside it.
-func uncached(in, cached int) int { return max(in-cached, 0) }
+// report the prompt total with the cache reads and cache writes inside it.
+func uncached(in, cachedRead, cachedWrite int) int { return max(in-cachedRead-cachedWrite, 0) }
 
 // cacheRateOf returns the percentage of input tokens served from cache.
 // No input reads as zero, and a counter that reports more cached than input or

@@ -62,18 +62,18 @@ func (p DevProvider) Kind() string {
 
 // devCost mirrors models.dev's cost block, in dollars per million tokens.
 type devCost struct {
-	Input     float64  `json:"input"`
-	Output    float64  `json:"output"`
-	CacheRead *float64 `json:"cache_read"`
+	Input      float64  `json:"input"`
+	Output     float64  `json:"output"`
+	CacheRead  *float64 `json:"cache_read"`
+	CacheWrite *float64 `json:"cache_write"`
 }
 
 // prices converts the per-million costs to the per-token storage form. An
-// absent cost block stays unknown, as does an absent cache_read.
+// absent cost block stays unknown, as does an absent cache_read or cache_write.
 func (c *devCost) prices() storage.Prices {
-	// shortcut: the snapshot also publishes cache_write, tiers,
-	// context_over_200k and per-reasoning-token prices; goro bills none of
-	// those, so they stay undecoded. Upgrade when cost accuracy for them is
-	// wanted.
+	// shortcut: the snapshot also publishes tiers, context_over_200k and
+	// per-reasoning-token prices; goro bills none of those, so they stay
+	// undecoded. Upgrade when cost accuracy for them is wanted.
 	const million = 1e6
 	if c == nil {
 		return storage.Prices{}
@@ -86,6 +86,10 @@ func (c *devCost) prices() storage.Prices {
 	if c.CacheRead != nil {
 		p.CacheRead = *c.CacheRead / million
 		p.CacheReadKnown = true
+	}
+	if c.CacheWrite != nil {
+		p.CacheWrite = *c.CacheWrite / million
+		p.CacheWriteKnown = true
 	}
 	return p
 }

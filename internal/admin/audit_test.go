@@ -274,14 +274,14 @@ func TestAuditGroupsThousands(t *testing.T) {
 	if err := f.db.InsertRequest(storage.Request{
 		TS: time.Now().UTC(), UserID: admin.ID, APIKeyID: 1, ModelID: m.ID,
 		Alias: m.Alias, UpstreamModel: m.UpstreamID,
-		TokensIn: 1234567, TokensOut: 8901, TokensCacheRead: 234, LatencyMS: 12345, Status: 200,
+		TokensIn: 1234567, TokensOut: 8901, TokensCacheRead: 234, TokensCacheWrite: 34, LatencyMS: 12345, Status: 200,
 	}); err != nil {
 		t.Fatalf("InsertRequest: %v", err)
 	}
 
 	page := f.body(t, f.get(t, "/audit", f.login(t, "admin", "pw-long-enough")))
-	// Fresh input, then the cache reads inside the prompt total, then output.
-	if !strings.Contains(page, "1,234,333 / 234 / 8,901") {
+	// Fresh input, then cache reads and writes inside the prompt total, then output.
+	if !strings.Contains(page, "1,234,299 / 234 / 34 / 8,901") {
 		t.Fatalf("audit token columns are not grouped: %s", page)
 	}
 	if !strings.Contains(page, "12,345") {
@@ -351,8 +351,8 @@ func TestDashboardShowsPerModelTokens(t *testing.T) {
 		}
 	}
 	// The biggest model's row splits its prompt total: 30 in with 6 of it
-	// cached, so 24 fresh, then 6 cache, then 15 out.
-	if !strings.Contains(page, "24 / 6 / 15") {
+	// cached, so 24 fresh, then 6 cache read, no cache write, then 15 out.
+	if !strings.Contains(page, "24 / 6 / 0 / 15") {
 		t.Fatalf("per-model row lacks up/big's totals: %s", page)
 	}
 	// Biggest first.

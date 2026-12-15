@@ -252,28 +252,29 @@ func TestSVGBarChartManyBarsKeepTypeSize(t *testing.T) {
 // window totals, swapped per bar on interaction.
 func TestSVGBarChartStacksSeries(t *testing.T) {
 	days := []storage.UsageBucket{
-		{Bucket: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensOut: 60},
+		{Bucket: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensCacheWrite: 10, TokensOut: 60},
 		// A second, smaller day keeps the peak on day one while making the legend
 		// totals a sum rather than a copy of the newest day.
 		{Bucket: "2026-11-26", TokensIn: 10, TokensOut: 5},
 	}
 	svg := string(svgBarChart(days, "Tokens per day", tokenSeries...))
 
-	// in = 100 - 40 = 60, out = 60, cache = 40; the day totals 160, so the
-	// tallest allowed stack is chartHeight. Cumulative heights are rounded:
-	// 60/160 of 100 is 38, 120/160 is 75 and 160/160 is 100, so the segments are
-	// 38, 37 and 25 tall from the baseline up.
+	// in = 100 - 40 - 10 = 50, out = 60, cache read = 40, cache write = 10; the
+	// day totals 160, so the tallest allowed stack is chartHeight. Cumulative
+	// heights are rounded: 50/160 of 100 is 31, 110/160 is 69, 150/160 is 94 and
+	// 160/160 is 100, so the segments are 31, 38, 25 and 6 tall from the baseline.
 	for _, want := range []string{
-		`class="bar seg0" x="0" y="96" width="24" height="38"`,
-		`class="bar seg1" x="0" y="59" width="24" height="37"`,
-		`class="bar seg2" x="0" y="34" width="24" height="25"`,
+		`class="bar seg0" x="0" y="103" width="24" height="31"`,
+		`class="bar seg1" x="0" y="65" width="24" height="38"`,
+		`class="bar seg2" x="0" y="40" width="24" height="25"`,
+		`class="bar seg3" x="0" y="34" width="24" height="6"`,
 	} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("segment %q missing: %s", want, svg)
 		}
 	}
 	// The tooltip and the readout carry the day total, not one segment.
-	if !strings.Contains(svg, "in 60 &middot; out 60 &middot; cache 40") {
+	if !strings.Contains(svg, "in 50 &middot; out 60 &middot; cache read 40 &middot; cache write 10") {
 		t.Fatalf("column title lacks the per-series values: %s", svg)
 	}
 	// 160 + 15 over the window.
@@ -293,13 +294,13 @@ func TestSVGBarChartStacksSeries(t *testing.T) {
 	// hover/focus CSS can reach it - so everything before the first axis
 	// label (i.e. the first column) carries the first bar's breakdown.
 	firstCol := svg[:strings.Index(svg, `class="axis"`)]
-	if !strings.Contains(firstCol, `class="legend-day"`) || !strings.Contains(firstCol, ">in 60<") {
+	if !strings.Contains(firstCol, `class="legend-day"`) || !strings.Contains(firstCol, ">in 50<") {
 		t.Fatalf("first bar lacks its own legend breakdown: %s", firstCol)
 	}
 	for _, want := range []string{
-		">in 70<", ">out 65<", ">cache 40<", // window totals
-		">in 60<", ">out 60<", // first bar (its cache 40 is the window figure above)
-		">in 10<", ">out 5<", ">cache 0<", // second bar
+		">in 60<", ">out 65<", ">cache read 40<", ">cache write 10<", // window totals
+		">in 50<", ">out 60<", // first bar (its cache figures are the window totals above)
+		">in 10<", ">out 5<", ">cache read 0<", ">cache write 0<", // second bar
 	} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("legend lacks %q: %s", want, svg)
@@ -319,11 +320,12 @@ func TestSVGBarChartAbbreviatesEverywhere(t *testing.T) {
 
 	for _, want := range []string{
 		`class="total" x="0" y="28">2.1K<`,
-		"2026-11-25: in 1K &middot; out 1K &middot; cache 0",
+		"2026-11-25: in 1K &middot; out 1K &middot; cache read 0 &middot; cache write 0",
 		`>2.1K &middot; 100.0%<`,
 		">in 1K<",
 		">out 1K<",
-		">cache 0<",
+		">cache read 0<",
+		">cache write 0<",
 	} {
 		if !strings.Contains(svg, want) {
 			t.Fatalf("chart lacks the abbreviated figure %q: %s", want, svg)
@@ -334,18 +336,20 @@ func TestSVGBarChartAbbreviatesEverywhere(t *testing.T) {
 	}
 }
 
-// TestUncached covers the split the token tables show: cache reads come out of
-// the prompt total and can never make it negative.
+// TestUncached covers the split the token tables show: cache reads and writes
+// come out of the prompt total and can never make it negative.
 func TestUncached(t *testing.T) {
-	cases := []struct{ in, cached, want int }{
-		{100, 40, 60},
-		{100, 0, 100},
-		{100, 100, 0},
-		{100, 250, 0}, // an upstream that reports cache reads above the total
+	cases := []struct{ in, cachedRead, cachedWrite, want int }{
+		{100, 40, 0, 60},
+		{100, 0, 10, 90},
+		{100, 40, 60, 0},
+		{100, 0, 0, 100},
+		{100, 250, 0, 0}, // an upstream that reports cache reads above the total
+		{100, 250, 50, 0},
 	}
 	for _, c := range cases {
-		if got := uncached(c.in, c.cached); got != c.want {
-			t.Errorf("uncached(%d, %d) = %d, want %d", c.in, c.cached, got, c.want)
+		if got := uncached(c.in, c.cachedRead, c.cachedWrite); got != c.want {
+			t.Errorf("uncached(%d, %d, %d) = %d, want %d", c.in, c.cachedRead, c.cachedWrite, got, c.want)
 		}
 	}
 }
@@ -378,7 +382,7 @@ func TestCacheRateOf(t *testing.T) {
 // not the sum or mean of the daily rates.
 func TestSVGCacheRateChart(t *testing.T) {
 	days := []storage.UsageBucket{
-		{Bucket: "2026-11-25", TokensIn: 100, TokensCacheRead: 40},
+		{Bucket: "2026-11-25", TokensIn: 100, TokensCacheRead: 40, TokensCacheWrite: 5},
 		{Bucket: "2026-11-26", TokensIn: 10, TokensCacheRead: 9},
 		{Bucket: "2026-11-27"}, // no traffic: a zero bar, no divide by zero
 	}

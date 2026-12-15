@@ -312,19 +312,20 @@ func (p *Proxy) priceAt(modelID int64, start time.Time, u usage) *float64 {
 // must not change the client-visible outcome.
 func (p *Proxy) audit(key storage.APIKey, model storage.Model, u usage, cost *float64, start time.Time, status int, errMsg string) {
 	err := p.db.InsertRequest(storage.Request{
-		TS:              start,
-		UserID:          key.UserID,
-		APIKeyID:        key.ID,
-		ModelID:         model.ID,
-		Alias:           model.Alias,
-		UpstreamModel:   model.UpstreamID,
-		TokensIn:        u.In,
-		TokensOut:       u.Out,
-		TokensCacheRead: u.CacheRead,
-		Cost:            cost,
-		LatencyMS:       time.Since(start).Milliseconds(),
-		Status:          status,
-		Error:           errMsg,
+		TS:               start,
+		UserID:           key.UserID,
+		APIKeyID:         key.ID,
+		ModelID:          model.ID,
+		Alias:            model.Alias,
+		UpstreamModel:    model.UpstreamID,
+		TokensIn:         u.In,
+		TokensOut:        u.Out,
+		TokensCacheRead:  u.CacheRead,
+		TokensCacheWrite: u.CacheWrite,
+		Cost:             cost,
+		LatencyMS:        time.Since(start).Milliseconds(),
+		Status:           status,
+		Error:            errMsg,
 	})
 	if err != nil {
 		// Data loss worth a log line: usage history now has a hole.

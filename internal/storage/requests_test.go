@@ -29,7 +29,8 @@ func TestInsertAndList(t *testing.T) {
 	withCost := 0.25
 	want := Request{
 		TS: time.Now().UTC().Truncate(time.Millisecond), UserID: u.ID, APIKeyID: key.ID, ModelID: m.ID,
-		Alias: m.Alias, UpstreamModel: m.UpstreamID, TokensIn: 100, TokensOut: 50, TokensCacheRead: 10,
+		Alias: m.Alias, UpstreamModel: m.UpstreamID, TokensIn: 100, TokensOut: 50,
+		TokensCacheRead: 10, TokensCacheWrite: 7,
 		Cost: &withCost, LatencyMS: 1234, Status: 200,
 	}
 	if err := db.InsertRequest(want); err != nil {
@@ -49,7 +50,7 @@ func TestInsertAndList(t *testing.T) {
 	}
 	r := got[0]
 	if r.ID == 0 || !r.TS.Equal(want.TS) || r.TokensIn != 100 || r.TokensOut != 50 ||
-		r.TokensCacheRead != 10 || r.LatencyMS != 1234 || r.Status != 200 {
+		r.TokensCacheRead != 10 || r.TokensCacheWrite != 7 || r.LatencyMS != 1234 || r.Status != 200 {
 		t.Fatalf("round-trip mismatch: %+v", r)
 	}
 	if r.Cost == nil || *r.Cost != withCost {
@@ -80,7 +81,7 @@ func TestDailyUsage(t *testing.T) {
 
 	cost := 0.5
 	rows := []Request{
-		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 5, Cost: &cost, Status: 200},
+		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 5, TokensCacheWrite: 2, Cost: &cost, Status: 200},
 		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 20, TokensOut: 2, Status: 200},
 		{TS: yesterday, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 5, TokensOut: 7, Cost: &cost, Status: 200},
 	}
@@ -102,8 +103,9 @@ func TestDailyUsage(t *testing.T) {
 	if today.Bucket != now.Format("2006-01-02") {
 		t.Fatalf("last day = %q, want today %q", today.Bucket, now.Format("2006-01-02"))
 	}
-	if today.Requests != 2 || today.TokensIn != 30 || today.TokensOut != 3 || today.TokensCacheRead != 5 {
-		t.Fatalf("today = %+v, want 2 requests / 30 in / 3 out / 5 cache read", today)
+	if today.Requests != 2 || today.TokensIn != 30 || today.TokensOut != 3 ||
+		today.TokensCacheRead != 5 || today.TokensCacheWrite != 2 {
+		t.Fatalf("today = %+v, want 2 requests / 30 in / 3 out / 5 cache read / 2 cache write", today)
 	}
 	if today.Cost != 0.5 {
 		t.Fatalf("today.Cost = %v, want 0.5 (NULL costs skipped)", today.Cost)
@@ -169,7 +171,7 @@ func TestTotalUsage(t *testing.T) {
 
 	rows := []Request{
 		// Far outside any windowed range: forever still counts it.
-		{TS: time.Now().UTC().AddDate(0, 0, -365), UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 5, Cost: &cost, Status: 200},
+		{TS: time.Now().UTC().AddDate(0, 0, -365), UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 5, TokensCacheWrite: 4, Cost: &cost, Status: 200},
 		{TS: time.Now().UTC(), UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 20, TokensOut: 2, Status: 200},
 		{TS: time.Now().UTC(), UserID: other.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 7, TokensOut: 3, Status: 200},
 	}
@@ -183,8 +185,9 @@ func TestTotalUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TotalUsage: %v", err)
 	}
-	if mine.Requests != 2 || mine.TokensIn != 30 || mine.TokensOut != 3 || mine.TokensCacheRead != 5 || mine.Cost != 0.5 {
-		t.Fatalf("TotalUsage(alice) = %+v, want 2 requests / 30 in / 3 out / 5 cache / $0.5", mine)
+	if mine.Requests != 2 || mine.TokensIn != 30 || mine.TokensOut != 3 ||
+		mine.TokensCacheRead != 5 || mine.TokensCacheWrite != 4 || mine.Cost != 0.5 {
+		t.Fatalf("TotalUsage(alice) = %+v, want 2 requests / 30 in / 3 out / 5 cache / 4 cache write / $0.5", mine)
 	}
 
 	all, err := db.TotalUsage(0)
@@ -404,7 +407,7 @@ func TestModelUsage(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := []Request{
-		{TS: now, UserID: alice.ID, ModelID: cheap.ID, Alias: cheap.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 2, Status: 200},
+		{TS: now, UserID: alice.ID, ModelID: cheap.ID, Alias: cheap.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 2, TokensCacheWrite: 1, Status: 200},
 		{TS: now, UserID: alice.ID, ModelID: cheap.ID, Alias: cheap.Alias, TokensIn: 5, TokensOut: 1, Status: 200},
 		{TS: now, UserID: bob.ID, ModelID: dear.ID, Alias: dear.Alias, TokensIn: 100, TokensOut: 50, Status: 200},
 		// Outside the window: must not count.
@@ -427,7 +430,7 @@ func TestModelUsage(t *testing.T) {
 		t.Fatalf("biggest model first = %+v, want %s 100/50", all[0], dear.Alias)
 	}
 	if all[1].Alias != cheap.Alias || all[1].Requests != 2 ||
-		all[1].TokensIn != 15 || all[1].TokensOut != 2 || all[1].TokensCacheRead != 2 {
+		all[1].TokensIn != 15 || all[1].TokensOut != 2 || all[1].TokensCacheRead != 2 || all[1].TokensCacheWrite != 1 {
 		t.Fatalf("cheap model summed wrong: %+v", all[1])
 	}
 

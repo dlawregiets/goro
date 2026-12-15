@@ -184,6 +184,14 @@ var migrations = []struct {
 	// account in the database (login_attempts, created by schema.sql).
 	{"api_keys", "expires_at",
 		`ALTER TABLE api_keys ADD COLUMN expires_at TEXT`, ""},
+	// Schema v11: requests record cache-write tokens and price snapshots
+	// carry the cache-write price.
+	{"price_snapshots", "cache_write",
+		`ALTER TABLE price_snapshots ADD COLUMN cache_write REAL NOT NULL DEFAULT 0`, ""},
+	{"price_snapshots", "cache_write_known",
+		`ALTER TABLE price_snapshots ADD COLUMN cache_write_known INTEGER NOT NULL DEFAULT 0`, ""},
+	{"requests", "tokens_cache_write",
+		`ALTER TABLE requests ADD COLUMN tokens_cache_write INTEGER NOT NULL DEFAULT 0`, ""},
 }
 
 // currentSchemaVersion is the newest PRAGMA user_version this build writes, and
@@ -192,7 +200,7 @@ var migrations = []struct {
 // rewrite, not only a column in migrations above — must bump this and add the
 // step that carries an existing database along, or an api process will accept a
 // file that is missing what this build expects.
-const currentSchemaVersion = 10
+const currentSchemaVersion = 11
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
 // to be part of the SQL text; it is built once from the constant above.

@@ -310,6 +310,95 @@ func TestMigrateKeepsLegacyZeroPricesUnknown(t *testing.T) {
 	}
 }
 
+// TestMigrateAddsCacheWriteColumns covers a v10 database: requests predate
+// cache-write token accounting and price snapshots predate the cache-write
+// price, so the new columns must appear with their zero defaults and accept
+// values afterwards.
+func TestMigrateAddsCacheWriteColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v10.db")
+
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open old db: %v", err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE price_snapshots (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			model_id   INTEGER NOT NULL,
+			ts         TEXT NOT NULL,
+			prompt     REAL NOT NULL,
+			completion REAL NOT NULL,
+			cache_read REAL NOT NULL,
+			known            INTEGER NOT NULL DEFAULT 1,
+			cache_read_known INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read)
+			VALUES (1, '2020-01-01T00:00:00.000000000Z', 1e-6, 2e-6, 0.1e-6);
+		CREATE TABLE requests (
+			id               INTEGER PRIMARY KEY AUTOINCREMENT,
+			ts               TEXT NOT NULL,
+			user_id          INTEGER NOT NULL,
+			api_key_id       INTEGER NOT NULL,
+			model_id         INTEGER NOT NULL,
+			alias            TEXT NOT NULL,
+			upstream_model   TEXT NOT NULL,
+			tokens_in        INTEGER NOT NULL DEFAULT 0,
+			tokens_out       INTEGER NOT NULL DEFAULT 0,
+			tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+			cost             REAL,
+			latency_ms       INTEGER NOT NULL DEFAULT 0,
+			status           INTEGER NOT NULL,
+			error            TEXT NOT NULL DEFAULT ''
+		);
+		PRAGMA user_version = 10;`); err != nil {
+		t.Fatalf("seed old schema: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	now := time.Now().UTC()
+	legacy, err := db.PricesAt(1, now)
+	if err != nil {
+		t.Fatalf("PricesAt legacy: %v", err)
+	}
+	if legacy.CacheWrite != 0 || legacy.CacheWriteKnown {
+		t.Fatalf("migrated legacy prices = %+v, want unknown zero cache write", legacy)
+	}
+	updated := Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6, CacheWrite: 1.25e-6,
+		Known: true, CacheReadKnown: true, CacheWriteKnown: true}
+	if err := db.SavePrices(1, updated); err != nil {
+		t.Fatalf("SavePrices on migrated table: %v", err)
+	}
+	got, err := db.PricesAt(1, now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("PricesAt migrated: %v", err)
+	}
+	if got != updated {
+		t.Fatalf("migrated prices = %+v, want %+v", got, updated)
+	}
+
+	if err := db.InsertRequest(Request{
+		TS: now, UserID: 1, ModelID: 1, Alias: "up/m", UpstreamModel: "m",
+		TokensIn: 10, TokensCacheRead: 3, TokensCacheWrite: 2, Status: 200,
+	}); err != nil {
+		t.Fatalf("InsertRequest on migrated table: %v", err)
+	}
+	rows, err := db.ListRequests(0, "", time.Time{}, 0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests on migrated table: %v", err)
+	}
+	if len(rows) != 1 || rows[0].TokensCacheWrite != 2 {
+		t.Fatalf("migrated request rows = %+v, want cache write 2", rows)
+	}
+}
+
 // TestOpenSetsPrivateFileMode covers the local disclosure surface: the database
 // holds password hashes, sealed provider keys and session digests, so its file
 // permissions must not depend on the ambient umask.

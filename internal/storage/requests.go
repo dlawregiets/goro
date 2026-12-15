@@ -9,30 +9,31 @@ import (
 
 // Request is one audited proxy call.
 type Request struct {
-	ID              int64
-	TS              time.Time
-	UserID          int64
-	APIKeyID        int64
-	ModelID         int64
-	Alias           string
-	UpstreamModel   string
-	TokensIn        int
-	TokensOut       int
-	TokensCacheRead int
-	Cost            *float64
-	LatencyMS       int64
-	Status          int
-	Error           string
+	ID               int64
+	TS               time.Time
+	UserID           int64
+	APIKeyID         int64
+	ModelID          int64
+	Alias            string
+	UpstreamModel    string
+	TokensIn         int
+	TokensOut        int
+	TokensCacheRead  int
+	TokensCacheWrite int
+	Cost             *float64
+	LatencyMS        int64
+	Status           int
+	Error            string
 }
 
 // InsertRequest appends an audit row.
 func (db *DB) InsertRequest(r Request) error {
 	_, err := db.sql.Exec(
 		`INSERT INTO requests (ts, user_id, api_key_id, model_id, alias, upstream_model,
-			tokens_in, tokens_out, tokens_cache_read, cost, latency_ms, status, error)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, cost, latency_ms, status, error)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		formatTime(r.TS), r.UserID, r.APIKeyID, r.ModelID, r.Alias, r.UpstreamModel,
-		r.TokensIn, r.TokensOut, r.TokensCacheRead, r.Cost, r.LatencyMS, r.Status, r.Error)
+		r.TokensIn, r.TokensOut, r.TokensCacheRead, r.TokensCacheWrite, r.Cost, r.LatencyMS, r.Status, r.Error)
 	return err
 }
 
@@ -59,7 +60,7 @@ func (db *DB) ListRequestsNewer(userID int64, alias string, after time.Time, aft
 // pair, plus the sort direction the two callers differ on.
 func (db *DB) listRequests(userID int64, alias, cursor string, cursorTS time.Time, cursorID int64, order string, limit int) ([]Request, error) {
 	query := `SELECT id, ts, user_id, api_key_id, model_id, alias, upstream_model,
-		tokens_in, tokens_out, tokens_cache_read, cost, latency_ms, status, error
+		tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, cost, latency_ms, status, error
 		FROM requests`
 	conds := []string{}
 	args := []any{}
@@ -94,7 +95,7 @@ func (db *DB) listRequests(userID int64, alias, cursor string, cursorTS time.Tim
 			ts string
 		)
 		if err := rows.Scan(&r.ID, &ts, &r.UserID, &r.APIKeyID, &r.ModelID, &r.Alias, &r.UpstreamModel,
-			&r.TokensIn, &r.TokensOut, &r.TokensCacheRead, &r.Cost, &r.LatencyMS, &r.Status, &r.Error); err != nil {
+			&r.TokensIn, &r.TokensOut, &r.TokensCacheRead, &r.TokensCacheWrite, &r.Cost, &r.LatencyMS, &r.Status, &r.Error); err != nil {
 			return nil, err
 		}
 		if r.TS, err = parseTime(ts); err != nil {
@@ -108,21 +109,23 @@ func (db *DB) listRequests(userID int64, alias, cursor string, cursorTS time.Tim
 // UsageBucket is one UTC bucket of traffic: a day, or an hour on a short
 // range.
 type UsageBucket struct {
-	Bucket          string
-	Requests        int
-	TokensIn        int
-	TokensOut       int
-	TokensCacheRead int
-	Cost            float64
+	Bucket           string
+	Requests         int
+	TokensIn         int
+	TokensOut        int
+	TokensCacheRead  int
+	TokensCacheWrite int
+	Cost             float64
 }
 
 // ModelUsage is one alias's traffic over the window.
 type ModelUsage struct {
-	Alias           string
-	Requests        int
-	TokensIn        int
-	TokensOut       int
-	TokensCacheRead int
+	Alias            string
+	Requests         int
+	TokensIn         int
+	TokensOut        int
+	TokensCacheRead  int
+	TokensCacheWrite int
 }
 
 // ModelUsage returns per-alias totals for the last days days, biggest first.
@@ -140,7 +143,7 @@ func (db *DB) modelUsage(userID, providerID int64, days int) ([]ModelUsage, erro
 	start := time.Now().UTC().AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
 
 	query := `SELECT requests.alias, COUNT(*), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0),
-		COALESCE(SUM(tokens_cache_read), 0)
+		COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(tokens_cache_write), 0)
 		FROM requests`
 	if providerID != 0 {
 		query += ` JOIN models ON models.id = requests.model_id`
@@ -166,7 +169,7 @@ func (db *DB) modelUsage(userID, providerID int64, days int) ([]ModelUsage, erro
 	var out []ModelUsage
 	for rows.Next() {
 		var u ModelUsage
-		if err := rows.Scan(&u.Alias, &u.Requests, &u.TokensIn, &u.TokensOut, &u.TokensCacheRead); err != nil {
+		if err := rows.Scan(&u.Alias, &u.Requests, &u.TokensIn, &u.TokensOut, &u.TokensCacheRead, &u.TokensCacheWrite); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -192,7 +195,8 @@ func (db *DB) DailyUsageForProvider(providerID int64, days int) ([]UsageBucket, 
 // to name.
 func (db *DB) TotalUsage(userID int64) (UsageBucket, error) {
 	query := `SELECT COUNT(*), COALESCE(SUM(tokens_in), 0),
-		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(cost), 0)
+		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0),
+		COALESCE(SUM(tokens_cache_write), 0), COALESCE(SUM(cost), 0)
 		FROM requests`
 	args := []any{}
 	if userID != 0 {
@@ -201,7 +205,8 @@ func (db *DB) TotalUsage(userID int64) (UsageBucket, error) {
 	}
 
 	var u UsageBucket
-	err := db.sql.QueryRow(query, args...).Scan(&u.Requests, &u.TokensIn, &u.TokensOut, &u.TokensCacheRead, &u.Cost)
+	err := db.sql.QueryRow(query, args...).Scan(&u.Requests, &u.TokensIn, &u.TokensOut,
+		&u.TokensCacheRead, &u.TokensCacheWrite, &u.Cost)
 	return u, err
 }
 
@@ -216,7 +221,8 @@ func (db *DB) HourlyUsage(userID int64, hours int) ([]UsageBucket, error) {
 // labeled by bucketExpr, and pads buckets that saw no traffic as zero rows.
 func (db *DB) usageBuckets(userID, providerID int64, start time.Time, count int, step time.Duration, bucketExpr, layout string) ([]UsageBucket, error) {
 	query := `SELECT ` + bucketExpr + ` AS bucket, COUNT(*), COALESCE(SUM(tokens_in), 0),
-		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(cost), 0)
+		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0),
+		COALESCE(SUM(tokens_cache_write), 0), COALESCE(SUM(cost), 0)
 		FROM requests`
 	if providerID != 0 {
 		query += ` JOIN models ON models.id = requests.model_id`
@@ -242,7 +248,8 @@ func (db *DB) usageBuckets(userID, providerID int64, start time.Time, count int,
 	byBucket := make(map[string]UsageBucket, count)
 	for rows.Next() {
 		var d UsageBucket
-		if err := rows.Scan(&d.Bucket, &d.Requests, &d.TokensIn, &d.TokensOut, &d.TokensCacheRead, &d.Cost); err != nil {
+		if err := rows.Scan(&d.Bucket, &d.Requests, &d.TokensIn, &d.TokensOut,
+			&d.TokensCacheRead, &d.TokensCacheWrite, &d.Cost); err != nil {
 			return nil, err
 		}
 		byBucket[d.Bucket] = d
