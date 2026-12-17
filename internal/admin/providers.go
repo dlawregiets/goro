@@ -646,33 +646,52 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 		}
 	}
 
-	// The catalog is a cached snapshot; refresh it in the background on every
-	// view. The source rate-limits itself, so this only refetches an expired or
-	// failed snapshot instead of waiting for the next 12h tick.
-	a.dev.RefreshInBackground()
-	noCatalog := provider.DevID == ""
-	switch {
-	case provider.DevID == "":
-		data.Notice = notLinkedMsg
-	case a.dev.Empty():
-		data.Notice = notLoadedMsg
-	default:
-		if dev, ok := a.dev.Provider(provider.DevID); ok {
-			data.Upstream = dev.Models
-			a.refreshCatalog(data.Models, dev.Models)
-			for _, m := range data.Models {
-				if slices.IndexFunc(dev.Models, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID }) < 0 {
-					data.Manual[m.ID] = true
-				}
-			}
-		} else {
-			data.Notice = notLinkedMsg
-			noCatalog = true
-		}
-	}
-	if noCatalog {
+	if provider.DevID == "" {
+		// A manually entered provider has no models.dev entry, so read its own
+		// /models endpoint with its stored API key. Its models stay editable:
+		// no snapshot entry overwrites their reasoning or token limits.
 		for _, m := range data.Models {
 			data.Manual[m.ID] = true
+		}
+		if apiKey, err := a.cipher.Open(provider.APIKeyEnc); err != nil {
+			if data.Err == "" {
+				data.Err = "Cannot decrypt the provider API key."
+				status = http.StatusInternalServerError
+			}
+		} else if upstream, err := catalog.ListModels(r.Context(), provider.BaseURL, string(apiKey), a.allowPrivateProviders); err != nil {
+			if data.Err == "" {
+				data.Err = "Cannot reach the provider's model list: " + err.Error()
+			}
+		} else {
+			data.Upstream = upstream
+		}
+	} else {
+		// The catalog is a cached snapshot; refresh it in the background on every
+		// view. The source rate-limits itself, so this only refetches an expired or
+		// failed snapshot instead of waiting for the next 12h tick.
+		a.dev.RefreshInBackground()
+		noCatalog := false
+		switch {
+		case a.dev.Empty():
+			data.Notice = notLoadedMsg
+		default:
+			if dev, ok := a.dev.Provider(provider.DevID); ok {
+				data.Upstream = dev.Models
+				a.refreshCatalog(data.Models, dev.Models)
+				for _, m := range data.Models {
+					if slices.IndexFunc(dev.Models, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID }) < 0 {
+						data.Manual[m.ID] = true
+					}
+				}
+			} else {
+				data.Notice = notLinkedMsg
+				noCatalog = true
+			}
+		}
+		if noCatalog {
+			for _, m := range data.Models {
+				data.Manual[m.ID] = true
+			}
 		}
 	}
 
@@ -792,8 +811,10 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 	// appears there. For such an ID the typed form's reasoning levels and
 	// token limits are the only source, so they are saved instead — and a
 	// catalog entry still wins over the form, since the refresh would
-	// overwrite the form's values.
+	// overwrite the form's values. A manual provider has no snapshot, so its
+	// own /models endpoint supplies prices and limits when it lists the model.
 	inCatalog := false
+	limitsSaved := false
 	if provider.DevID != "" {
 		if dev, ok := a.dev.Provider(provider.DevID); ok {
 			if i := slices.IndexFunc(dev.Models, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
@@ -810,13 +831,35 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	} else if apiKey, err := a.cipher.Open(provider.APIKeyEnc); err == nil {
+		if upstream, err := catalog.ListModels(r.Context(), provider.BaseURL, string(apiKey), a.allowPrivateProviders); err == nil {
+			if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+				u := upstream[i]
+				if err := a.db.SavePrices(model.ID, u.Prices); err != nil {
+					log.Printf("goro: save prices for %s: %v", alias, err)
+				}
+				context, output := contextLength, maxOutputTokens
+				if u.ContextLength != 0 {
+					context = u.ContextLength
+				}
+				if u.MaxOutputTokens != 0 {
+					output = u.MaxOutputTokens
+				}
+				if context != 0 || output != 0 {
+					if err := a.db.SetModelLimits(model.ID, context, output); err != nil {
+						log.Printf("goro: save limits for %s: %v", alias, err)
+					}
+					limitsSaved = true
+				}
+			}
+		}
 	}
 	if !inCatalog && reasoning {
 		if err := a.db.SetModelReasoning(model.ID, reasoning, efforts); err != nil {
 			log.Printf("goro: save reasoning for %s: %v", alias, err)
 		}
 	}
-	if !inCatalog && (contextLength != 0 || maxOutputTokens != 0) {
+	if !inCatalog && !limitsSaved && (contextLength != 0 || maxOutputTokens != 0) {
 		if err := a.db.SetModelLimits(model.ID, contextLength, maxOutputTokens); err != nil {
 			log.Printf("goro: save limits for %s: %v", alias, err)
 		}

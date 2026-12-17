@@ -11,6 +11,9 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Added
 
+- A provider entered by hand lists its upstream models from its own `/models`
+  endpoint using the stored API key; exposing one snapshots its prices and
+  limits from that list.
 - A model added by typing its upstream ID can set its context window and
   output cap on the expose form and edit them later from its row; listed
   models keep taking theirs from the snapshot.

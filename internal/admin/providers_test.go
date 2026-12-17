@@ -64,6 +64,9 @@ func devServer(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/api.json":
 			_, _ = io.WriteString(w, devSnapshot)
+		case r.URL.Path == "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"own/model","context_length":4096,
+				"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
 		case strings.HasPrefix(r.URL.Path, "/models/") && strings.HasSuffix(r.URL.Path, "/endpoints"):
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[
 				{"provider_name":"DeepInfra","tag":"deepinfra/fp4","context_length":163840,
@@ -445,17 +448,112 @@ func TestModelsPageExplainsUnlinkedProvider(t *testing.T) {
 		t.Fatalf("CreateProvider: %v", err)
 	}
 
-	for _, p := range []storage.Provider{manual, gone} {
-		page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
-		for _, want := range []string{"not linked to models.dev", "expose an upstream model by its ID", `class="muted">` + notLinkedMsg} {
-			if !strings.Contains(page, want) {
-				t.Fatalf("models page for %q lacks %q: %s", p.Slug, want, page)
-			}
+	manualPage := f.body(t, f.get(t, "/admin/providers/"+itoa(manual.ID)+"/models", session))
+	for _, want := range []string{"own/model", "4096", "1 / 2 per Mtok", `name="upstream_id"`} {
+		if !strings.Contains(manualPage, want) {
+			t.Fatalf("manual models page lacks %q: %s", want, manualPage)
 		}
-		for _, unwanted := range []string{"Cannot reach the provider's model list", "Cannot decrypt the provider API key", `class="error">` + notLinkedMsg} {
-			if strings.Contains(page, unwanted) {
-				t.Fatalf("models page for %q shows %q: %s", p.Slug, unwanted, page)
+	}
+	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key"} {
+		if strings.Contains(manualPage, unwanted) {
+			t.Fatalf("manual models page shows %q: %s", unwanted, manualPage)
+		}
+	}
+
+	gonePage := f.body(t, f.get(t, "/admin/providers/"+itoa(gone.ID)+"/models", session))
+	for _, want := range []string{"not linked to models.dev", "expose an upstream model by its ID", `class="muted">` + notLinkedMsg} {
+		if !strings.Contains(gonePage, want) {
+			t.Fatalf("models page for %q lacks %q: %s", gone.Slug, want, gonePage)
+		}
+	}
+	for _, unwanted := range []string{"Cannot reach the provider's model list", "Cannot decrypt the provider API key", `class="error">` + notLinkedMsg} {
+		if strings.Contains(gonePage, unwanted) {
+			t.Fatalf("models page for %q shows %q: %s", gone.Slug, unwanted, gonePage)
+		}
+	}
+}
+
+// TestManualProviderFetchesModelsWithItsKey covers the manual provider path:
+// the models page reads the provider's own /models endpoint with the stored
+// API key, lists what it returns, and saves the listed prices and limits when
+// one is exposed. A bad key shows the error and keeps the typed-ID form.
+func TestManualProviderFetchesModelsWithItsKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api.json":
+			_, _ = io.WriteString(w, devSnapshot)
+		case "/models":
+			if r.Header.Get("Authorization") != "Bearer sk-right" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"error":{"message":"bad key"}}`)
+				return
 			}
+			_, _ = io.WriteString(w, `{"data":[{"id":"own/model","context_length":4096,
+				"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
+		default:
+			t.Errorf("unexpected catalog path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	f := newFixture(t)
+	session, token := setupProviders(t, f, srv)
+
+	for _, form := range []url.Values{
+		{"name": {"Own"}, "slug": {"own"}, "base_url": {srv.URL}, "kind": {"openai"}, "api_key": {"sk-right"}},
+		{"name": {"Wrong"}, "slug": {"wrong"}, "base_url": {srv.URL}, "kind": {"openai"}, "api_key": {"sk-wrong"}},
+	} {
+		form.Set("csrf_token", token)
+		resp := f.post(t, "/admin/providers", form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("create provider %v: status = %d, want 303", form["slug"], resp.StatusCode)
+		}
+	}
+	providers, _ := f.db.ListProviders()
+	bySlug := make(map[string]storage.Provider, len(providers))
+	for _, p := range providers {
+		bySlug[p.Slug] = p
+	}
+	own, wrong := bySlug["own"], bySlug["wrong"]
+
+	page := f.body(t, f.get(t, "/admin/providers/"+itoa(own.ID)+"/models", session))
+	for _, want := range []string{"own/model", "4096", "1 / 2 per Mtok", `name="upstream_id"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("manual models page lacks %q: %s", want, page)
+		}
+	}
+
+	expose := "/admin/providers/" + itoa(own.ID) + "/models"
+	resp := f.post(t, expose, url.Values{
+		"csrf_token": {token}, "upstream_id": {"own/model"}, "alias": {"own/alias"},
+		"reasoning_effort": {"low"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expose status = %d, want 303", resp.StatusCode)
+	}
+	m, err := f.db.ModelByAlias("own/alias")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 1e-6 || prices.Completion != 2e-6 || !prices.Known {
+		t.Fatalf("prices = %+v, want the /models snapshot", prices)
+	}
+	if m.ContextLength != 4096 || !m.Reasoning || len(m.ReasoningEffort) != 1 || m.ReasoningEffort[0] != "low" {
+		t.Fatalf("model = %+v, want limits from /models and reasoning from the form", m)
+	}
+
+	badPage := f.body(t, f.get(t, "/admin/providers/"+itoa(wrong.ID)+"/models", session))
+	for _, want := range []string{"Cannot reach the provider", "401", `name="upstream_id"`} {
+		if !strings.Contains(badPage, want) {
+			t.Fatalf("failing manual models page lacks %q: %s", want, badPage)
 		}
 	}
 }

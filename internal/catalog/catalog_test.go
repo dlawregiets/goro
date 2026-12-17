@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dlawregiets/goro/internal/netguard"
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // TestSnippetKeepsValidUTF8 covers the error summary cut: a byte-offset cut can
@@ -20,6 +21,99 @@ func TestSnippetKeepsValidUTF8(t *testing.T) {
 	got := snippet(body)
 	if !utf8.ValidString(got) {
 		t.Fatalf("snippet produced invalid UTF-8: %q", got)
+	}
+}
+
+// TestListModelsReadsProviderShapes covers a manually entered provider's
+// /models endpoint: the API key goes in the Authorization header, OpenRouter
+// per-token pricing and token limits are read, and models.dev-shaped cost
+// blocks and alternate limit names are accepted.
+func TestListModelsReadsProviderShapes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/models" {
+			t.Errorf("path = %q, want /api/v1/models", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer sk-test" {
+			t.Errorf("Authorization = %q, want the provider key", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"openrouter/model","context_length":163840,
+			 "top_provider":{"max_completion_tokens":128000},
+			 "pricing":{"prompt":"0.000000256","completion":"0.000000712","input_cache_read":"0.0000000256"}},
+			{"id":"deepseek/model","context_window":1048576,"max_output_tokens":393216},
+			{"id":"opencode/model","limit":{"context":1000000,"output":131072},
+			 "cost":{"text":{"input":{"price":1.4,"cache":{"read":0.26}},"output":{"price":4.4}}}},
+			{"id":"plain/model"}
+		]}`))
+	}))
+	defer srv.Close()
+
+	models, err := ListModels(t.Context(), srv.URL+"/api/v1", "sk-test")
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 4 {
+		t.Fatalf("len = %d, want 4", len(models))
+	}
+	byID := make(map[string]DevModel, len(models))
+	for _, m := range models {
+		byID[m.ID] = m
+	}
+
+	openrouter := byID["openrouter/model"]
+	if openrouter.ContextLength != 163840 || openrouter.MaxOutputTokens != 128000 {
+		t.Fatalf("openrouter limits = %d/%d", openrouter.ContextLength, openrouter.MaxOutputTokens)
+	}
+	want := storage.Prices{Prompt: 0.000000256, Completion: 0.000000712, CacheRead: 0.0000000256,
+		Known: true, CacheReadKnown: true}
+	if openrouter.Prices != want {
+		t.Fatalf("openrouter prices = %+v, want %+v", openrouter.Prices, want)
+	}
+	if m := byID["deepseek/model"]; m.ContextLength != 1048576 || m.MaxOutputTokens != 393216 {
+		t.Fatalf("deepseek limits = %d/%d", m.ContextLength, m.MaxOutputTokens)
+	}
+	if m := byID["opencode/model"]; m.ContextLength != 1000000 || m.MaxOutputTokens != 131072 {
+		t.Fatalf("opencode limits = %d/%d", m.ContextLength, m.MaxOutputTokens)
+	}
+	cost := byID["opencode/model"].Prices
+	if cost.Prompt != 1.4e-6 || cost.Completion != 4.4e-6 || cost.CacheRead != 2.6e-7 || !cost.Known {
+		t.Fatalf("opencode cost prices = %+v", cost)
+	}
+	if plain := byID["plain/model"].Prices; plain != (storage.Prices{}) {
+		t.Fatalf("plain/model prices = %+v, want unknown", plain)
+	}
+}
+
+// TestListModelsErrorsAndNoRedirect covers the provider fetch boundaries: a
+// non-2xx fails, and a redirecting provider is not followed.
+func TestListModelsErrorsAndNoRedirect(t *testing.T) {
+	var reached atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Store(true)
+		_, _ = w.Write([]byte(`{"data":[{"id":"reached"}]}`))
+	}))
+	t.Cleanup(target.Close)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			w.Header().Set("Location", target.URL+"/models")
+			w.WriteHeader(http.StatusFound)
+		case "/bad/models":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	if _, err := ListModels(t.Context(), srv.URL, "sk"); err == nil || reached.Load() {
+		t.Fatalf("redirect: err = %v, reached = %v, want error and no follow", err, reached.Load())
+	}
+	if _, err := ListModels(t.Context(), srv.URL+"/bad", "sk"); err == nil {
+		t.Fatal("ListModels accepted a 401")
 	}
 }
 
