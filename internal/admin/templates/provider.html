@@ -8,7 +8,7 @@
   <div><span>Kind</span>{{.Data.Kind}}</div>
   <div><span>Status</span>{{if .Data.Enabled}}enabled{{else}}disabled{{end}}</div>
   <div><span>API key</span>{{if .Data.KeySet}}set{{else}}missing{{end}}</div>
-  <div><span>Session header</span>{{if .Data.OpenCodeSession}}OpenCode{{else}}—{{end}}</div>
+  <div><span>Session header</span>{{if .Data.SessionHeader}}{{.Data.SessionHeader}}{{else}}—{{end}}</div>
   <div><span>models.dev</span>{{if .Data.DevID}}{{.Data.DevID}}{{else}}not linked{{end}}</div>
   <div><span>Exposed models</span>{{len .Data.Models}}</div>
 </div>

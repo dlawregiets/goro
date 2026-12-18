@@ -16,9 +16,10 @@ type Provider struct {
 	Kind      string // "openai" or "openrouter"
 	Enabled   bool
 	APIKeyEnc []byte
-	// OpenCodeSession makes the proxy send an x-opencode-session header, which
-	// OpenCode requires from its clients.
-	OpenCodeSession bool
+	// SessionHeader is the header name the proxy copies the conversation
+	// session id into, for providers that require one (for example
+	// "x-opencode-session" or "CommandCode-Session-Id"). Empty means none.
+	SessionHeader string
 	// ExtraHeaders are static headers sent on every upstream request.
 	ExtraHeaders map[string]string
 	// DevID is the provider's models.dev id, recorded at creation only.
@@ -60,9 +61,9 @@ func (db *DB) CreateProvider(p Provider) (Provider, error) {
 		return Provider{}, err
 	}
 	res, err := db.sql.Exec(
-		`INSERT INTO providers (name, slug, base_url, api_key_enc, kind, enabled, opencode_session, dev_id, extra_headers)
+		`INSERT INTO providers (name, slug, base_url, api_key_enc, kind, enabled, session_header, dev_id, extra_headers)
 		 VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, devID, headers)
+		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.SessionHeader, devID, headers)
 	if err != nil {
 		return Provider{}, fmt.Errorf("create provider %q: %w", p.Slug, asConflict(err))
 	}
@@ -87,8 +88,8 @@ func (db *DB) UpdateProvider(p Provider) error {
 	}
 	res, err := db.sql.Exec(
 		`UPDATE providers SET name = ?, slug = ?, base_url = ?,
-			api_key_enc = COALESCE(?, api_key_enc), kind = ?, opencode_session = ?, extra_headers = ? WHERE id = ?`,
-		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.OpenCodeSession, headers, p.ID)
+			api_key_enc = COALESCE(?, api_key_enc), kind = ?, session_header = ?, extra_headers = ? WHERE id = ?`,
+		p.Name, p.Slug, p.BaseURL, p.APIKeyEnc, p.Kind, p.SessionHeader, headers, p.ID)
 	if err != nil {
 		return asConflict(err)
 	}
@@ -127,7 +128,7 @@ func (db *DB) DeleteProvider(id int64) error {
 // ListProviders returns every provider ordered by slug.
 func (db *DB) ListProviders() ([]Provider, error) {
 	rows, err := db.sql.Query(
-		`SELECT id, name, slug, base_url, kind, enabled, api_key_enc, opencode_session, dev_id, extra_headers
+		`SELECT id, name, slug, base_url, kind, enabled, api_key_enc, session_header, dev_id, extra_headers
 		 FROM providers ORDER BY slug`)
 	if err != nil {
 		return nil, err
@@ -142,7 +143,7 @@ func (db *DB) ListProviders() ([]Provider, error) {
 			headers sql.NullString
 		)
 		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.Enabled, &p.APIKeyEnc,
-			&p.OpenCodeSession, &devID, &headers); err != nil {
+			&p.SessionHeader, &devID, &headers); err != nil {
 			return nil, err
 		}
 		p.DevID = devID.String
@@ -162,9 +163,9 @@ func (db *DB) ProviderByID(id int64) (Provider, error) {
 		headers sql.NullString
 	)
 	err := db.sql.QueryRow(
-		`SELECT id, name, slug, base_url, kind, enabled, api_key_enc, opencode_session, dev_id, extra_headers
+		`SELECT id, name, slug, base_url, kind, enabled, api_key_enc, session_header, dev_id, extra_headers
 		 FROM providers WHERE id = ?`,
-		id).Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.Enabled, &p.APIKeyEnc, &p.OpenCodeSession, &devID, &headers)
+		id).Scan(&p.ID, &p.Name, &p.Slug, &p.BaseURL, &p.Kind, &p.Enabled, &p.APIKeyEnc, &p.SessionHeader, &devID, &headers)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Provider{}, ErrNotFound
 	}

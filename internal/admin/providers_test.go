@@ -1033,17 +1033,17 @@ func assertStoredMetadata(t *testing.T, f *fixture, modelID int64, alias string)
 	}
 }
 
-// TestProviderOpenCodeCheckbox covers creating and editing a provider with the
-// OpenCode session header enabled.
-func TestProviderOpenCodeCheckbox(t *testing.T) {
+// TestProviderSessionHeaderField covers creating and editing a provider with a
+// session header name, the header Goro copies the conversation id into.
+func TestProviderSessionHeaderField(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
 	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
-		"csrf_token": {token}, "name": {"OpenCode"}, "slug": {"opencode"},
-		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-oc"},
-		"opencode_session": {"1"},
+		"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-cc"},
+		"session_header": {"CommandCode-Session-Id"},
 	}, session)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
@@ -1055,26 +1055,50 @@ func TestProviderOpenCodeCheckbox(t *testing.T) {
 		t.Fatalf("providers = %v, %v", providers, err)
 	}
 	p := providers[0]
-	if !p.OpenCodeSession {
-		t.Fatal("opencode_session checkbox was ignored on create")
+	if p.SessionHeader != "CommandCode-Session-Id" {
+		t.Fatalf("session header = %q, want CommandCode-Session-Id", p.SessionHeader)
 	}
 
-	// The edit page shows the box ticked, and unsetting it persists.
+	// The edit page shows the name, and clearing it persists.
 	page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/edit", session))
-	if !strings.Contains(page, `name="opencode_session"`) {
-		t.Fatalf("edit page lacks the checkbox: %s", page)
+	if !strings.Contains(page, `name="session_header"`) ||
+		!strings.Contains(page, `value="CommandCode-Session-Id"`) {
+		t.Fatalf("edit page lacks the session header field: %s", page)
+	}
+	detail := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID), session))
+	if !strings.Contains(detail, "CommandCode-Session-Id") {
+		t.Fatalf("provider page does not show the session header: %s", detail)
 	}
 
 	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID), url.Values{
-		"csrf_token": {token}, "name": {"OpenCode"}, "slug": {"opencode"},
+		"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
 		"base_url": {upstream.URL}, "kind": {"openai"},
 	}, session)
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusSeeOther {
 		t.Fatalf("edit status = %d, want 303", resp2.StatusCode)
 	}
-	if got, _ := f.db.ProviderByID(p.ID); got.OpenCodeSession {
-		t.Fatal("unchecking the box did not clear the flag")
+	if got, _ := f.db.ProviderByID(p.ID); got.SessionHeader != "" {
+		t.Fatalf("blank field left session header %q", got.SessionHeader)
+	}
+
+	// A name Goro sets itself, an invalid name, and an extra header row that
+	// repeats the session header are all refused.
+	bad := []url.Values{
+		{"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
+			"base_url": {upstream.URL}, "kind": {"openai"}, "session_header": {"Authorization"}},
+		{"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
+			"base_url": {upstream.URL}, "kind": {"openai"}, "session_header": {"not a header"}},
+		{"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
+			"base_url": {upstream.URL}, "kind": {"openai"}, "session_header": {"CommandCode-Session-Id"},
+			"header_name": {"commandcode-session-id"}, "header_value": {"static"}},
+	}
+	for i, form := range bad {
+		resp := f.post(t, "/admin/providers/"+itoa(p.ID), form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("bad form %d status = %d, want 400", i, resp.StatusCode)
+		}
 	}
 }
 
@@ -1463,19 +1487,22 @@ func TestProviderExtraHeaders(t *testing.T) {
 // TestParseExtraHeaders covers the row parser edges: a leftover blank row, a
 // duplicate name in another case, and arrays that do not line up.
 func TestParseExtraHeaders(t *testing.T) {
-	headers, msg := parseExtraHeaders([]string{"x-cmd-zdr", ""}, []string{"1", ""})
+	headers, msg := parseExtraHeaders([]string{"x-cmd-zdr", ""}, []string{"1", ""}, "")
 	if msg != "" || headers["x-cmd-zdr"] != "1" {
 		t.Fatalf("headers = %v, msg = %q; want the pair form to fill in", headers, msg)
 	}
-	headers, msg = parseExtraHeaders([]string{"x-a", ""}, []string{"1", ""})
+	headers, msg = parseExtraHeaders([]string{"x-a", ""}, []string{"1", ""}, "")
 	if msg != "" || len(headers) != 1 {
 		t.Fatalf("headers = %v, msg = %q; want the blank row dropped", headers, msg)
 	}
-	if _, msg = parseExtraHeaders([]string{"x-a", "X-A"}, []string{"1", "2"}); msg == "" {
+	if _, msg = parseExtraHeaders([]string{"x-a", "X-A"}, []string{"1", "2"}, ""); msg == "" {
 		t.Fatal("duplicate header names in different case accepted")
 	}
-	if _, msg = parseExtraHeaders([]string{"x-a"}, []string{}); msg == "" {
+	if _, msg = parseExtraHeaders([]string{"x-a"}, []string{}, ""); msg == "" {
 		t.Fatal("mismatched row arrays accepted")
+	}
+	if _, msg = parseExtraHeaders([]string{"CommandCode-Session-Id"}, []string{"static"}, "CommandCode-Session-Id"); msg == "" {
+		t.Fatal("extra header matching the session header accepted")
 	}
 }
 

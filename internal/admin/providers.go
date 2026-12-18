@@ -252,12 +252,17 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	provider.Slug = slug
 	provider.BaseURL = strings.TrimSuffix(baseURL, "/")
 	provider.Kind = kind
-	provider.OpenCodeSession = wantsOpenCodeSession(r)
 	if err := r.ParseForm(); err != nil {
 		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
 		return
 	}
-	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"])
+	sessionHeader, msg := parseSessionHeader(r)
+	if msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+	provider.SessionHeader = sessionHeader
+	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"], sessionHeader)
 	if msg != "" {
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
 		return
@@ -325,7 +330,11 @@ func (a *Admin) setModelExtraHeaders(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
 		return
 	}
-	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"])
+	var sessionHeader string
+	if provider, err := a.db.ProviderByID(model.ProviderID); err == nil {
+		sessionHeader = provider.SessionHeader
+	}
+	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"], sessionHeader)
 	if msg != "" {
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
 		return
@@ -441,15 +450,29 @@ func parseModelReasoning(checked bool, values []string) (bool, []string, string)
 	return checked || len(efforts) > 0, efforts, ""
 }
 
-// wantsOpenCodeSession reports whether the form asked for the OpenCode header.
-func wantsOpenCodeSession(r *http.Request) bool {
-	return r.PostFormValue("opencode_session") != ""
+// parseSessionHeader reads the provider form's session header name: the header
+// the proxy copies the conversation session id into. Blank means the provider
+// needs none; a name Goro sets itself cannot be chosen.
+func parseSessionHeader(r *http.Request) (string, string) {
+	name := strings.TrimSpace(r.PostFormValue("session_header"))
+	if name == "" {
+		return "", ""
+	}
+	if !validHeaderName(name) {
+		return "", "The session header needs a valid header name."
+	}
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "Content-Type":
+		return "", name + " is set by Goro and cannot be used as the session header."
+	}
+	return name, ""
 }
 
 // parseExtraHeaders reads the edit form's name/value row pairs. A row with both
 // fields blank is an untouched row, not a header, so it is dropped. Only
 // literal values are accepted: a value generated per request needs code.
-func parseExtraHeaders(names, values []string) (map[string]string, string) {
+// sessionHeader is the provider's session header, which Goro generates itself.
+func parseExtraHeaders(names, values []string, sessionHeader string) (map[string]string, string) {
 	if len(names) != len(values) {
 		return nil, "Malformed header rows."
 	}
@@ -469,7 +492,10 @@ func parseExtraHeaders(names, values []string) (map[string]string, string) {
 		}
 		seen[canonical] = true
 		switch canonical {
-		case "Authorization", "Content-Type", "X-Opencode-Session":
+		case "Authorization", "Content-Type":
+			return nil, name + " is set by Goro and cannot be overridden."
+		}
+		if sessionHeader != "" && canonical == http.CanonicalHeaderKey(sessionHeader) {
 			return nil, name + " is set by Goro and cannot be overridden."
 		}
 		if !validHeaderValue(value) {
@@ -548,6 +574,11 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, msg)
 		return
 	}
+	sessionHeader, msg := parseSessionHeader(r)
+	if msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
 	if apiKey == "" {
 		a.renderProviders(w, http.StatusBadRequest, r, "An API key is required.")
 		return
@@ -561,13 +592,13 @@ func (a *Admin) createProvider(w http.ResponseWriter, r *http.Request) {
 	// One INSERT, flag included: a follow-up UPDATE could fail and leave a
 	// provider the page reported as unsaved.
 	if _, err := a.db.CreateProvider(storage.Provider{
-		Name:            name,
-		Slug:            slug,
-		BaseURL:         strings.TrimSuffix(baseURL, "/"),
-		Kind:            kind,
-		DevID:           devID,
-		APIKeyEnc:       sealed,
-		OpenCodeSession: wantsOpenCodeSession(r),
+		Name:          name,
+		Slug:          slug,
+		BaseURL:       strings.TrimSuffix(baseURL, "/"),
+		Kind:          kind,
+		DevID:         devID,
+		APIKeyEnc:     sealed,
+		SessionHeader: sessionHeader,
 	}); err != nil {
 		a.renderProviders(w, http.StatusBadRequest, r, saveError(err, "That slug is already in use."))
 		return
@@ -779,7 +810,7 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	allowlist := parseCommaList(r.PostForm["allowlist"])
-	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"])
+	headers, msg := parseExtraHeaders(r.PostForm["header_name"], r.PostForm["header_value"], provider.SessionHeader)
 	if msg != "" {
 		a.renderModels(w, http.StatusBadRequest, r, provider, msg, "")
 		return

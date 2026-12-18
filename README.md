@@ -126,10 +126,11 @@ Goro serves HTTPS on `https://localhost:8443` using a self-signed certificate it
 generates on first run (kept as `cert.pem` / `key.pem` beside the database).
 Browsers will warn about it; that is expected for a self-signed cert.
 
-When adding an **OpenCode** provider, tick *OpenCode (x-opencode-session)*: Goro
-then sends an `x-opencode-session` header on every request to it, which OpenCode
-requires. The value is derived from the client's conversation id when it sends
-one; otherwise Goro mints a UUID per request.
+Some providers require a session id under a header name of their own: OpenCode
+wants `x-opencode-session`, Command Code wants `CommandCode-Session-Id`. Put
+that name in the provider's **Session header** field and Goro sends it on every
+request to that provider. The value is derived from the client's conversation
+id when it sends one; otherwise Goro mints a UUID per request.
 
 Goro forwards a client's conversation id so an upstream can route one
 conversation's requests to the same cache replica. It sends `x-session-affinity`
@@ -147,8 +148,8 @@ same name takes precedence.
 A provider's **Extra headers** rows on its edit page take a static name and
 value each, for example `x-cmd-zdr` / `1`. Goro sends them on every request to
 that provider. Values are literal: nothing generates them per request. Goro's
-own `Authorization`, `Content-Type` and `x-opencode-session` headers cannot be
-overridden there.
+own `Authorization` and `Content-Type` headers, and the provider's session
+header, cannot be overridden there.
 
 An exposed model's **Extra headers** rows work the same way, for a header only
 that model needs. Set them when you expose the model or later from its row on the

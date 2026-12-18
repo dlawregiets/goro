@@ -284,14 +284,16 @@ func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+string(apiKey))
-	if provider.OpenCodeSession {
-		// OpenCode expects a session id per conversation. The client's id keeps
-		// one conversation together; a client that sends none gets its own.
+	if provider.SessionHeader != "" {
+		// Some providers require a session id under a header name of their own
+		// (OpenCode's x-opencode-session, Command Code's CommandCode-Session-Id).
+		// The client's id keeps one conversation together; a client that sends
+		// none gets its own.
 		id := clientSessionID(in)
 		if id == "" {
-			req.Header.Set("x-opencode-session", uuid.New().String())
+			req.Header.Set(provider.SessionHeader, uuid.New().String())
 		} else {
-			req.Header.Set("x-opencode-session", p.scopedSessionID(userID, provider.ID, id))
+			req.Header.Set(provider.SessionHeader, p.scopedSessionID(userID, provider.ID, id))
 		}
 	}
 

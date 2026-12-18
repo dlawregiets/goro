@@ -18,6 +18,13 @@ Sections marked as generated were built from commit subjects, not release prose.
   output cap on the expose form and edit them later from its row; listed
   models keep taking theirs from the snapshot.
 
+### Changed
+
+- A provider's session header is a name you choose, not an OpenCode checkbox,
+  so providers such as Command Code that require a session header of their own
+  work too. Providers that had the OpenCode box ticked keep sending
+  `x-opencode-session`.
+
 ## [0.13.0] - 2026-12-12
 
 ### Added

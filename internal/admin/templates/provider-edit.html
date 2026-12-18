@@ -15,8 +15,8 @@
       </select>
     </div>
     <div><label for="api_key">New API key</label><input id="api_key" name="api_key" type="password" placeholder="leave blank to keep the current key"></div>
-    <div><label for="opencode_session">Session header</label>
-      <label class="check"><input id="opencode_session" name="opencode_session" type="checkbox" value="1" {{if .Data.OpenCodeSession}}checked{{end}}> OpenCode (x-opencode-session)</label>
+    <div><label for="session_header">Session header</label>
+      <input id="session_header" name="session_header" type="text" value="{{.Data.SessionHeader}}" placeholder="x-opencode-session">
     </div>
     <div class="wide">
       <label>Extra headers</label>
