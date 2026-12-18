@@ -598,7 +598,7 @@ func TestModelsPageExplainsColdSnapshot(t *testing.T) {
 			t.Fatalf("models page lacks %q: %s", want, page)
 		}
 	}
-	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key", `class="error">` + notLoadedMsg} {
+	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key", "No models listed for this provider", `class="error">` + notLoadedMsg} {
 		if strings.Contains(page, unwanted) {
 			t.Fatalf("models page shows %q: %s", unwanted, page)
 		}

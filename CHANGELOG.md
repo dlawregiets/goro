@@ -45,8 +45,9 @@ Sections marked as generated were built from commit subjects, not release prose.
   arrived no longer fetches again or waits: the next page view fills in that
   list's prices and token figures, and a token figure typed on the form or
   edited later is never replaced.
-- Editing a provider drops the model list cached for it, so a corrected base
-  URL or API key is used on the next models view instead of the old list.
+- Editing a provider's base URL, kind or API key drops the model list cached
+  for it, so the corrected connection is used on the next models view instead
+  of the old list; a rename or header edit keeps the list.
 
 
 ## [0.13.0] - 2026-12-12

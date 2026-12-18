@@ -274,6 +274,101 @@ func TestManualAddNeverFetchesTheModels(t *testing.T) {
 	}
 }
 
+// TestProviderEditDropsTheStaleModelList covers the /models cache across an
+// edit: a new base URL drops the old host's list so the next view fetches the
+// new one, and a name-only save keeps the warm list.
+func TestProviderEditDropsTheStaleModelList(t *testing.T) {
+	models := func(calls *atomic.Int32, payload string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api.json":
+				_, _ = io.WriteString(w, devSnapshot)
+			case "/models":
+				calls.Add(1)
+				_, _ = io.WriteString(w, payload)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}
+	}
+	var oldCalls, newCalls atomic.Int32
+	old := httptest.NewServer(models(&oldCalls, `{"data":[{"id":"own/old",
+		"cost":{"text":{"input":{"price":0.6},"output":{"price":2.2}}}}]}`))
+	t.Cleanup(old.Close)
+	fresh := httptest.NewServer(models(&newCalls, `{"data":[{"id":"own/new",
+		"cost":{"text":{"input":{"price":5},"output":{"price":2.2}}}}]}`))
+	t.Cleanup(fresh.Close)
+
+	f := newFixture(t)
+	session, token := setupProviders(t, f, old)
+	p := seedProvider(t, f, storage.Provider{Name: "Own", Slug: "own", BaseURL: old.URL, Kind: "openai"})
+	page := "/admin/providers/" + itoa(p.ID) + "/models"
+
+	// Warm the list from the old base URL.
+	f.body(t, f.get(t, page, session))
+	f.waitForManualList(t, p.ID)
+	if body := f.body(t, f.get(t, page, session)); !strings.Contains(body, "own/old") {
+		t.Fatalf("warmed page lacks the old list: %s", body)
+	}
+	if got := oldCalls.Load(); got != 1 {
+		t.Fatalf("old host fetched %d times, want 1", got)
+	}
+
+	// Pointing the provider at another host drops the cached list.
+	edit := func(baseURL, name string) {
+		t.Helper()
+		resp := f.post(t, "/admin/providers/"+itoa(p.ID), url.Values{
+			"csrf_token": {token}, "name": {name}, "slug": {"own"},
+			"base_url": {baseURL}, "kind": {"openai"},
+		}, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("edit status = %d, want 303", resp.StatusCode)
+		}
+	}
+	edit(fresh.URL, "Own")
+	if body := f.body(t, f.get(t, page, session)); !strings.Contains(body, "model list is loading") {
+		t.Fatalf("page after the edit still serves the old list: %s", body)
+	}
+	f.waitForManualList(t, p.ID)
+	if body := f.body(t, f.get(t, page, session)); !strings.Contains(body, "own/new") {
+		t.Fatalf("page after the edit lacks the new list: %s", body)
+	}
+	if got := newCalls.Load(); got != 1 {
+		t.Fatalf("new host fetched %d times, want 1", got)
+	}
+	if got := oldCalls.Load(); got != 1 {
+		t.Fatalf("old host fetched %d times after the edit, want 1", got)
+	}
+
+	// A model added now is priced from the new host's list.
+	resp := f.post(t, page, url.Values{
+		"csrf_token": {token}, "upstream_id": {"own/new"}, "alias": {"own/alias"},
+	}, session)
+	resp.Body.Close()
+	m, err := f.db.ModelByAlias("own/alias")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 5e-6 || !prices.Known {
+		t.Fatalf("prices = %+v, want the new host's 5e-06", prices)
+	}
+
+	// A rename cannot change what /models returns, so the list stays warm.
+	edit(fresh.URL, "Own renamed")
+	if body := f.body(t, f.get(t, page, session)); !strings.Contains(body, "own/new") {
+		t.Fatalf("rename dropped the cached list: %s", body)
+	}
+	if got := newCalls.Load(); got != 1 {
+		t.Fatalf("new host fetched %d times after a rename, want 1", got)
+	}
+}
+
 // waitForManualList waits for the page's background /models fetch to finish,
 // so the next view renders the list instead of the loading notice.
 func (f *fixture) waitForManualList(t *testing.T, providerID int64) {

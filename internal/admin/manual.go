@@ -61,7 +61,8 @@ func (m *manualList) get(providerID int64) ([]catalog.DevModel, error, bool) {
 	return e.models, e.err, true
 }
 
-// forget drops a provider's entry, for a provider deleted while cached.
+// forget drops a provider's entry: after a delete, or an edit that changes
+// its connection details.
 func (m *manualList) forget(providerID int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

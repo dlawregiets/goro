@@ -246,6 +246,9 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The cached /models list only goes stale when the connection changes.
+	oldBaseURL, oldKind := provider.BaseURL, provider.Kind
+
 	name := formValue(r, "name")
 	slug := formValue(r, "slug")
 	baseURL := formValue(r, "base_url")
@@ -295,7 +298,11 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := userFrom(r)
-	a.manual.forget(provider.ID)
+	if provider.BaseURL != oldBaseURL || provider.Kind != oldKind || apiKey != "" {
+		// A failed fetch keeps the old list, so a stale one after an edit that
+		// cannot change it would be served instead of the real one.
+		a.manual.forget(provider.ID)
+	}
 	log.Printf("goro: admin %q updated provider %q", actor.Username, slug)
 	http.Redirect(w, r, okWith("/admin/providers", "provider-updated"), http.StatusSeeOther)
 }
@@ -417,8 +424,9 @@ func (a *Admin) setModelLimits(w http.ResponseWriter, r *http.Request) {
 }
 
 // parseModelLimits reads the context and output-cap fields shared by the
-// typed-ID expose form and the limits edit form. Blank means unknown (0),
-// the value goro already stores and omits from /v1/models.
+// typed-ID expose form and the limits edit form. Blank means unknown (0), the
+// value goro already stores and omits from /v1/models; a manual provider's own
+// /models list fills a blank one on the next models view.
 func parseModelLimits(contextValue, outputValue string) (int, int, string) {
 	contextLength, msg := parseTokenLimit(contextValue, "Context")
 	if msg != "" {

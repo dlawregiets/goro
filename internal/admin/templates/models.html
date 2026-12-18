@@ -46,7 +46,7 @@
           <div><label>Output cap (tokens)</label>
             <input name="max_output_tokens" type="number" min="0" step="1" size="12" placeholder="unknown" value="{{if .MaxOutputTokens}}{{.MaxOutputTokens}}{{end}}"></div>
           <button class="secondary" type="submit">Set</button>
-          <div class="wide"><p class="muted hint">Blank means unknown, and goro leaves unknown figures out of /v1/models.</p></div>
+          <div class="wide"><p class="muted hint">Blank means unknown, and goro leaves unknown figures out of /v1/models. A blank on a provider entered by hand is filled from its own models endpoint on the next view.</p></div>
         </form>
       </div>
       {{end}}
@@ -131,7 +131,7 @@
       </form>
     </div>
   </details>
-{{else}}{{if and (not $.Data.Loading) (not $.Data.Err)}}
+{{else}}{{if and (not $.Data.Loading) (not $.Data.Err) (not $.Data.Notice)}}
   <p class="empty">No models listed for this provider.</p>{{end}}
 {{end}}
 </div>
