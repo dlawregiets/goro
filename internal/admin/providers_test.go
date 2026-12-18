@@ -566,6 +566,9 @@ func TestManualProviderFetchesModelsWithItsKey(t *testing.T) {
 			t.Fatalf("failing manual models page lacks %q: %s", want, badPage)
 		}
 	}
+	if strings.Contains(badPage, "No models listed for this provider") {
+		t.Fatalf("failing manual models page claims the list is empty: %s", badPage)
+	}
 }
 
 // TestModelsPageExplainsColdSnapshot covers a first visit before the snapshot

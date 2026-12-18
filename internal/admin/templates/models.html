@@ -131,7 +131,7 @@
       </form>
     </div>
   </details>
-{{else}}{{if not $.Data.Loading}}
+{{else}}{{if and (not $.Data.Loading) (not $.Data.Err)}}
   <p class="empty">No models listed for this provider.</p>{{end}}
 {{end}}
 </div>
@@ -154,7 +154,7 @@
       <label>Extra headers</label>
       {{template "header-rows"}}
       <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
-      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. Blank token figures mean unknown. If models.dev lists this model, its token limits and reasoning are used instead of these; a provider entered by hand uses the token limits from its own models endpoint.</p>
+      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. Blank token figures mean unknown. If models.dev lists this model, its token limits and reasoning are used instead of these; on a provider entered by hand, blank token figures are filled from its own models endpoint.</p>
     </div>
     <button class="secondary" type="submit">Expose</button>
   </form>

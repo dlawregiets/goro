@@ -295,6 +295,7 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := userFrom(r)
+	a.manual.forget(provider.ID)
 	log.Printf("goro: admin %q updated provider %q", actor.Username, slug)
 	http.Redirect(w, r, okWith("/admin/providers", "provider-updated"), http.StatusSeeOther)
 }
@@ -924,10 +925,12 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 					log.Printf("goro: save prices for %s: %v", alias, err)
 				}
 				context, output := contextLength, maxOutputTokens
-				if u.ContextLength != 0 {
+				// A typed figure is the admin's choice and wins over the list,
+				// the same rule refreshManualPrices applies later.
+				if context == 0 {
 					context = u.ContextLength
 				}
-				if u.MaxOutputTokens != 0 {
+				if output == 0 {
 					output = u.MaxOutputTokens
 				}
 				if context != 0 || output != 0 {

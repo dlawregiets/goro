@@ -68,8 +68,10 @@ func TestManualModelsPageCachesUpstreamList(t *testing.T) {
 	}
 
 	// An add matches the ID against the cached list instead of fetching again.
+	// The limits typed on the form win over the list's, with a warm cache too.
 	resp = f.post(t, page, url.Values{
 		"csrf_token": {token}, "upstream_id": {"own/model"}, "alias": {"own/alias"},
+		"context_length": {"99999"}, "max_output_tokens": {"77777"},
 	}, session)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
@@ -77,6 +79,13 @@ func TestManualModelsPageCachesUpstreamList(t *testing.T) {
 	}
 	if got := modelsCalls.Load(); got != 1 {
 		t.Fatalf("/models fetched %d times including an add, want 1", got)
+	}
+	m, err := f.db.ModelByAlias("own/alias")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if m.ContextLength != 99999 || m.MaxOutputTokens != 77777 {
+		t.Fatalf("limits = %d/%d, want the typed 99999/77777", m.ContextLength, m.MaxOutputTokens)
 	}
 }
 
@@ -197,6 +206,71 @@ func TestManualAddBeforeTheListLands(t *testing.T) {
 	}
 	if m.ContextLength != 4096 || m.MaxOutputTokens != 1024 {
 		t.Fatalf("limits = %d/%d, want the /models 4096/1024", m.ContextLength, m.MaxOutputTokens)
+	}
+}
+
+// TestManualAddNeverFetchesTheModels covers an add posted before the provider's
+// models page was ever opened: it must not fetch the list (that used to stall
+// the POST), and the next page view fills the prices from the list while the
+// token limits the admin typed stay put.
+func TestManualAddNeverFetchesTheModels(t *testing.T) {
+	var modelsCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api.json":
+			_, _ = io.WriteString(w, devSnapshot)
+		case "/models":
+			modelsCalls.Add(1)
+			_, _ = io.WriteString(w, `{"data":[{"id":"own/model","limit":{"context":4096,"output":1024},
+				"cost":{"text":{"input":{"price":0.6},"output":{"price":2.2}}}}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	f := newFixture(t)
+	session, token := setupProviders(t, f, srv)
+	p := seedProvider(t, f, storage.Provider{Name: "Own", Slug: "own", BaseURL: srv.URL, Kind: "openai"})
+	page := "/admin/providers/" + itoa(p.ID) + "/models"
+
+	resp := f.post(t, page, url.Values{
+		"csrf_token": {token}, "upstream_id": {"own/model"}, "alias": {"own/alias"},
+		"context_length": {"99999"}, "max_output_tokens": {"77777"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("add model status = %d, want 303", resp.StatusCode)
+	}
+	if got := modelsCalls.Load(); got != 0 {
+		t.Fatalf("add fetched /models %d times with no cached list, want 0", got)
+	}
+	m, err := f.db.ModelByAlias("own/alias")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if m.ContextLength != 99999 || m.MaxOutputTokens != 77777 {
+		t.Fatalf("limits = %d/%d, want the typed 99999/77777", m.ContextLength, m.MaxOutputTokens)
+	}
+
+	f.body(t, f.get(t, page, session))
+	f.waitForManualList(t, p.ID)
+	f.body(t, f.get(t, page, session))
+
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 0.6/1e6 || prices.Completion != 2.2/1e6 || !prices.Known {
+		t.Fatalf("prices = %+v, want the list's prices on the next view", prices)
+	}
+	got, err := f.db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if got.ContextLength != 99999 || got.MaxOutputTokens != 77777 {
+		t.Fatalf("limits = %d/%d, want the typed 99999/77777 kept", got.ContextLength, got.MaxOutputTokens)
 	}
 }
 
