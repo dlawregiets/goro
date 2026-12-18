@@ -50,6 +50,9 @@ func TestManualModelsPageCachesUpstreamList(t *testing.T) {
 	if !strings.Contains(body, "model list is loading") {
 		t.Fatalf("first models page lacks the loading notice: %s", body)
 	}
+	if strings.Contains(body, "No models listed for this provider") {
+		t.Fatalf("first models page claims the list is empty while it loads: %s", body)
+	}
 	f.waitForManualList(t, providers[0].ID)
 
 	// The next view renders the fetched list instead of calling out again.
@@ -100,6 +103,12 @@ func TestManualModelsPageRefreshesPrices(t *testing.T) {
 	session, _ := setupProviders(t, f, srv)
 	p := seedProvider(t, f, storage.Provider{Name: "Own", Slug: "own", BaseURL: srv.URL, Kind: "openai"})
 	m := seedExposed(t, f, p.ID, "own/model", "own/alias")
+	// A second alias no list entry has filled yet: unknown limits and prices
+	// are not an edit, so the snapshot may set them.
+	unset, err := f.db.CreateModel(p.ID, "own/model", "own/unset", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
 
 	page := "/admin/providers/" + itoa(p.ID) + "/models"
 	f.body(t, f.get(t, page, session))
@@ -122,6 +131,65 @@ func TestManualModelsPageRefreshesPrices(t *testing.T) {
 	}
 	if !got.Reasoning || len(got.ReasoningEffort) != 1 || got.ReasoningEffort[0] != "low" {
 		t.Fatalf("reasoning = %v, effort = %v, want the edited low", got.Reasoning, got.ReasoningEffort)
+	}
+	filled, err := f.db.ModelByID(unset.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if filled.ContextLength != 4096 || filled.MaxOutputTokens != 1024 {
+		t.Fatalf("limits = %d/%d, want the /models 4096/1024 for an unset row", filled.ContextLength, filled.MaxOutputTokens)
+	}
+}
+
+// TestManualAddFetchesTheListWhenNothingIsCached covers an add posted before
+// the models page has fetched anything: the new row still gets its prices and
+// token limits, instead of keeping them unknown until a later view repairs
+// them.
+func TestManualAddFetchesTheListWhenNothingIsCached(t *testing.T) {
+	var modelsCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api.json":
+			_, _ = io.WriteString(w, devSnapshot)
+		case "/models":
+			modelsCalls.Add(1)
+			_, _ = io.WriteString(w, `{"data":[{"id":"own/model","limit":{"context":4096,"output":1024},
+				"cost":{"text":{"input":{"price":0.6},"output":{"price":2.2}}}}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	f := newFixture(t)
+	session, token := setupProviders(t, f, srv)
+	p := seedProvider(t, f, storage.Provider{Name: "Own", Slug: "own", BaseURL: srv.URL, Kind: "openai"})
+
+	resp := f.post(t, "/admin/providers/"+itoa(p.ID)+"/models", url.Values{
+		"csrf_token": {token}, "upstream_id": {"own/model"}, "alias": {"own/alias"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("add model status = %d, want 303", resp.StatusCode)
+	}
+	if got := modelsCalls.Load(); got != 1 {
+		t.Fatalf("/models fetched %d times for an add with no cached list, want 1", got)
+	}
+
+	m, err := f.db.ModelByAlias("own/alias")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 0.6/1e6 || prices.Completion != 2.2/1e6 || !prices.Known {
+		t.Fatalf("prices = %+v, want the /models snapshot", prices)
+	}
+	if m.ContextLength != 4096 || m.MaxOutputTokens != 1024 {
+		t.Fatalf("limits = %d/%d, want the /models 4096/1024", m.ContextLength, m.MaxOutputTokens)
 	}
 }
 

@@ -49,9 +49,13 @@ type modelsData struct {
 	// IDs the snapshot lacks. Only those offer reasoning and limits forms.
 	Manual map[int64]bool
 	// Notice explains a normal empty catalog (unlinked provider, cold
-	// snapshot). It is not an error and renders without the error style.
+	// snapshot, or a manual provider's /models list that is still loading).
+	// It is not an error and renders without the error style.
 	Notice string
-	Err    string
+	// Loading marks a manual provider's list as still fetching, so the page
+	// shows the loading notice instead of claiming the list is empty.
+	Loading bool
+	Err     string
 }
 
 // notLinkedMsg explains an empty model list for a provider the snapshot cannot
@@ -700,6 +704,7 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 			cached, cachedErr, ok := a.manual.get(provider.ID)
 			if !ok {
 				data.Notice = loadingMsg
+				data.Loading = true
 			}
 			// The first view starts the fetch; later views render the cached
 			// list and refresh it out of the way. The TTL and the retry floor
@@ -801,16 +806,31 @@ func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.DevMo
 }
 
 // refreshManualPrices re-reads a manual provider's /models prices for its
-// exposed models. Unlike refreshCatalog it touches prices only: a manual
-// model's reasoning and token limits stay as the admin edited them.
+// exposed models, and fills a token limit that is still unknown. Unlike
+// refreshCatalog it never replaces a stored figure: a manual model's reasoning
+// and limits stay as the admin edited them.
 func (a *Admin) refreshManualPrices(exposed []storage.Model, upstream []catalog.DevModel) {
 	for _, m := range exposed {
 		i := slices.IndexFunc(upstream, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID })
 		if i < 0 {
 			continue
 		}
-		if err := a.db.SavePrices(m.ID, upstream[i].Prices); err != nil {
+		u := upstream[i]
+		if err := a.db.SavePrices(m.ID, u.Prices); err != nil {
 			log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
+		}
+		// An unset limit is "unknown", not an edit, so the list may fill it.
+		contextLength, maxOutputTokens := m.ContextLength, m.MaxOutputTokens
+		if contextLength == 0 {
+			contextLength = u.ContextLength
+		}
+		if maxOutputTokens == 0 {
+			maxOutputTokens = u.MaxOutputTokens
+		}
+		if contextLength != m.ContextLength || maxOutputTokens != m.MaxOutputTokens {
+			if err := a.db.SetModelLimits(m.ID, contextLength, maxOutputTokens); err != nil {
+				log.Printf("goro: refresh limits for %s: %v", m.Alias, err)
+			}
 		}
 	}
 }
@@ -893,28 +913,36 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		// Match against the list the models page cached. The add form lives on
-		// that page, so a view already started the fetch; waiting on the
-		// provider here would stall the POST behind a slow or hung one.
-		if upstream, _, ok := a.manual.get(provider.ID); ok {
-			if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
-				u := upstream[i]
-				if err := a.db.SavePrices(model.ID, u.Prices); err != nil {
-					log.Printf("goro: save prices for %s: %v", alias, err)
+		// Match against the list the models page cached. An add before that
+		// fetch completed has nothing to match and would keep unknown prices
+		// and limits, so fetch once here. The add form lives on the page, so
+		// this is the rare first-add path, not the normal one.
+		upstream, _, ok := a.manual.get(provider.ID)
+		if !ok {
+			if apiKey, err := a.cipher.Open(provider.APIKeyEnc); err == nil {
+				if err := a.manual.refresh(r.Context(), provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders); err != nil {
+					log.Printf("goro: fetch models for %s: %v", alias, err)
 				}
-				context, output := contextLength, maxOutputTokens
-				if u.ContextLength != 0 {
-					context = u.ContextLength
+				upstream, _, _ = a.manual.get(provider.ID)
+			}
+		}
+		if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+			u := upstream[i]
+			if err := a.db.SavePrices(model.ID, u.Prices); err != nil {
+				log.Printf("goro: save prices for %s: %v", alias, err)
+			}
+			context, output := contextLength, maxOutputTokens
+			if u.ContextLength != 0 {
+				context = u.ContextLength
+			}
+			if u.MaxOutputTokens != 0 {
+				output = u.MaxOutputTokens
+			}
+			if context != 0 || output != 0 {
+				if err := a.db.SetModelLimits(model.ID, context, output); err != nil {
+					log.Printf("goro: save limits for %s: %v", alias, err)
 				}
-				if u.MaxOutputTokens != 0 {
-					output = u.MaxOutputTokens
-				}
-				if context != 0 || output != 0 {
-					if err := a.db.SetModelLimits(model.ID, context, output); err != nil {
-						log.Printf("goro: save limits for %s: %v", alias, err)
-					}
-					limitsSaved = true
-				}
+				limitsSaved = true
 			}
 		}
 	}

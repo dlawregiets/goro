@@ -171,11 +171,12 @@ model's levels always come from the snapshot.
 
 Providers entered by hand have no models.dev entry: their models page reads the
 provider's own `/models` endpoint using its stored API key, listing its models
-with their prices and token limits. If the endpoint cannot be reached, the page
-shows the error and keeps the typed-ID form. Providers created before Goro read
-models.dev are not linked to it, so their model list is unavailable. To link
-one, delete it and create it again from the picker; deleting a provider also
-removes its exposed models and their price history.
+with their prices and token limits. The first view starts that fetch in the
+background and asks for a reload, so a slow or unreachable provider never
+stalls the page; the list, or the error, appears on the next view. Providers
+created before Goro read models.dev are not linked to it, so their model list
+is unavailable. To link one, delete it and create it again from the picker;
+deleting a provider also removes its exposed models and their price history.
 
 Then create an API key and point your harness at `https://localhost:8443/v1`.
 

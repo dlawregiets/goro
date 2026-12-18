@@ -131,8 +131,8 @@
       </form>
     </div>
   </details>
-{{else}}
-  <p class="empty">No models listed for this provider.</p>
+{{else}}{{if not $.Data.Loading}}
+  <p class="empty">No models listed for this provider.</p>{{end}}
 {{end}}
 </div>
 
