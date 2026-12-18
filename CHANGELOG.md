@@ -41,6 +41,9 @@ Sections marked as generated were built from commit subjects, not release prose.
   list's prices, so an exposed model billed at its cache-read price stops
   charging the prompt price, while its edited reasoning levels and token
   limits stay put.
+- Exposing a model on a provider entered by hand before its `/models` list has
+  arrived no longer fetches again or waits: the next page view fills in that
+  list's prices and token limits, and a limit the admin set is never replaced.
 
 
 ## [0.13.0] - 2026-12-12

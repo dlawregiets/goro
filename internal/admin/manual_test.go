@@ -141,11 +141,11 @@ func TestManualModelsPageRefreshesPrices(t *testing.T) {
 	}
 }
 
-// TestManualAddFetchesTheListWhenNothingIsCached covers an add posted before
-// the models page has fetched anything: the new row still gets its prices and
-// token limits, instead of keeping them unknown until a later view repairs
-// them.
-func TestManualAddFetchesTheListWhenNothingIsCached(t *testing.T) {
+// TestManualAddBeforeTheListLands covers the common first add: the models page
+// is still loading its first /models fetch when the form posts. The add neither
+// waits on the provider nor starts a second fetch, and the next page view fills
+// the row's prices and limits from the list.
+func TestManualAddBeforeTheListLands(t *testing.T) {
 	var modelsCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -165,8 +165,11 @@ func TestManualAddFetchesTheListWhenNothingIsCached(t *testing.T) {
 	f := newFixture(t)
 	session, token := setupProviders(t, f, srv)
 	p := seedProvider(t, f, storage.Provider{Name: "Own", Slug: "own", BaseURL: srv.URL, Kind: "openai"})
+	page := "/admin/providers/" + itoa(p.ID) + "/models"
 
-	resp := f.post(t, "/admin/providers/"+itoa(p.ID)+"/models", url.Values{
+	// The first view starts the fetch and renders while it runs.
+	f.body(t, f.get(t, page, session))
+	resp := f.post(t, page, url.Values{
 		"csrf_token": {token}, "upstream_id": {"own/model"}, "alias": {"own/alias"},
 	}, session)
 	resp.Body.Close()
@@ -174,8 +177,12 @@ func TestManualAddFetchesTheListWhenNothingIsCached(t *testing.T) {
 		t.Fatalf("add model status = %d, want 303", resp.StatusCode)
 	}
 	if got := modelsCalls.Load(); got != 1 {
-		t.Fatalf("/models fetched %d times for an add with no cached list, want 1", got)
+		t.Fatalf("/models fetched %d times, want the page's single fetch", got)
 	}
+
+	// The list lands, and the next view snapshots it onto the new row.
+	f.waitForManualList(t, p.ID)
+	f.body(t, f.get(t, page, session))
 
 	m, err := f.db.ModelByAlias("own/alias")
 	if err != nil {

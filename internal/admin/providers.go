@@ -913,36 +913,29 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		// Match against the list the models page cached. An add before that
-		// fetch completed has nothing to match and would keep unknown prices
-		// and limits, so fetch once here. The add form lives on the page, so
-		// this is the rare first-add path, not the normal one.
-		upstream, _, ok := a.manual.get(provider.ID)
-		if !ok {
-			if apiKey, err := a.cipher.Open(provider.APIKeyEnc); err == nil {
-				if err := a.manual.refresh(r.Context(), provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders); err != nil {
-					log.Printf("goro: fetch models for %s: %v", alias, err)
+		// Match against the list the models page cached. Its first fetch may
+		// still be running, so an early add matches nothing and leaves the
+		// prices and limits unknown; the next page view, where every add
+		// redirects, fills them from the list.
+		if upstream, _, ok := a.manual.get(provider.ID); ok {
+			if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+				u := upstream[i]
+				if err := a.db.SavePrices(model.ID, u.Prices); err != nil {
+					log.Printf("goro: save prices for %s: %v", alias, err)
 				}
-				upstream, _, _ = a.manual.get(provider.ID)
-			}
-		}
-		if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
-			u := upstream[i]
-			if err := a.db.SavePrices(model.ID, u.Prices); err != nil {
-				log.Printf("goro: save prices for %s: %v", alias, err)
-			}
-			context, output := contextLength, maxOutputTokens
-			if u.ContextLength != 0 {
-				context = u.ContextLength
-			}
-			if u.MaxOutputTokens != 0 {
-				output = u.MaxOutputTokens
-			}
-			if context != 0 || output != 0 {
-				if err := a.db.SetModelLimits(model.ID, context, output); err != nil {
-					log.Printf("goro: save limits for %s: %v", alias, err)
+				context, output := contextLength, maxOutputTokens
+				if u.ContextLength != 0 {
+					context = u.ContextLength
 				}
-				limitsSaved = true
+				if u.MaxOutputTokens != 0 {
+					output = u.MaxOutputTokens
+				}
+				if context != 0 || output != 0 {
+					if err := a.db.SetModelLimits(model.ID, context, output); err != nil {
+						log.Printf("goro: save limits for %s: %v", alias, err)
+					}
+					limitsSaved = true
+				}
 			}
 		}
 	}

@@ -154,7 +154,7 @@
       <label>Extra headers</label>
       {{template "header-rows"}}
       <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
-      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. Blank token figures mean unknown. If models.dev lists this model, its reasoning and token limits are used instead of these.</p>
+      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. Blank token figures mean unknown. If models.dev lists this model, its token limits and reasoning are used instead of these; a provider entered by hand uses the token limits from its own models endpoint.</p>
     </div>
     <button class="secondary" type="submit">Expose</button>
   </form>
