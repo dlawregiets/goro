@@ -49,12 +49,13 @@ func (m *manualList) entry(providerID int64) *manualEntry {
 }
 
 // get returns the last fetched list, the error of the last fetch, and whether
-// anything was recorded for the provider yet.
+// a fetch has completed for the provider. An entry exists from the moment a
+// fetch starts, so an in-flight one reports false rather than an empty list.
 func (m *manualList) get(providerID int64) ([]catalog.DevModel, error, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.entries[providerID]
-	if !ok {
+	if !ok || (e.models == nil && e.err == nil) {
 		return nil, nil, false
 	}
 	return e.models, e.err, true
@@ -91,13 +92,7 @@ func (m *manualList) refresh(ctx context.Context, providerID int64, baseURL, api
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err != nil {
-		// The caller's own cancellation is not the provider's failure: recording
-		// it would show "context canceled" on the next view and block the retry.
-		if ctx.Err() != nil {
-			e.attemptedAt = time.Time{}
-		} else {
-			e.err = err
-		}
+		e.err = err
 		return fmt.Errorf("list provider models: %w", err)
 	}
 	e.models, e.err, e.fetchedAt = models, nil, time.Now()

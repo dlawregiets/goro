@@ -448,6 +448,10 @@ func TestModelsPageExplainsUnlinkedProvider(t *testing.T) {
 		t.Fatalf("CreateProvider: %v", err)
 	}
 
+	// A view never waits on the provider: it starts the fetch and asks for a
+	// reload, so the list renders on the next one.
+	f.body(t, f.get(t, "/admin/providers/"+itoa(manual.ID)+"/models", session))
+	f.waitForManualList(t, manual.ID)
 	manualPage := f.body(t, f.get(t, "/admin/providers/"+itoa(manual.ID)+"/models", session))
 	for _, want := range []string{"own/model", "4096", "1 / 2 per Mtok", `name="upstream_id"`} {
 		if !strings.Contains(manualPage, want) {
@@ -519,6 +523,9 @@ func TestManualProviderFetchesModelsWithItsKey(t *testing.T) {
 	}
 	own, wrong := bySlug["own"], bySlug["wrong"]
 
+	// A view never waits on the provider, so the first one asks for a reload.
+	f.body(t, f.get(t, "/admin/providers/"+itoa(own.ID)+"/models", session))
+	f.waitForManualList(t, own.ID)
 	page := f.body(t, f.get(t, "/admin/providers/"+itoa(own.ID)+"/models", session))
 	for _, want := range []string{"own/model", "4096", "1 / 2 per Mtok", `name="upstream_id"`} {
 		if !strings.Contains(page, want) {
@@ -550,6 +557,9 @@ func TestManualProviderFetchesModelsWithItsKey(t *testing.T) {
 		t.Fatalf("model = %+v, want limits from /models and reasoning from the form", m)
 	}
 
+	// The failure shows on the view after the fetch that recorded it.
+	f.body(t, f.get(t, "/admin/providers/"+itoa(wrong.ID)+"/models", session))
+	f.waitForManualList(t, wrong.ID)
 	badPage := f.body(t, f.get(t, "/admin/providers/"+itoa(wrong.ID)+"/models", session))
 	for _, want := range []string{"Cannot reach the provider", "401", `name="upstream_id"`} {
 		if !strings.Contains(badPage, want) {

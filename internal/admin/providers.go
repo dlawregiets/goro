@@ -63,6 +63,11 @@ const notLinkedMsg = "This provider is not linked to models.dev, so its model li
 // a few seconds.
 const notLoadedMsg = "The models.dev catalog is not loaded yet. Reload in a few seconds; if the fetch failed, goro waits five minutes before retrying."
 
+// loadingMsg explains an empty upstream list on the models page of a manual
+// provider whose /models fetch is still running. A failed fetch is retried at
+// most once per manualRetry, so the wait is not always short either.
+const loadingMsg = "The provider's model list is loading. Reload in a few seconds; if the provider is unreachable, goro waits a minute before retrying."
+
 // providersPage lists providers and offers the create form.
 func (a *Admin) providersPage(w http.ResponseWriter, r *http.Request) {
 	a.renderProviders(w, http.StatusOK, r, "")
@@ -691,17 +696,15 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 				status = http.StatusInternalServerError
 			}
 		} else {
-			// The first view waits once for the list, so the page has models
-			// to pick from. Later views render the cached list and refresh it
-			// out of the way: a provider that is slow or hung cannot stall
-			// every model action, which redirects back here.
+			// Never wait on the provider: a slow or hung one would stall the page.
 			cached, cachedErr, ok := a.manual.get(provider.ID)
 			if !ok {
-				cachedErr = a.manual.refresh(r.Context(), provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders)
-				cached, _, _ = a.manual.get(provider.ID)
-			} else {
-				a.manual.refreshInBackground(provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders)
+				data.Notice = loadingMsg
 			}
+			// The first view starts the fetch; later views render the cached
+			// list and refresh it out of the way. The TTL and the retry floor
+			// keep the provider off every request.
+			a.manual.refreshInBackground(provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders)
 			data.Upstream = cached
 			a.refreshManualPrices(data.Models, cached)
 			if cachedErr != nil && data.Err == "" {
@@ -889,10 +892,10 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	} else if apiKey, err := a.cipher.Open(provider.APIKeyEnc); err == nil {
-		// Match against the models page's cache, so an add that follows a view
-		// reuses that list instead of hitting the provider again.
-		_ = a.manual.refresh(r.Context(), provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders)
+	} else {
+		// Match against the list the models page cached. The add form lives on
+		// that page, so a view already started the fetch; waiting on the
+		// provider here would stall the POST behind a slow or hung one.
 		if upstream, _, ok := a.manual.get(provider.ID); ok {
 			if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
 				u := upstream[i]

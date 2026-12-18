@@ -44,20 +44,21 @@ func TestManualModelsPageCachesUpstreamList(t *testing.T) {
 	}
 	page := "/admin/providers/" + itoa(providers[0].ID) + "/models"
 
-	// The first view waits once for the list, so the page has models to pick
-	// from.
+	// The first view does not wait on the provider: it starts the fetch and asks
+	// for a reload.
 	body := f.body(t, f.get(t, page, session))
-	if !strings.Contains(body, "own/model") {
-		t.Fatalf("first models page lacks the upstream list: %s", body)
+	if !strings.Contains(body, "model list is loading") {
+		t.Fatalf("first models page lacks the loading notice: %s", body)
 	}
-	if got := modelsCalls.Load(); got != 1 {
-		t.Fatalf("first view fetched /models %d times, want 1", got)
-	}
+	f.waitForManualList(t, providers[0].ID)
 
-	// A later view renders the cached list instead of calling out again.
+	// The next view renders the fetched list instead of calling out again.
 	body = f.body(t, f.get(t, page, session))
 	if !strings.Contains(body, "own/model") {
 		t.Fatalf("second models page lacks the cached list: %s", body)
+	}
+	if strings.Contains(body, "model list is loading") {
+		t.Fatalf("second models page still says the list is loading: %s", body)
 	}
 	if got := modelsCalls.Load(); got != 1 {
 		t.Fatalf("/models fetched %d times across two views, want 1", got)
@@ -100,7 +101,10 @@ func TestManualModelsPageRefreshesPrices(t *testing.T) {
 	p := seedProvider(t, f, storage.Provider{Name: "Own", Slug: "own", BaseURL: srv.URL, Kind: "openai"})
 	m := seedExposed(t, f, p.ID, "own/model", "own/alias")
 
-	f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
+	page := "/admin/providers/" + itoa(p.ID) + "/models"
+	f.body(t, f.get(t, page, session))
+	f.waitForManualList(t, p.ID)
+	f.body(t, f.get(t, page, session))
 
 	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
 	if err != nil {
@@ -118,6 +122,22 @@ func TestManualModelsPageRefreshesPrices(t *testing.T) {
 	}
 	if !got.Reasoning || len(got.ReasoningEffort) != 1 || got.ReasoningEffort[0] != "low" {
 		t.Fatalf("reasoning = %v, effort = %v, want the edited low", got.Reasoning, got.ReasoningEffort)
+	}
+}
+
+// waitForManualList waits for the page's background /models fetch to finish,
+// so the next view renders the list instead of the loading notice.
+func (f *fixture) waitForManualList(t *testing.T, providerID int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, _, ok := f.admin.manual.get(providerID); ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the provider's /models fetch did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

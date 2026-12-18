@@ -33,9 +33,14 @@ Sections marked as generated were built from commit subjects, not release prose.
 - A gateway that publishes a cache-read price in its `/models` cost block is
   now billed at that price. Cached tokens were charged at the prompt price
   before, several times what the gateway advertised.
-- The models page of a provider entered by hand no longer calls the provider's
-  `/models` endpoint on every view, so one slow provider cannot stall every
-  model action that redirects there.
+- The models page of a provider entered by hand starts its `/models` fetch in
+  the background and asks for a reload, and an added model matches the list
+  that view cached, so one slow provider cannot stall every model action that
+  redirects there.
+- The models page of a provider entered by hand re-reads the cached `/models`
+  list's prices, so an exposed model billed at its cache-read price stops
+  charging the prompt price, while its edited reasoning levels and token
+  limits stay put.
 
 
 ## [0.13.0] - 2026-12-12
