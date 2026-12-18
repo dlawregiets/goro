@@ -74,6 +74,10 @@ type Admin struct {
 	// dev is the models.dev snapshot the provider picker reads. Tests point it
 	// at a fake snapshot.
 	dev *catalog.DevSource
+
+	// manual caches the /models list of each provider entered by hand, so a
+	// page view does not wait on the provider on every load.
+	manual manualList
 }
 
 // New builds the admin UI. modelsDevURL is the models.dev snapshot the provider

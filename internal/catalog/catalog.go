@@ -1,5 +1,5 @@
-// Package catalog serves the models.dev snapshot and queries OpenRouter's
-// per-model endpoints.
+// Package catalog serves the models.dev snapshot, reads a manual provider's
+// /models endpoint, and queries OpenRouter's per-model endpoints.
 package catalog
 
 import (
@@ -24,16 +24,25 @@ const timeout = 15 * time.Second
 // catalogClient does not follow redirects: an upstream must not be able to aim
 // goro's snapshot fetch or endpoint lookup at another server. It also refuses
 // private/reserved dial targets and ignores HTTP_PROXY from the environment:
-// these fetches go to fixed public endpoints only.
+// these fetches go to fixed public endpoints only. Manual provider /models
+// fetches use catalogAllowPrivateClient when the operator allows private
+// providers.
 var catalogClient = &http.Client{
-	Transport:     catalogTransport(),
+	Transport:     catalogTransport(false),
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-func catalogTransport() *http.Transport {
+// catalogAllowPrivateClient is catalogClient for a manual provider whose base
+// URL may be on a private network, when the operator enabled that.
+var catalogAllowPrivateClient = &http.Client{
+	Transport:     catalogTransport(true),
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func catalogTransport(allowPrivate bool) *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	transport.DialContext = netguard.DialContext(false)
+	transport.DialContext = netguard.DialContext(allowPrivate)
 	return transport
 }
 
@@ -134,8 +143,110 @@ func OpenRouterEndpointsAt(ctx context.Context, baseURL, modelID string) ([]Endp
 	return endpoints, nil
 }
 
+// costPerMillion mirrors the pricing block gateways such as OpenCode publish.
+// Its prices are in dollars per million tokens, unlike OpenRouter's per-token
+// strings.
+type costPerMillion struct {
+	Text struct {
+		Input struct {
+			Price float64 `json:"price"`
+			Cache struct {
+				Read float64 `json:"read"`
+			} `json:"cache"`
+		} `json:"input"`
+		Output struct {
+			Price float64 `json:"price"`
+		} `json:"output"`
+	} `json:"text"`
+}
+
+func (c costPerMillion) prices() storage.Prices {
+	const million = 1e6
+	return storage.Prices{
+		Prompt:         c.Text.Input.Price / million,
+		Completion:     c.Text.Output.Price / million,
+		CacheRead:      c.Text.Input.Cache.Read / million,
+		CacheReadKnown: c.Text.Input.Cache.Read != 0,
+		// A cost block being present means the prices are published.
+		Known: true,
+		// shortcut: a gateway that publishes a 0 cache-read price means "not
+		// published" here, because the block has no marker that distinguishes it
+		// from a free one; such a provider bills cached tokens at the prompt
+		// price. Switch if a gateway ever distinguishes free cache reads.
+	}
+}
+
+// firstNonZero returns the first positive count, so an upstream may report its
+// limits under any of the names in use in the wild.
+func firstNonZero(counts ...int) int {
+	for _, n := range counts {
+		if n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+// ListModels fetches the model catalog from a manual provider's /models
+// endpoint with its API key. Limits come under different names per vendor:
+// OpenRouter uses context_length and top_provider.max_completion_tokens,
+// DeepSeek context_window and max_output_tokens, models.dev-shaped gateways
+// (OpenCode) limit.context and limit.output.
+func ListModels(ctx context.Context, baseURL, apiKey string, allowPrivate ...bool) ([]DevModel, error) {
+	client := catalogClient
+	if len(allowPrivate) > 0 && allowPrivate[0] {
+		client = catalogAllowPrivateClient
+	}
+	var payload struct {
+		Data []struct {
+			ID              string          `json:"id"`
+			ContextLength   int             `json:"context_length"`
+			ContextWindow   int             `json:"context_window"`
+			MaxOutputTokens int             `json:"max_output_tokens"`
+			MaxCompletion   int             `json:"max_completion_tokens"`
+			MaxTokens       int             `json:"max_tokens"`
+			Pricing         priceStrings    `json:"pricing"`
+			Cost            *costPerMillion `json:"cost"`
+			Limit           struct {
+				Context int `json:"context"`
+				Output  int `json:"output"`
+			} `json:"limit"`
+			// OpenRouter puts the completion cap on the top provider.
+			TopProvider struct {
+				MaxCompletionTokens int `json:"max_completion_tokens"`
+			} `json:"top_provider"`
+		} `json:"data"`
+	}
+	if err := getJSONWithClient(ctx, client, strings.TrimSuffix(baseURL, "/")+"/models", apiKey, &payload); err != nil {
+		return nil, err
+	}
+
+	models := make([]DevModel, 0, len(payload.Data))
+	for _, m := range payload.Data {
+		// OpenRouter publishes per-token strings under pricing; models.dev-shaped
+		// gateways publish per-million numbers under cost.
+		prices := m.Pricing.prices()
+		if m.Cost != nil && prices == (storage.Prices{}) {
+			prices = m.Cost.prices()
+		}
+		models = append(models, DevModel{
+			ID:              m.ID,
+			Prices:          prices,
+			ContextLength:   firstNonZero(m.ContextLength, m.ContextWindow, m.Limit.Context),
+			MaxOutputTokens: firstNonZero(m.MaxOutputTokens, m.MaxCompletion, m.TopProvider.MaxCompletionTokens, m.Limit.Output, m.MaxTokens),
+		})
+	}
+	return models, nil
+}
+
 // getJSON performs a GET and decodes a 2xx JSON response into out.
 func getJSON(ctx context.Context, url, apiKey string, out any) error {
+	return getJSONWithClient(ctx, catalogClient, url, apiKey, out)
+}
+
+// getJSONWithClient performs a GET with client and decodes a 2xx JSON response
+// into out.
+func getJSONWithClient(ctx context.Context, client *http.Client, url, apiKey string, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -147,7 +258,7 @@ func getJSON(ctx context.Context, url, apiKey string, out any) error {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 
-	resp, err := catalogClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

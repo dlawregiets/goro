@@ -192,6 +192,12 @@ var migrations = []struct {
 		`ALTER TABLE price_snapshots ADD COLUMN cache_write_known INTEGER NOT NULL DEFAULT 0`, ""},
 	{"requests", "tokens_cache_write",
 		`ALTER TABLE requests ADD COLUMN tokens_cache_write INTEGER NOT NULL DEFAULT 0`, ""},
+	// Schema v12: the OpenCode-only session flag becomes an operator-chosen
+	// header name any provider can need. Providers that had the flag keep the
+	// header they were sending.
+	{"providers", "session_header",
+		`ALTER TABLE providers ADD COLUMN session_header TEXT NOT NULL DEFAULT ''`,
+		`UPDATE providers SET session_header = 'x-opencode-session' WHERE opencode_session = 1`},
 }
 
 // currentSchemaVersion is the newest PRAGMA user_version this build writes, and
@@ -200,7 +206,7 @@ var migrations = []struct {
 // rewrite, not only a column in migrations above — must bump this and add the
 // step that carries an existing database along, or an api process will accept a
 // file that is missing what this build expects.
-const currentSchemaVersion = 11
+const currentSchemaVersion = 12
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
 // to be part of the SQL text; it is built once from the constant above.

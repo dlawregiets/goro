@@ -15,3 +15,4 @@ key.pem
 .superpowers/
 .env
 dist/
+.kandor.toml

@@ -11,9 +11,44 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Added
 
+- A provider entered by hand lists its upstream models from its own `/models`
+  endpoint using the stored API key; exposing one snapshots its prices and
+  limits from that list.
 - A model added by typing its upstream ID can set its context window and
   output cap on the expose form and edit them later from its row; listed
   models keep taking theirs from the snapshot.
+
+### Changed
+
+- A provider's session header is a name you choose, not an OpenCode checkbox,
+  so providers such as Command Code that require a session header of their own
+  work too. Providers that had the OpenCode box ticked keep sending
+  `x-opencode-session`.
+- A client that names its conversation under the provider's own session header
+  keeps one provider-side session per conversation; it was given a fresh
+  session id on every request.
+
+### Fixed
+
+- A gateway that publishes a cache-read price in its `/models` cost block is
+  now billed at that price. Cached tokens were charged at the prompt price
+  before, several times what the gateway advertised.
+- The models page of a provider entered by hand starts its `/models` fetch in
+  the background and asks for a reload, and an added model matches the list
+  that view cached, so one slow provider cannot stall every model action that
+  redirects there.
+- The models page of a provider entered by hand re-reads the cached `/models`
+  list's prices, so an exposed model billed at its cache-read price stops
+  charging the prompt price, while its edited reasoning levels and token
+  limits stay put.
+- Exposing a model on a provider entered by hand before its `/models` list has
+  arrived no longer fetches again or waits: the next page view fills in that
+  list's prices and token figures, and a token figure typed on the form or
+  edited later is never replaced.
+- Editing a provider's base URL, kind or API key drops the model list cached
+  for it, so the corrected connection is used on the next models view instead
+  of the old list; a rename or header edit keeps the list.
+
 
 ## [0.13.0] - 2026-12-12
 

@@ -399,6 +399,52 @@ func TestMigrateAddsCacheWriteColumns(t *testing.T) {
 	}
 }
 
+// TestMigrateBackfillsSessionHeader covers a v11 database whose providers only
+// had the OpenCode flag: a provider that had it keeps the header it was
+// sending, and one without it gets no session header.
+func TestMigrateBackfillsSessionHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v11.db")
+
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open old db: %v", err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE providers (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			name        TEXT NOT NULL,
+			slug        TEXT NOT NULL UNIQUE,
+			base_url    TEXT NOT NULL,
+			api_key_enc BLOB NOT NULL,
+			kind        TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter')),
+			enabled     INTEGER NOT NULL DEFAULT 1,
+			opencode_session INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT INTO providers (name, slug, base_url, api_key_enc, kind, opencode_session)
+			VALUES ('OpenCode', 'opencode', 'https://opencode.ai/zen/v1', x'01', 'openai', 1);
+		INSERT INTO providers (name, slug, base_url, api_key_enc, kind, opencode_session)
+			VALUES ('Plain', 'plain', 'https://example.com/v1', x'02', 'openai', 0);
+		PRAGMA user_version = 11;`); err != nil {
+		t.Fatalf("seed old schema: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	if got, err := db.ProviderByID(1); err != nil || got.SessionHeader != "x-opencode-session" {
+		t.Fatalf("opencode provider session header = %q, %v; want x-opencode-session", got.SessionHeader, err)
+	}
+	if got, err := db.ProviderByID(2); err != nil || got.SessionHeader != "" {
+		t.Fatalf("plain provider session header = %q, %v; want none", got.SessionHeader, err)
+	}
+}
+
 // TestOpenSetsPrivateFileMode covers the local disclosure surface: the database
 // holds password hashes, sealed provider keys and session digests, so its file
 // permissions must not depend on the ambient umask.

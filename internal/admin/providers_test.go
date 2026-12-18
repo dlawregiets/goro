@@ -64,6 +64,9 @@ func devServer(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/api.json":
 			_, _ = io.WriteString(w, devSnapshot)
+		case r.URL.Path == "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"own/model","context_length":4096,
+				"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
 		case strings.HasPrefix(r.URL.Path, "/models/") && strings.HasSuffix(r.URL.Path, "/endpoints"):
 			_, _ = io.WriteString(w, `{"data":{"endpoints":[
 				{"provider_name":"DeepInfra","tag":"deepinfra/fp4","context_length":163840,
@@ -445,18 +448,126 @@ func TestModelsPageExplainsUnlinkedProvider(t *testing.T) {
 		t.Fatalf("CreateProvider: %v", err)
 	}
 
-	for _, p := range []storage.Provider{manual, gone} {
-		page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
-		for _, want := range []string{"not linked to models.dev", "expose an upstream model by its ID", `class="muted">` + notLinkedMsg} {
-			if !strings.Contains(page, want) {
-				t.Fatalf("models page for %q lacks %q: %s", p.Slug, want, page)
-			}
+	// A view never waits on the provider: it starts the fetch and asks for a
+	// reload, so the list renders on the next one.
+	f.body(t, f.get(t, "/admin/providers/"+itoa(manual.ID)+"/models", session))
+	f.waitForManualList(t, manual.ID)
+	manualPage := f.body(t, f.get(t, "/admin/providers/"+itoa(manual.ID)+"/models", session))
+	for _, want := range []string{"own/model", "4096", "1 / 2 per Mtok", `name="upstream_id"`} {
+		if !strings.Contains(manualPage, want) {
+			t.Fatalf("manual models page lacks %q: %s", want, manualPage)
 		}
-		for _, unwanted := range []string{"Cannot reach the provider's model list", "Cannot decrypt the provider API key", `class="error">` + notLinkedMsg} {
-			if strings.Contains(page, unwanted) {
-				t.Fatalf("models page for %q shows %q: %s", p.Slug, unwanted, page)
-			}
+	}
+	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key"} {
+		if strings.Contains(manualPage, unwanted) {
+			t.Fatalf("manual models page shows %q: %s", unwanted, manualPage)
 		}
+	}
+
+	gonePage := f.body(t, f.get(t, "/admin/providers/"+itoa(gone.ID)+"/models", session))
+	for _, want := range []string{"not linked to models.dev", "expose an upstream model by its ID", `class="muted">` + notLinkedMsg} {
+		if !strings.Contains(gonePage, want) {
+			t.Fatalf("models page for %q lacks %q: %s", gone.Slug, want, gonePage)
+		}
+	}
+	for _, unwanted := range []string{"Cannot reach the provider's model list", "Cannot decrypt the provider API key", `class="error">` + notLinkedMsg} {
+		if strings.Contains(gonePage, unwanted) {
+			t.Fatalf("models page for %q shows %q: %s", gone.Slug, unwanted, gonePage)
+		}
+	}
+}
+
+// TestManualProviderFetchesModelsWithItsKey covers the manual provider path:
+// the models page reads the provider's own /models endpoint with the stored
+// API key, lists what it returns, and saves the listed prices and limits when
+// one is exposed. A bad key shows the error and keeps the typed-ID form.
+func TestManualProviderFetchesModelsWithItsKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api.json":
+			_, _ = io.WriteString(w, devSnapshot)
+		case "/models":
+			if r.Header.Get("Authorization") != "Bearer sk-right" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"error":{"message":"bad key"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"data":[{"id":"own/model","context_length":4096,
+				"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`)
+		default:
+			t.Errorf("unexpected catalog path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	f := newFixture(t)
+	session, token := setupProviders(t, f, srv)
+
+	for _, form := range []url.Values{
+		{"name": {"Own"}, "slug": {"own"}, "base_url": {srv.URL}, "kind": {"openai"}, "api_key": {"sk-right"}},
+		{"name": {"Wrong"}, "slug": {"wrong"}, "base_url": {srv.URL}, "kind": {"openai"}, "api_key": {"sk-wrong"}},
+	} {
+		form.Set("csrf_token", token)
+		resp := f.post(t, "/admin/providers", form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("create provider %v: status = %d, want 303", form["slug"], resp.StatusCode)
+		}
+	}
+	providers, _ := f.db.ListProviders()
+	bySlug := make(map[string]storage.Provider, len(providers))
+	for _, p := range providers {
+		bySlug[p.Slug] = p
+	}
+	own, wrong := bySlug["own"], bySlug["wrong"]
+
+	// A view never waits on the provider, so the first one asks for a reload.
+	f.body(t, f.get(t, "/admin/providers/"+itoa(own.ID)+"/models", session))
+	f.waitForManualList(t, own.ID)
+	page := f.body(t, f.get(t, "/admin/providers/"+itoa(own.ID)+"/models", session))
+	for _, want := range []string{"own/model", "4096", "1 / 2 per Mtok", `name="upstream_id"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("manual models page lacks %q: %s", want, page)
+		}
+	}
+
+	expose := "/admin/providers/" + itoa(own.ID) + "/models"
+	resp := f.post(t, expose, url.Values{
+		"csrf_token": {token}, "upstream_id": {"own/model"}, "alias": {"own/alias"},
+		"reasoning_effort": {"low"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expose status = %d, want 303", resp.StatusCode)
+	}
+	m, err := f.db.ModelByAlias("own/alias")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 1e-6 || prices.Completion != 2e-6 || !prices.Known {
+		t.Fatalf("prices = %+v, want the /models snapshot", prices)
+	}
+	if m.ContextLength != 4096 || !m.Reasoning || len(m.ReasoningEffort) != 1 || m.ReasoningEffort[0] != "low" {
+		t.Fatalf("model = %+v, want limits from /models and reasoning from the form", m)
+	}
+
+	// The failure shows on the view after the fetch that recorded it.
+	f.body(t, f.get(t, "/admin/providers/"+itoa(wrong.ID)+"/models", session))
+	f.waitForManualList(t, wrong.ID)
+	badPage := f.body(t, f.get(t, "/admin/providers/"+itoa(wrong.ID)+"/models", session))
+	for _, want := range []string{"Cannot reach the provider", "401", `name="upstream_id"`} {
+		if !strings.Contains(badPage, want) {
+			t.Fatalf("failing manual models page lacks %q: %s", want, badPage)
+		}
+	}
+	if strings.Contains(badPage, "No models listed for this provider") {
+		t.Fatalf("failing manual models page claims the list is empty: %s", badPage)
 	}
 }
 
@@ -487,7 +598,7 @@ func TestModelsPageExplainsColdSnapshot(t *testing.T) {
 			t.Fatalf("models page lacks %q: %s", want, page)
 		}
 	}
-	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key", `class="error">` + notLoadedMsg} {
+	for _, unwanted := range []string{"not linked to models.dev", "Cannot reach the provider's model list", "Cannot decrypt the provider API key", "No models listed for this provider", `class="error">` + notLoadedMsg} {
 		if strings.Contains(page, unwanted) {
 			t.Fatalf("models page shows %q: %s", unwanted, page)
 		}
@@ -935,17 +1046,17 @@ func assertStoredMetadata(t *testing.T, f *fixture, modelID int64, alias string)
 	}
 }
 
-// TestProviderOpenCodeCheckbox covers creating and editing a provider with the
-// OpenCode session header enabled.
-func TestProviderOpenCodeCheckbox(t *testing.T) {
+// TestProviderSessionHeaderField covers creating and editing a provider with a
+// session header name, the header Goro copies the conversation id into.
+func TestProviderSessionHeaderField(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
 	session, token := setupProviders(t, f, upstream)
 
 	resp := f.post(t, "/admin/providers", url.Values{
-		"csrf_token": {token}, "name": {"OpenCode"}, "slug": {"opencode"},
-		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-oc"},
-		"opencode_session": {"1"},
+		"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
+		"base_url": {upstream.URL}, "kind": {"openai"}, "api_key": {"sk-cc"},
+		"session_header": {"CommandCode-Session-Id"},
 	}, session)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
@@ -957,26 +1068,50 @@ func TestProviderOpenCodeCheckbox(t *testing.T) {
 		t.Fatalf("providers = %v, %v", providers, err)
 	}
 	p := providers[0]
-	if !p.OpenCodeSession {
-		t.Fatal("opencode_session checkbox was ignored on create")
+	if p.SessionHeader != "CommandCode-Session-Id" {
+		t.Fatalf("session header = %q, want CommandCode-Session-Id", p.SessionHeader)
 	}
 
-	// The edit page shows the box ticked, and unsetting it persists.
+	// The edit page shows the name, and clearing it persists.
 	page := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/edit", session))
-	if !strings.Contains(page, `name="opencode_session"`) {
-		t.Fatalf("edit page lacks the checkbox: %s", page)
+	if !strings.Contains(page, `name="session_header"`) ||
+		!strings.Contains(page, `value="CommandCode-Session-Id"`) {
+		t.Fatalf("edit page lacks the session header field: %s", page)
+	}
+	detail := f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID), session))
+	if !strings.Contains(detail, "CommandCode-Session-Id") {
+		t.Fatalf("provider page does not show the session header: %s", detail)
 	}
 
 	resp2 := f.post(t, "/admin/providers/"+itoa(p.ID), url.Values{
-		"csrf_token": {token}, "name": {"OpenCode"}, "slug": {"opencode"},
+		"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
 		"base_url": {upstream.URL}, "kind": {"openai"},
 	}, session)
 	resp2.Body.Close()
 	if resp2.StatusCode != http.StatusSeeOther {
 		t.Fatalf("edit status = %d, want 303", resp2.StatusCode)
 	}
-	if got, _ := f.db.ProviderByID(p.ID); got.OpenCodeSession {
-		t.Fatal("unchecking the box did not clear the flag")
+	if got, _ := f.db.ProviderByID(p.ID); got.SessionHeader != "" {
+		t.Fatalf("blank field left session header %q", got.SessionHeader)
+	}
+
+	// A name Goro sets itself, an invalid name, and an extra header row that
+	// repeats the session header are all refused.
+	bad := []url.Values{
+		{"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
+			"base_url": {upstream.URL}, "kind": {"openai"}, "session_header": {"Authorization"}},
+		{"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
+			"base_url": {upstream.URL}, "kind": {"openai"}, "session_header": {"not a header"}},
+		{"csrf_token": {token}, "name": {"CommandCode"}, "slug": {"commandcode"},
+			"base_url": {upstream.URL}, "kind": {"openai"}, "session_header": {"CommandCode-Session-Id"},
+			"header_name": {"commandcode-session-id"}, "header_value": {"static"}},
+	}
+	for i, form := range bad {
+		resp := f.post(t, "/admin/providers/"+itoa(p.ID), form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("bad form %d status = %d, want 400", i, resp.StatusCode)
+		}
 	}
 }
 
@@ -1365,19 +1500,22 @@ func TestProviderExtraHeaders(t *testing.T) {
 // TestParseExtraHeaders covers the row parser edges: a leftover blank row, a
 // duplicate name in another case, and arrays that do not line up.
 func TestParseExtraHeaders(t *testing.T) {
-	headers, msg := parseExtraHeaders([]string{"x-cmd-zdr", ""}, []string{"1", ""})
+	headers, msg := parseExtraHeaders([]string{"x-cmd-zdr", ""}, []string{"1", ""}, "")
 	if msg != "" || headers["x-cmd-zdr"] != "1" {
 		t.Fatalf("headers = %v, msg = %q; want the pair form to fill in", headers, msg)
 	}
-	headers, msg = parseExtraHeaders([]string{"x-a", ""}, []string{"1", ""})
+	headers, msg = parseExtraHeaders([]string{"x-a", ""}, []string{"1", ""}, "")
 	if msg != "" || len(headers) != 1 {
 		t.Fatalf("headers = %v, msg = %q; want the blank row dropped", headers, msg)
 	}
-	if _, msg = parseExtraHeaders([]string{"x-a", "X-A"}, []string{"1", "2"}); msg == "" {
+	if _, msg = parseExtraHeaders([]string{"x-a", "X-A"}, []string{"1", "2"}, ""); msg == "" {
 		t.Fatal("duplicate header names in different case accepted")
 	}
-	if _, msg = parseExtraHeaders([]string{"x-a"}, []string{}); msg == "" {
+	if _, msg = parseExtraHeaders([]string{"x-a"}, []string{}, ""); msg == "" {
 		t.Fatal("mismatched row arrays accepted")
+	}
+	if _, msg = parseExtraHeaders([]string{"CommandCode-Session-Id"}, []string{"static"}, "CommandCode-Session-Id"); msg == "" {
+		t.Fatal("extra header matching the session header accepted")
 	}
 }
 

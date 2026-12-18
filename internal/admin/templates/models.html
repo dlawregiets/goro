@@ -46,7 +46,7 @@
           <div><label>Output cap (tokens)</label>
             <input name="max_output_tokens" type="number" min="0" step="1" size="12" placeholder="unknown" value="{{if .MaxOutputTokens}}{{.MaxOutputTokens}}{{end}}"></div>
           <button class="secondary" type="submit">Set</button>
-          <div class="wide"><p class="muted hint">Blank means unknown, and goro leaves unknown figures out of /v1/models.</p></div>
+          <div class="wide"><p class="muted hint">Blank means unknown, and goro leaves unknown figures out of /v1/models. A blank on a provider entered by hand is filled from its own models endpoint on the next view.</p></div>
         </form>
       </div>
       {{end}}
@@ -131,8 +131,8 @@
       </form>
     </div>
   </details>
-{{else}}
-  <p class="empty">No models listed for this provider.</p>
+{{else}}{{if and (not $.Data.Loading) (not $.Data.Err) (not $.Data.Notice)}}
+  <p class="empty">No models listed for this provider.</p>{{end}}
 {{end}}
 </div>
 
@@ -154,7 +154,7 @@
       <label>Extra headers</label>
       {{template "header-rows"}}
       <button type="button" class="secondary" onclick="addHeaderRow(this)">add header</button>
-      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. Blank token figures mean unknown. If models.dev lists this model, its reasoning and token limits are used instead of these.</p>
+      <p class="muted hint">Levels are comma-separated; blank levels with the box checked is a plain on/off toggle. Blank token figures mean unknown. If models.dev lists this model, its token limits and reasoning are used instead of these; on a provider entered by hand, blank token figures are filled from its own models endpoint.</p>
     </div>
     <button class="secondary" type="submit">Expose</button>
   </form>

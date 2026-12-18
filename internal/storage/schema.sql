@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS providers (
 	kind              TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter')),
 	enabled      INTEGER NOT NULL DEFAULT 1,
 	opencode_session  INTEGER NOT NULL DEFAULT 0,
+	-- session_header is the header name the proxy copies the conversation
+	-- session id into; empty when the provider needs none.
+	session_header    TEXT NOT NULL DEFAULT '',
 	-- extra_headers is a JSON object of static headers sent on every upstream
 	-- request; NULL when the provider sets none.
 	extra_headers     TEXT,

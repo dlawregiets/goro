@@ -395,8 +395,9 @@ func TestChatCompletionsRejectsOversizedBody(t *testing.T) {
 	}
 }
 
-// TestOpenCodeSessionHeader covers providers that require x-opencode-session.
-func TestOpenCodeSessionHeader(t *testing.T) {
+// TestProviderSessionHeader covers providers that require a session header of
+// their own, such as OpenCode and Command Code.
+func TestProviderSessionHeader(t *testing.T) {
 	f := newFixture(t)
 	u := newUpstream(t, http.StatusOK, upstreamOK)
 	alice, err := f.db.UserByUsername("alice")
@@ -412,7 +413,7 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
-	oc.OpenCodeSession = true
+	oc.SessionHeader = "CommandCode-Session-Id"
 	if err := f.db.UpdateProvider(oc); err != nil {
 		t.Fatalf("UpdateProvider: %v", err)
 	}
@@ -435,9 +436,9 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 			t.Fatalf("post: %v", err)
 		}
 		resp.Body.Close()
-		got := u.gotHeader("X-Opencode-Session")
+		got := u.gotHeader("CommandCode-Session-Id")
 		if _, err := uuid.Parse(got); err != nil {
-			t.Fatalf("x-opencode-session = %q, want a UUID: %v", got, err)
+			t.Fatalf("CommandCode-Session-Id = %q, want a UUID: %v", got, err)
 		}
 		if session != "" && got == session {
 			t.Fatalf("session id reused across requests: %q", got)
@@ -455,15 +456,28 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 			t.Fatalf("session post: %v", err)
 		}
 		resp.Body.Close()
-		if got := u.gotHeader("X-Opencode-Session"); got != want {
-			t.Fatalf("x-opencode-session = %q, want the derived %q", got, want)
+		if got := u.gotHeader("CommandCode-Session-Id"); got != want {
+			t.Fatalf("CommandCode-Session-Id = %q, want the derived %q", got, want)
 		}
+	}
+
+	// The client's id is read from the provider's own session header first, so a
+	// Command Code client keeps one provider-side session per conversation.
+	const ownHeaderSession = "own-header-session"
+	resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
+		http.Header{"Commandcode-Session-Id": {ownHeaderSession}})
+	if err != nil {
+		t.Fatalf("own header post: %v", err)
+	}
+	resp.Body.Close()
+	if got, want := u.gotHeader("CommandCode-Session-Id"), f.p.scopedSessionID(alice.ID, oc.ID, ownHeaderSession); got != want {
+		t.Fatalf("CommandCode-Session-Id = %q, want the derived own-header id %q", got, want)
 	}
 
 	// The OpenCode header wins over the other names. x-client-request-id is
 	// not read at all, so this guard fails if it is added to the session set.
 	const openCodeSession = "opencode-client-session"
-	resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
+	resp, err = f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
 		http.Header{
 			"X-Opencode-Session":  {openCodeSession},
 			"X-Session-Affinity":  {"other-session"},
@@ -473,8 +487,8 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 		t.Fatalf("opencode session post: %v", err)
 	}
 	resp.Body.Close()
-	if got, want := u.gotHeader("X-Opencode-Session"), f.p.scopedSessionID(alice.ID, oc.ID, openCodeSession); got != want {
-		t.Fatalf("x-opencode-session = %q, want the derived OpenCode id %q", got, want)
+	if got, want := u.gotHeader("CommandCode-Session-Id"), f.p.scopedSessionID(alice.ID, oc.ID, openCodeSession); got != want {
+		t.Fatalf("CommandCode-Session-Id = %q, want the derived id %q", got, want)
 	}
 
 	// A plain provider must not receive the header, and a per-request
@@ -488,8 +502,8 @@ func TestOpenCodeSessionHeader(t *testing.T) {
 		t.Fatalf("last post: %v", err)
 	}
 	resp2.Body.Close()
-	if got := u.gotHeader("X-Opencode-Session"); got != "" {
-		t.Fatalf("plain provider received x-opencode-session = %q", got)
+	if got := u.gotHeader("CommandCode-Session-Id"); got != "" {
+		t.Fatalf("plain provider received CommandCode-Session-Id = %q", got)
 	}
 	if got := u.gotHeader("X-Client-Request-Id"); got != "" {
 		t.Fatalf("x-client-request-id forwarded: %q", got)

@@ -279,12 +279,13 @@ func mustProvider(t *testing.T, db *DB) Provider {
 	return p
 }
 
-func TestProviderOpenCodeSessionFlag(t *testing.T) {
+func TestProviderSessionHeader(t *testing.T) {
 	db := newTestDB(t)
 
-	// The flag is part of the INSERT: creating with it set must persist it.
-	withFlag, err := db.CreateProvider(Provider{Name: "OpenCode", Slug: "opencode",
-		BaseURL: "https://opencode.ai/zen/v1", Kind: "openai", APIKeyEnc: []byte{1}, OpenCodeSession: true})
+	// The header name is part of the INSERT: creating with it set must persist
+	// it.
+	withFlag, err := db.CreateProvider(Provider{Name: "CommandCode", Slug: "commandcode",
+		BaseURL: "https://api.commandcode.ai", Kind: "openai", APIKeyEnc: []byte{1}, SessionHeader: "CommandCode-Session-Id"})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
@@ -293,8 +294,8 @@ func TestProviderOpenCodeSessionFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProviderByID: %v", err)
 	}
-	if !got.OpenCodeSession {
-		t.Fatal("flag did not survive the round-trip")
+	if got.SessionHeader != "CommandCode-Session-Id" {
+		t.Fatalf("session header = %q, want CommandCode-Session-Id", got.SessionHeader)
 	}
 
 	plain, err := db.CreateProvider(Provider{Name: "Other", Slug: "other", BaseURL: "https://example.com/v1", Kind: "openai", APIKeyEnc: []byte{2}})
@@ -306,10 +307,29 @@ func TestProviderOpenCodeSessionFlag(t *testing.T) {
 		t.Fatalf("ListProviders: %v", err)
 	}
 	for _, p := range listed {
-		want := p.ID == withFlag.ID
-		if p.OpenCodeSession != want {
-			t.Fatalf("provider %s: flag = %v, want %v", p.Slug, p.OpenCodeSession, want)
+		want := ""
+		if p.ID == withFlag.ID {
+			want = "CommandCode-Session-Id"
 		}
+		if p.SessionHeader != want {
+			t.Fatalf("provider %s: session header = %q, want %q", p.Slug, p.SessionHeader, want)
+		}
+	}
+
+	// A later save rewrites the name and blank clears it.
+	got.SessionHeader = "x-opencode-session"
+	if err := db.UpdateProvider(got); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+	if again, _ := db.ProviderByID(got.ID); again.SessionHeader != "x-opencode-session" {
+		t.Fatalf("session header after update = %q", again.SessionHeader)
+	}
+	got.SessionHeader = ""
+	if err := db.UpdateProvider(got); err != nil {
+		t.Fatalf("UpdateProvider clear: %v", err)
+	}
+	if again, _ := db.ProviderByID(got.ID); again.SessionHeader != "" {
+		t.Fatalf("session header after clear = %q", again.SessionHeader)
 	}
 	_ = plain
 }
