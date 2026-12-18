@@ -91,7 +91,13 @@ func (m *manualList) refresh(ctx context.Context, providerID int64, baseURL, api
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err != nil {
-		e.err = err
+		// The caller's own cancellation is not the provider's failure: recording
+		// it would show "context canceled" on the next view and block the retry.
+		if ctx.Err() != nil {
+			e.attemptedAt = time.Time{}
+		} else {
+			e.err = err
+		}
 		return fmt.Errorf("list provider models: %w", err)
 	}
 	e.models, e.err, e.fetchedAt = models, nil, time.Now()

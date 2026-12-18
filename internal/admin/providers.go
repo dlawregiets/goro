@@ -703,6 +703,7 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 				a.manual.refreshInBackground(provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders)
 			}
 			data.Upstream = cached
+			a.refreshManualPrices(data.Models, cached)
 			if cachedErr != nil && data.Err == "" {
 				data.Err = "Cannot reach the provider's model list: " + cachedErr.Error()
 			}
@@ -796,6 +797,21 @@ func (a *Admin) refreshCatalog(exposed []storage.Model, upstream []catalog.DevMo
 	}
 }
 
+// refreshManualPrices re-reads a manual provider's /models prices for its
+// exposed models. Unlike refreshCatalog it touches prices only: a manual
+// model's reasoning and token limits stay as the admin edited them.
+func (a *Admin) refreshManualPrices(exposed []storage.Model, upstream []catalog.DevModel) {
+	for _, m := range exposed {
+		i := slices.IndexFunc(upstream, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID })
+		if i < 0 {
+			continue
+		}
+		if err := a.db.SavePrices(m.ID, upstream[i].Prices); err != nil {
+			log.Printf("goro: refresh prices for %s: %v", m.Alias, err)
+		}
+	}
+}
+
 // createModel exposes an upstream model under an alias, snapshotting its prices.
 func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -874,7 +890,10 @@ func (a *Admin) createModel(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if apiKey, err := a.cipher.Open(provider.APIKeyEnc); err == nil {
-		if upstream, err := catalog.ListModels(r.Context(), provider.BaseURL, string(apiKey), a.allowPrivateProviders); err == nil {
+		// Match against the models page's cache, so an add that follows a view
+		// reuses that list instead of hitting the provider again.
+		_ = a.manual.refresh(r.Context(), provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders)
+		if upstream, _, ok := a.manual.get(provider.ID); ok {
 			if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
 				u := upstream[i]
 				if err := a.db.SavePrices(model.ID, u.Prices); err != nil {

@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // TestManualModelsPageCachesUpstreamList covers the cost of every model action:
@@ -58,6 +61,63 @@ func TestManualModelsPageCachesUpstreamList(t *testing.T) {
 	}
 	if got := modelsCalls.Load(); got != 1 {
 		t.Fatalf("/models fetched %d times across two views, want 1", got)
+	}
+
+	// An add matches the ID against the cached list instead of fetching again.
+	resp = f.post(t, page, url.Values{
+		"csrf_token": {token}, "upstream_id": {"own/model"}, "alias": {"own/alias"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("add model status = %d, want 303", resp.StatusCode)
+	}
+	if got := modelsCalls.Load(); got != 1 {
+		t.Fatalf("/models fetched %d times including an add, want 1", got)
+	}
+}
+
+// TestManualModelsPageRefreshesPrices covers an exposed manual model whose
+// stored prices predate the provider's /models list: the page re-reads the
+// cached list's prices, so cached reads stop billing at the prompt price, while
+// the reasoning and token limits the admin edited stay put.
+func TestManualModelsPageRefreshesPrices(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api.json":
+			_, _ = io.WriteString(w, devSnapshot)
+		case "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"own/model","limit":{"context":4096,"output":1024},
+				"cost":{"text":{"input":{"price":0.6,"cache":{"read":0.06}},"output":{"price":2.2}}}}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	f := newFixture(t)
+	session, _ := setupProviders(t, f, srv)
+	p := seedProvider(t, f, storage.Provider{Name: "Own", Slug: "own", BaseURL: srv.URL, Kind: "openai"})
+	m := seedExposed(t, f, p.ID, "own/model", "own/alias")
+
+	f.body(t, f.get(t, "/admin/providers/"+itoa(p.ID)+"/models", session))
+
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt: %v", err)
+	}
+	if prices.Prompt != 0.6/1e6 || prices.CacheRead != 0.06/1e6 || !prices.CacheReadKnown {
+		t.Fatalf("prices = %+v, want the /models snapshot with a known cache-read price", prices)
+	}
+	got, err := f.db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if got.ContextLength != 64000 || got.MaxOutputTokens != 4096 {
+		t.Fatalf("limits = %d/%d, want the edited 64000/4096", got.ContextLength, got.MaxOutputTokens)
+	}
+	if !got.Reasoning || len(got.ReasoningEffort) != 1 || got.ReasoningEffort[0] != "low" {
+		t.Fatalf("reasoning = %v, effort = %v, want the edited low", got.Reasoning, got.ReasoningEffort)
 	}
 }
 
