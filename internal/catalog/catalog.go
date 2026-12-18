@@ -163,14 +163,16 @@ type costPerMillion struct {
 func (c costPerMillion) prices() storage.Prices {
 	const million = 1e6
 	return storage.Prices{
-		Prompt:     c.Text.Input.Price / million,
-		Completion: c.Text.Output.Price / million,
-		CacheRead:  c.Text.Input.Cache.Read / million,
+		Prompt:         c.Text.Input.Price / million,
+		Completion:     c.Text.Output.Price / million,
+		CacheRead:      c.Text.Input.Cache.Read / million,
+		CacheReadKnown: c.Text.Input.Cache.Read != 0,
 		// A cost block being present means the prices are published.
 		Known: true,
-		// shortcut: models.dev's cache.read has no "published" marker, so a 0
-		// there keeps the prompt-price fallback; switch if a gateway ever
-		// distinguishes free cache reads.
+		// shortcut: a gateway that publishes a 0 cache-read price means "not
+		// published" here, because the block has no marker that distinguishes it
+		// from a free one; such a provider bills cached tokens at the prompt
+		// price. Switch if a gateway ever distinguishes free cache reads.
 	}
 }
 

@@ -217,10 +217,13 @@ const (
 )
 
 // clientSessionID returns the conversation id the client named, preferring the
-// OpenCode header so a client that sends both gets its OpenCode session, or ""
-// when it named none.
-func clientSessionID(in http.Header) string {
-	for _, name := range []string{"x-opencode-session", sessionHeader, openRouterSessionHeader} {
+// provider's own session header so a client that sends both gets the session it
+// named there, or "" when it named none.
+func clientSessionID(in http.Header, providerHeader string) string {
+	for _, name := range []string{providerHeader, "x-opencode-session", sessionHeader, openRouterSessionHeader} {
+		if name == "" {
+			continue
+		}
 		if v := in.Get(name); v != "" {
 			return v
 		}
@@ -287,9 +290,9 @@ func (p *Proxy) openUpstream(ctx context.Context, model storage.Model, provider 
 	if provider.SessionHeader != "" {
 		// Some providers require a session id under a header name of their own
 		// (OpenCode's x-opencode-session, Command Code's CommandCode-Session-Id).
-		// The client's id keeps one conversation together; a client that sends
-		// none gets its own.
-		id := clientSessionID(in)
+		// A client that sends its id under that name gets it back; one that
+		// sends none gets its own.
+		id := clientSessionID(in, provider.SessionHeader)
 		if id == "" {
 			req.Header.Set(provider.SessionHeader, uuid.New().String())
 		} else {

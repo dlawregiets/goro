@@ -77,8 +77,9 @@ func TestListModelsReadsProviderShapes(t *testing.T) {
 		t.Fatalf("opencode limits = %d/%d", m.ContextLength, m.MaxOutputTokens)
 	}
 	cost := byID["opencode/model"].Prices
-	if cost.Prompt != 1.4e-6 || cost.Completion != 4.4e-6 || cost.CacheRead != 2.6e-7 || !cost.Known {
-		t.Fatalf("opencode cost prices = %+v", cost)
+	if cost.Prompt != 1.4e-6 || cost.Completion != 4.4e-6 || cost.CacheRead != 2.6e-7 ||
+		!cost.Known || !cost.CacheReadKnown {
+		t.Fatalf("opencode cost prices = %+v, want a published cache-read price", cost)
 	}
 	if plain := byID["plain/model"].Prices; plain != (storage.Prices{}) {
 		t.Fatalf("plain/model prices = %+v, want unknown", plain)

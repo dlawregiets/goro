@@ -645,6 +645,7 @@ func (a *Admin) deleteProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := userFrom(r)
+	a.manual.forget(id)
 	log.Printf("goro: admin %q deleted provider id=%d", actor.Username, id)
 	http.Redirect(w, r, okWith("/admin/providers", "provider-deleted"), http.StatusSeeOther)
 }
@@ -689,12 +690,22 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 				data.Err = "Cannot decrypt the provider API key."
 				status = http.StatusInternalServerError
 			}
-		} else if upstream, err := catalog.ListModels(r.Context(), provider.BaseURL, string(apiKey), a.allowPrivateProviders); err != nil {
-			if data.Err == "" {
-				data.Err = "Cannot reach the provider's model list: " + err.Error()
-			}
 		} else {
-			data.Upstream = upstream
+			// The first view waits once for the list, so the page has models
+			// to pick from. Later views render the cached list and refresh it
+			// out of the way: a provider that is slow or hung cannot stall
+			// every model action, which redirects back here.
+			cached, cachedErr, ok := a.manual.get(provider.ID)
+			if !ok {
+				cachedErr = a.manual.refresh(r.Context(), provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders)
+				cached, _, _ = a.manual.get(provider.ID)
+			} else {
+				a.manual.refreshInBackground(provider.ID, provider.BaseURL, string(apiKey), a.allowPrivateProviders)
+			}
+			data.Upstream = cached
+			if cachedErr != nil && data.Err == "" {
+				data.Err = "Cannot reach the provider's model list: " + cachedErr.Error()
+			}
 		}
 	} else {
 		// The catalog is a cached snapshot; refresh it in the background on every

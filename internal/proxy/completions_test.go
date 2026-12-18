@@ -461,10 +461,23 @@ func TestProviderSessionHeader(t *testing.T) {
 		}
 	}
 
+	// The client's id is read from the provider's own session header first, so a
+	// Command Code client keeps one provider-side session per conversation.
+	const ownHeaderSession = "own-header-session"
+	resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
+		http.Header{"Commandcode-Session-Id": {ownHeaderSession}})
+	if err != nil {
+		t.Fatalf("own header post: %v", err)
+	}
+	resp.Body.Close()
+	if got, want := u.gotHeader("CommandCode-Session-Id"), f.p.scopedSessionID(alice.ID, oc.ID, ownHeaderSession); got != want {
+		t.Fatalf("CommandCode-Session-Id = %q, want the derived own-header id %q", got, want)
+	}
+
 	// The OpenCode header wins over the other names. x-client-request-id is
 	// not read at all, so this guard fails if it is added to the session set.
 	const openCodeSession = "opencode-client-session"
-	resp, err := f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
+	resp, err = f.postHeader(t, "/v1/chat/completions", `{"model":"opencode/m","messages":[]}`, f.key,
 		http.Header{
 			"X-Opencode-Session":  {openCodeSession},
 			"X-Session-Affinity":  {"other-session"},

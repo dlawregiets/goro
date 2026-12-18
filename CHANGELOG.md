@@ -24,6 +24,19 @@ Sections marked as generated were built from commit subjects, not release prose.
   so providers such as Command Code that require a session header of their own
   work too. Providers that had the OpenCode box ticked keep sending
   `x-opencode-session`.
+- A client that names its conversation under the provider's own session header
+  keeps one provider-side session per conversation; it was given a fresh
+  session id on every request.
+
+### Fixed
+
+- A gateway that publishes a cache-read price in its `/models` cost block is
+  now billed at that price. Cached tokens were charged at the prompt price
+  before, several times what the gateway advertised.
+- The models page of a provider entered by hand no longer calls the provider's
+  `/models` endpoint on every view, so one slow provider cannot stall every
+  model action that redirects there.
+
 
 ## [0.13.0] - 2026-12-12
 
