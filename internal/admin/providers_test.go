@@ -1863,6 +1863,62 @@ func TestModelTemperature(t *testing.T) {
 	}
 }
 
+// TestChangeModelUpstream covers pointing an alias at a different upstream
+// model from its row: the alias, its grants and user access stay, an empty ID
+// is refused, and the page shows the new upstream model.
+func TestChangeModelUpstream(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Gateway", Slug: "gateway",
+		BaseURL: upstream.URL, Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "gw-model", "gateway/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	expose := "/admin/providers/" + itoa(p.ID) + "/models"
+
+	resp := f.post(t, "/admin/models/"+itoa(m.ID)+"/upstream", url.Values{
+		"csrf_token": {token}, "upstream_id": {" gw-model-2 "},
+	}, session)
+	resp.Body.Close()
+	if got, want := resp.Header.Get("Location"), expose+"?ok=upstream-saved"; got != want {
+		t.Fatalf("upstream redirect = %q, want %q", got, want)
+	}
+	got, err := f.db.ModelByAlias("gateway/model")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if got.ID != m.ID || got.UpstreamID != "gw-model-2" {
+		t.Fatalf("model after upstream change = %+v, want the same alias on gw-model-2", got)
+	}
+	page := f.body(t, f.get(t, expose, session))
+	for _, want := range []string{
+		`action="/admin/models/` + itoa(m.ID) + `/upstream"`,
+		`name="upstream_id" type="text" size="32" value="gw-model-2"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page lacks %q: %s", want, page)
+		}
+	}
+
+	// An empty ID is refused and leaves the stored upstream model alone.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/upstream", url.Values{
+		"csrf_token": {token}, "upstream_id": {" "},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty upstream status = %d, want 400", resp.StatusCode)
+	}
+	if got, _ := f.db.ModelByID(m.ID); got.UpstreamID != "gw-model-2" {
+		t.Fatalf("rejected edit changed upstream model to %q", got.UpstreamID)
+	}
+}
+
 // TestManualModelLimits covers setting and editing the context window and
 // output cap for manually added models: set on the typed-ID expose form,
 // edited from the exposed row, cleared again. A catalog model keeps the

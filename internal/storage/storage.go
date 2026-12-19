@@ -202,6 +202,19 @@ var migrations = []struct {
 	// when the client request has none.
 	{"models", "temperature",
 		`ALTER TABLE models ADD COLUMN temperature REAL`, ""},
+	// Schema v14: requests snapshot the provider so a provider's usage history
+	// survives its model row being deleted or pointed at another upstream model.
+	{"requests", "provider_id",
+		`ALTER TABLE requests ADD COLUMN provider_id INTEGER NOT NULL DEFAULT 0`,
+		// Rows recorded before the column existed take the provider from their
+		// model row while it still exists. A request whose model was already
+		// deleted falls back to the provider whose slug prefixes the alias, the
+		// shape the expose form gives a new alias; otherwise it stays 0.
+		`UPDATE requests SET provider_id = COALESCE(
+			(SELECT m.provider_id FROM models m WHERE m.id = requests.model_id),
+			(SELECT p.id FROM providers p
+			 WHERE substr(requests.alias, 1, length(p.slug) + 1) = p.slug || '/'),
+			0)`},
 }
 
 // currentSchemaVersion is the newest PRAGMA user_version this build writes, and
@@ -210,7 +223,7 @@ var migrations = []struct {
 // rewrite, not only a column in migrations above — must bump this and add the
 // step that carries an existing database along, or an api process will accept a
 // file that is missing what this build expects.
-const currentSchemaVersion = 13
+const currentSchemaVersion = 14
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
 // to be part of the SQL text; it is built once from the constant above.

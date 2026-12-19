@@ -329,6 +329,7 @@ func (p *Proxy) audit(key storage.APIKey, model storage.Model, u usage, cost *fl
 		UserID:           key.UserID,
 		APIKeyID:         key.ID,
 		ModelID:          model.ID,
+		ProviderID:       model.ProviderID,
 		Alias:            model.Alias,
 		UpstreamModel:    model.UpstreamID,
 		TokensIn:         u.In,

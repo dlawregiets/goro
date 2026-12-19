@@ -18,6 +18,15 @@
         <div><span>Temperature</span>{{with index $.Data.TempSupport .ID}}{{.}}{{else}}—{{end}}</div>
       </div>
       <div>
+        <label>Upstream model</label>
+        <form class="row" method="post" action="/admin/models/{{.ID}}/upstream">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <div><input name="upstream_id" type="text" size="32" value="{{.UpstreamID}}" required></div>
+          <button class="secondary" type="submit">Set</button>
+          <div class="wide"><p class="muted hint">Keeps the alias, user grants and usage history; new requests go to this upstream model.</p></div>
+        </form>
+      </div>
+      <div>
         <label>Upstream providers</label>
         {{if eq $.Data.Provider.Kind "openrouter"}}
         <form class="row" method="post" action="/admin/models/{{.ID}}/allowlist">

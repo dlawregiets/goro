@@ -151,6 +151,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("POST /admin/providers/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleProvider)))
 	mux.Handle("GET /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.providerModelsPage)))
 	mux.Handle("POST /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.createModel)))
+	mux.Handle("POST /admin/models/{id}/upstream", a.requireAdmin(http.HandlerFunc(a.setModelUpstream)))
 	mux.Handle("POST /admin/models/{id}/allowlist", a.requireAdmin(http.HandlerFunc(a.setModelAllowlist)))
 	mux.Handle("POST /admin/models/{id}/headers", a.requireAdmin(http.HandlerFunc(a.setModelExtraHeaders)))
 	mux.Handle("POST /admin/models/{id}/reasoning", a.requireAdmin(http.HandlerFunc(a.setModelReasoning)))

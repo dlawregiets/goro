@@ -470,8 +470,8 @@ func TestUsageForProvider(t *testing.T) {
 	now := time.Now().UTC()
 	cost := 0.5
 	rows := []Request{
-		{TS: now, UserID: u.ID, ModelID: mine.ID, Alias: mine.Alias, TokensIn: 10, TokensOut: 1, Cost: &cost, Status: 200},
-		{TS: now, UserID: u.ID, ModelID: theirs.ID, Alias: theirs.Alias, TokensIn: 100, TokensOut: 50, Status: 200},
+		{TS: now, UserID: u.ID, ModelID: mine.ID, ProviderID: first.ID, Alias: mine.Alias, TokensIn: 10, TokensOut: 1, Cost: &cost, Status: 200},
+		{TS: now, UserID: u.ID, ModelID: theirs.ID, ProviderID: second.ID, Alias: theirs.Alias, TokensIn: 100, TokensOut: 50, Status: 200},
 	}
 	for _, r := range rows {
 		if err := db.InsertRequest(r); err != nil {
@@ -502,5 +502,25 @@ func TestUsageForProvider(t *testing.T) {
 	}
 	if len(none) != 0 {
 		t.Fatalf("unknown provider rows = %+v, want none", none)
+	}
+
+	// Deleting the model row must not hide its traffic from the provider's
+	// graphs: the snapshot on the request carries the provider.
+	if err := db.DeleteModel(mine.ID); err != nil {
+		t.Fatalf("DeleteModel: %v", err)
+	}
+	byModel, err = db.ModelUsageForProvider(first.ID, 14)
+	if err != nil {
+		t.Fatalf("ModelUsageForProvider after delete: %v", err)
+	}
+	if len(byModel) != 1 || byModel[0].Alias != mine.Alias || byModel[0].TokensIn != 10 {
+		t.Fatalf("byModel after delete = %+v, want the deleted model's traffic kept", byModel)
+	}
+	days, err = db.DailyUsageForProvider(first.ID, 3)
+	if err != nil {
+		t.Fatalf("DailyUsageForProvider after delete: %v", err)
+	}
+	if today := days[len(days)-1]; today.Requests != 1 || today.TokensIn != 10 {
+		t.Fatalf("today after delete = %+v, want the deleted model's traffic kept", today)
 	}
 }

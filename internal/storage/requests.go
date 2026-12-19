@@ -14,6 +14,7 @@ type Request struct {
 	UserID           int64
 	APIKeyID         int64
 	ModelID          int64
+	ProviderID       int64
 	Alias            string
 	UpstreamModel    string
 	TokensIn         int
@@ -29,10 +30,10 @@ type Request struct {
 // InsertRequest appends an audit row.
 func (db *DB) InsertRequest(r Request) error {
 	_, err := db.sql.Exec(
-		`INSERT INTO requests (ts, user_id, api_key_id, model_id, alias, upstream_model,
+		`INSERT INTO requests (ts, user_id, api_key_id, model_id, provider_id, alias, upstream_model,
 			tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, cost, latency_ms, status, error)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		formatTime(r.TS), r.UserID, r.APIKeyID, r.ModelID, r.Alias, r.UpstreamModel,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		formatTime(r.TS), r.UserID, r.APIKeyID, r.ModelID, r.ProviderID, r.Alias, r.UpstreamModel,
 		r.TokensIn, r.TokensOut, r.TokensCacheRead, r.TokensCacheWrite, r.Cost, r.LatencyMS, r.Status, r.Error)
 	return err
 }
@@ -144,18 +145,14 @@ func (db *DB) modelUsage(userID, providerID int64, days int) ([]ModelUsage, erro
 
 	query := `SELECT requests.alias, COUNT(*), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0),
 		COALESCE(SUM(tokens_cache_read), 0), COALESCE(SUM(tokens_cache_write), 0)
-		FROM requests`
-	if providerID != 0 {
-		query += ` JOIN models ON models.id = requests.model_id`
-	}
-	query += ` WHERE ts >= ?`
+		FROM requests WHERE ts >= ?`
 	args := []any{formatTime(start)}
 	if userID != 0 {
 		query += ` AND user_id = ?`
 		args = append(args, userID)
 	}
 	if providerID != 0 {
-		query += ` AND models.provider_id = ?`
+		query += ` AND requests.provider_id = ?`
 		args = append(args, providerID)
 	}
 	query += ` GROUP BY requests.alias ORDER BY SUM(tokens_in + tokens_out) DESC, requests.alias`
@@ -223,18 +220,14 @@ func (db *DB) usageBuckets(userID, providerID int64, start time.Time, count int,
 	query := `SELECT ` + bucketExpr + ` AS bucket, COUNT(*), COALESCE(SUM(tokens_in), 0),
 		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0),
 		COALESCE(SUM(tokens_cache_write), 0), COALESCE(SUM(cost), 0)
-		FROM requests`
-	if providerID != 0 {
-		query += ` JOIN models ON models.id = requests.model_id`
-	}
-	query += ` WHERE ts >= ?`
+		FROM requests WHERE ts >= ?`
 	args := []any{formatTime(start)}
 	if userID != 0 {
 		query += ` AND user_id = ?`
 		args = append(args, userID)
 	}
 	if providerID != 0 {
-		query += ` AND models.provider_id = ?`
+		query += ` AND requests.provider_id = ?`
 		args = append(args, providerID)
 	}
 	query += ` GROUP BY bucket`

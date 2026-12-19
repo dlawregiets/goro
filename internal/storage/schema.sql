@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS requests (
 	user_id          INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
 	api_key_id       INTEGER NOT NULL,
 	model_id         INTEGER NOT NULL,
+	-- provider_id is snapshotted so a provider's usage survives the model row
+	-- being deleted or moved, the way alias and upstream_model do.
+	provider_id      INTEGER NOT NULL DEFAULT 0,
 	alias            TEXT NOT NULL,
 	upstream_model   TEXT NOT NULL,
 	tokens_in        INTEGER NOT NULL DEFAULT 0,

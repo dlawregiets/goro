@@ -312,6 +312,36 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/providers", "provider-updated"), http.StatusSeeOther)
 }
 
+// setModelUpstream points an exposed alias at a different upstream model. The
+// alias, its grants and its usage history stay as they are; new requests go to
+// the new model.
+func (a *Admin) setModelUpstream(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	model, err := a.db.ModelByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	upstreamID := strings.TrimSpace(r.PostFormValue("upstream_id"))
+	if upstreamID == "" {
+		a.renderProviders(w, http.StatusBadRequest, r, "An upstream model ID is required.")
+		return
+	}
+	if err := a.db.SetModelUpstreamID(id, upstreamID); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the upstream model.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "upstream-saved"), http.StatusSeeOther)
+}
+
 // setModelAllowlist replaces an exposed model's upstream provider allowlist.
 func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

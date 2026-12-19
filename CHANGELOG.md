@@ -23,6 +23,9 @@ Sections marked as generated were built from commit subjects, not release prose.
   (or a dash when the snapshot does not say), and a model the snapshot calls
   unsupported hides the form unless a temperature is already stored, so it can
   still be cleared; a provider entered by hand leaves the choice to the admin.
+- An exposed model's upstream model ID can be changed from its row, keeping the
+  alias, user grants and usage history; new requests go to the new upstream
+  model.
 
 ### Changed
 
@@ -36,6 +39,11 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Fixed
 
+- Deleting a model no longer hides its traffic from its provider's usage
+  graphs: requests snapshot the provider, and the upgrade recovers the
+  provider of earlier requests. A request whose model was already deleted is
+  matched by its alias prefix, the provider slug; one whose alias does not
+  start with a provider slug stays without a provider in the graphs.
 - A gateway that publishes a cache-read price in its `/models` cost block is
   now billed at that price. Cached tokens were charged at the prompt price
   before, several times what the gateway advertised.

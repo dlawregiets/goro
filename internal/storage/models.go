@@ -141,6 +141,16 @@ func (db *DB) SetModelReasoning(id int64, reasoning bool, effort []string) error
 	return requireAffected(res)
 }
 
+// SetModelUpstreamID points an exposed alias at a different upstream model,
+// keeping the alias, its grants and its usage history.
+func (db *DB) SetModelUpstreamID(id int64, upstreamID string) error {
+	res, err := db.sql.Exec(`UPDATE models SET upstream_id = ? WHERE id = ?`, upstreamID, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
 // SetModelEnabled turns an alias on or off.
 func (db *DB) SetModelEnabled(id int64, enabled bool) error {
 	res, err := db.sql.Exec(`UPDATE models SET enabled = ? WHERE id = ?`, enabled, id)

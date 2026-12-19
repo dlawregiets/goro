@@ -431,6 +431,30 @@ func TestSavePricesKnownVsUnknown(t *testing.T) {
 	}
 }
 
+// TestSetModelUpstreamID covers pointing an alias at another upstream model
+// without touching the alias, its grants or its stored metadata.
+func TestSetModelUpstreamID(t *testing.T) {
+	db := newTestDB(t)
+	p := mustProvider(t, db)
+	m, err := db.CreateModel(p.ID, "old-model", "up/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := db.SetModelUpstreamID(m.ID, "new-model"); err != nil {
+		t.Fatalf("SetModelUpstreamID: %v", err)
+	}
+	got, err := db.ModelByAlias("up/model")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if got.ID != m.ID || got.UpstreamID != "new-model" || got.ProviderID != p.ID {
+		t.Fatalf("model after upstream change = %+v, want the same alias on new-model", got)
+	}
+	if err := db.SetModelUpstreamID(9999, "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetModelUpstreamID missing: err = %v, want ErrNotFound", err)
+	}
+}
+
 // TestModelExtraHeaders covers the per-model static header round-trip: a set
 // replaces the previous headers, every read path returns them, and an empty set
 // clears them.
