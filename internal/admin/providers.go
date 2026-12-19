@@ -792,11 +792,13 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 						data.Manual[m.ID] = true
 						continue
 					}
-					support := "not supported"
-					if dev.Models[i].Temperature {
-						support = "supported"
+					if dev.Models[i].Temperature != nil {
+						support := "not supported"
+						if *dev.Models[i].Temperature {
+							support = "supported"
+						}
+						data.TempSupport[m.ID] = support
 					}
-					data.TempSupport[m.ID] = support
 				}
 			} else {
 				data.Notice = notLinkedMsg

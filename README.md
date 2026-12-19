@@ -156,13 +156,20 @@ that model needs. Set them when you expose the model or later from its row on th
 provider's page. Model headers go on top of the provider's, so a shared name
 takes the model's value.
 
+An exposed model can also carry a default sampling temperature. Goro adds it to
+an upstream request only when the client sends no `temperature` of its own, so a
+client that sets one keeps control. On a model linked to models.dev the row
+shows whether the model supports a temperature, and the form is hidden when the
+snapshot says it does not, unless a value is already stored so you can clear it.
+A provider entered by hand leaves the choice to you.
+
 Sign in as `admin` with that starter password. Goro locks everything except the
 account page until you choose your own password, then lets you through.
 
 Add a provider from the [models.dev](https://models.dev) picker: choosing an
 entry fills in its name, slug, base URL and kind, leaving only the API key. The
-models you can then expose, with their pricing and reasoning support, come from
-that same snapshot, which Goro caches for 12 hours. A model the snapshot does not
+models you can then expose, with their pricing, reasoning and temperature
+support, come from that same snapshot, which Goro caches for 12 hours. A model the snapshot does not
 list can still be exposed by typing its upstream ID; it starts with no prices or
 limits and picks them up once the snapshot lists it. On that form you can set
 its reasoning levels, and change them later from the model's row: a model the

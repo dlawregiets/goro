@@ -445,6 +445,59 @@ func TestMigrateBackfillsSessionHeader(t *testing.T) {
 	}
 }
 
+// TestMigrateAddsModelTemperature covers a v12 database, whose models predate
+// the temperature column: the legacy model scans with no default, and setting
+// one works on the migrated table.
+func TestMigrateAddsModelTemperature(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v12.db")
+
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open old db: %v", err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE models (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			provider_id INTEGER NOT NULL,
+			upstream_id TEXT NOT NULL,
+			alias       TEXT NOT NULL UNIQUE,
+			enabled     INTEGER NOT NULL DEFAULT 1,
+			allowlist   TEXT
+		);
+		INSERT INTO models (provider_id, upstream_id, alias) VALUES (1, 'm', 'up/model');
+		PRAGMA user_version = 12;`); err != nil {
+		t.Fatalf("seed old schema: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	models, err := db.ListModels(false)
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 1 || models[0].Temperature != nil {
+		t.Fatalf("migrated models = %+v, want the old row with no temperature", models)
+	}
+	temp := 0.6
+	if err := db.SetModelTemperature(models[0].ID, &temp); err != nil {
+		t.Fatalf("SetModelTemperature on migrated row: %v", err)
+	}
+	got, err := db.ModelByID(models[0].ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if got.Temperature == nil || *got.Temperature != 0.6 {
+		t.Fatalf("migrated model temperature = %v, want 0.6", got.Temperature)
+	}
+}
+
 // TestOpenSetsPrivateFileMode covers the local disclosure surface: the database
 // holds password hashes, sealed provider keys and session digests, so its file
 // permissions must not depend on the ambient umask.

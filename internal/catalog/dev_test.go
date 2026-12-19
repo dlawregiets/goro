@@ -114,7 +114,7 @@ func TestDevSourceFiltersAndDecodes(t *testing.T) {
 	if !chat.Reasoning {
 		t.Fatal("deepseek-chat reasoning = false")
 	}
-	if !chat.Temperature {
+	if chat.Temperature == nil || !*chat.Temperature {
 		t.Fatal("deepseek-chat temperature = false, want true")
 	}
 	if !slices.Equal(chat.Effort, []string{"low", "medium", "high"}) {
@@ -125,13 +125,16 @@ func TestDevSourceFiltersAndDecodes(t *testing.T) {
 	if !free.Prices.Known || !free.Prices.CacheReadKnown || free.Prices.CacheRead != 0 || free.Prices.CacheWriteKnown {
 		t.Fatalf("free/model prices = %+v, want known free with known zero cache read and unknown cache write", free.Prices)
 	}
+	if free.Temperature != nil {
+		t.Fatal("free/model omits temperature, want unknown")
+	}
 
 	glm := devModelByID(t, openrouter.Models, "z-ai/glm-4.6")
 	if !glm.Reasoning || len(glm.Effort) != 0 {
 		t.Fatalf("glm-4.6 reasoning = %v, effort = %v", glm.Reasoning, glm.Effort)
 	}
-	if glm.Temperature {
-		t.Fatal("glm-4.6 temperature = true, want false")
+	if glm.Temperature == nil || *glm.Temperature {
+		t.Fatal("glm-4.6 temperature = false, want explicit false")
 	}
 	if glm.Prices.CacheReadKnown || glm.Prices.CacheWriteKnown {
 		t.Fatalf("glm-4.6 cache prices = %+v, want unknown", glm.Prices)

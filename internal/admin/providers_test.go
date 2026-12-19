@@ -1775,6 +1775,9 @@ func TestModelTemperature(t *testing.T) {
 			t.Fatalf("models page lacks %q: %s", want, page)
 		}
 	}
+	if strings.Contains(page, "not supported") {
+		t.Fatalf("manual provider page claims a temperature is unsupported: %s", page)
+	}
 
 	// An out-of-range or non-numeric value is refused and leaves the stored
 	// temperature alone.
@@ -1834,6 +1837,29 @@ func TestModelTemperature(t *testing.T) {
 	}
 	if strings.Contains(page, `action="/admin/models/`+itoa(no.ID)+`/temperature"`) {
 		t.Fatalf("unsupported catalog model offers the temperature form: %s", page)
+	}
+
+	// A stored temperature on a model the snapshot calls unsupported stays
+	// editable so the admin can clear it; with no stored value the form stays
+	// hidden.
+	resp = f.post(t, "/admin/models/"+itoa(no.ID)+"/temperature", url.Values{
+		"csrf_token": {token}, "temperature": {"0.4"},
+	}, session)
+	resp.Body.Close()
+	page = f.body(t, f.get(t, linkedExpose, session))
+	if !strings.Contains(page, `action="/admin/models/`+itoa(no.ID)+`/temperature"`) {
+		t.Fatalf("unsupported model with a stored temperature hides the form: %s", page)
+	}
+	resp = f.post(t, "/admin/models/"+itoa(no.ID)+"/temperature", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if got, _ := f.db.ModelByID(no.ID); got.Temperature != nil {
+		t.Fatalf("temperature on unsupported model after clear = %v, want nil", *got.Temperature)
+	}
+	page = f.body(t, f.get(t, linkedExpose, session))
+	if strings.Contains(page, `action="/admin/models/`+itoa(no.ID)+`/temperature"`) {
+		t.Fatalf("unsupported model with no temperature still offers the form: %s", page)
 	}
 }
 
