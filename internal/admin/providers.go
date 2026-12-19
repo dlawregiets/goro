@@ -351,29 +351,28 @@ func (a *Admin) setModelUpstream(w http.ResponseWriter, r *http.Request) {
 // upstream's prices, limits and reasoning in the same transaction. A catalog
 // provider takes every figure from the snapshot and clears them for an ID it
 // does not list. A manual provider keeps the admin's reasoning and any
-// non-zero limits, following refreshManualPrices' rule, and skips metadata
-// entirely until its /models list has loaded.
+// non-zero limits, following refreshManualPrices' rule, and clears the old
+// prices even when its /models list has not loaded yet, so the new upstream
+// never bills at the old model's prices.
 func (a *Admin) applyUpstreamMetadata(model storage.Model, provider storage.Provider, upstreamID string) error {
 	contextLength, maxOutputTokens := model.ContextLength, model.MaxOutputTokens
 	reasoning, effort := model.Reasoning, model.ReasoningEffort
 	var prices storage.Prices
 
 	if provider.DevID == "" {
-		upstream, _, ok := a.manual.get(provider.ID)
-		if !ok {
-			return a.db.SetModelUpstream(model.ID, upstreamID, nil, contextLength, maxOutputTokens, reasoning, effort)
-		}
-		if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
-			u := upstream[i]
-			prices = u.Prices
-			if contextLength == 0 {
-				contextLength = u.ContextLength
-			}
-			if maxOutputTokens == 0 {
-				maxOutputTokens = u.MaxOutputTokens
+		if upstream, _, ok := a.manual.get(provider.ID); ok {
+			if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+				u := upstream[i]
+				prices = u.Prices
+				if contextLength == 0 {
+					contextLength = u.ContextLength
+				}
+				if maxOutputTokens == 0 {
+					maxOutputTokens = u.MaxOutputTokens
+				}
 			}
 		}
-		return a.db.SetModelUpstream(model.ID, upstreamID, &prices, contextLength, maxOutputTokens, reasoning, effort)
+		return a.db.SetModelUpstream(model.ID, upstreamID, prices, contextLength, maxOutputTokens, reasoning, effort)
 	}
 
 	contextLength, maxOutputTokens = 0, 0
@@ -386,7 +385,7 @@ func (a *Admin) applyUpstreamMetadata(model storage.Model, provider storage.Prov
 			reasoning, effort = u.Reasoning, u.Effort
 		}
 	}
-	return a.db.SetModelUpstream(model.ID, upstreamID, &prices, contextLength, maxOutputTokens, reasoning, effort)
+	return a.db.SetModelUpstream(model.ID, upstreamID, prices, contextLength, maxOutputTokens, reasoning, effort)
 }
 
 // setModelAllowlist replaces an exposed model's upstream provider allowlist.

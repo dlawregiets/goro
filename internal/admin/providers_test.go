@@ -2008,8 +2008,19 @@ func TestChangeModelUpstreamBeforeManualList(t *testing.T) {
 		t.Fatalf("model before manual list = %+v, want metadata kept until the list loads", got)
 	}
 	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
-	if err != nil || !prices.Known || prices.Prompt != 5e-6 {
-		t.Fatalf("prices before manual list = %+v, %v; want the stored snapshot kept", prices, err)
+	if err != nil || prices.Known {
+		t.Fatalf("prices before manual list = %+v, %v; want unknown, not the old model's", prices, err)
+	}
+
+	// Once the list loads, an ID it does not list leaves the prices unknown:
+	// refreshManualPrices skips it and the old snapshot never comes back.
+	expose := "/admin/providers/" + itoa(p.ID) + "/models"
+	f.body(t, f.get(t, expose, session))
+	f.waitForManualList(t, p.ID)
+	f.body(t, f.get(t, expose, session))
+	prices, err = f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || prices.Known {
+		t.Fatalf("prices after manual list = %+v, %v; want still unknown", prices, err)
 	}
 }
 

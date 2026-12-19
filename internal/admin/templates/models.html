@@ -23,7 +23,7 @@
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <div><input name="upstream_id" type="text" size="32" value="{{.UpstreamID}}" required></div>
           <button class="secondary" type="submit">Set</button>
-          <div class="wide"><p class="muted hint">Keeps the alias, user grants and usage history. Prices, limits and reasoning are replaced from the new model's catalog or model-list entry and cleared when it is unknown; a provider entered by hand keeps your reasoning and limits.</p></div>
+          <div class="wide"><p class="muted hint">Keeps the alias, user grants and usage history. Prices come from the new model's catalog or model-list entry and are cleared when it is unknown; limits and reasoning follow the same rule on a models.dev provider, while a provider entered by hand keeps its stored limits and reasoning.</p></div>
         </form>
       </div>
       <div>

@@ -143,9 +143,8 @@ func (db *DB) SetModelReasoning(id int64, reasoning bool, effort []string) error
 
 // SetModelUpstream points an exposed alias at a different upstream model and
 // records that upstream's metadata in the same transaction, keeping the alias,
-// its grants and its usage history. A nil prices leaves the price snapshot
-// alone, for a manual provider whose model list has not loaded yet.
-func (db *DB) SetModelUpstream(id int64, upstreamID string, prices *Prices, contextLength, maxOutputTokens int, reasoning bool, effort []string) error {
+// its grants and its usage history.
+func (db *DB) SetModelUpstream(id int64, upstreamID string, prices Prices, contextLength, maxOutputTokens int, reasoning bool, effort []string) error {
 	encoded, err := encodeStrings(effort)
 	if err != nil {
 		return err
@@ -160,10 +159,7 @@ func (db *DB) SetModelUpstream(id int64, upstreamID string, prices *Prices, cont
 		if err := requireAffected(res); err != nil {
 			return err
 		}
-		if prices == nil {
-			return nil
-		}
-		return savePricesTx(tx, id, *prices)
+		return savePricesTx(tx, id, prices)
 	})
 }
 

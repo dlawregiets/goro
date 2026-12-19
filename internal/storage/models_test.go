@@ -464,7 +464,7 @@ func TestSetModelUpstream(t *testing.T) {
 		t.Fatalf("CreateModel: %v", err)
 	}
 	prices := Prices{Prompt: 1e-6, Known: true}
-	if err := db.SetModelUpstream(m.ID, "new-model", &prices, 64000, 4096, true, []string{"low"}); err != nil {
+	if err := db.SetModelUpstream(m.ID, "new-model", prices, 64000, 4096, true, []string{"low"}); err != nil {
 		t.Fatalf("SetModelUpstream: %v", err)
 	}
 	got, err := db.ModelByAlias("up/model")
@@ -483,16 +483,16 @@ func TestSetModelUpstream(t *testing.T) {
 		t.Fatalf("prices after upstream change = %+v, %v; want known 1e-6", at, err)
 	}
 
-	// A nil prices keeps the snapshot in place.
-	if err := db.SetModelUpstream(m.ID, "third-model", nil, 0, 0, false, nil); err != nil {
-		t.Fatalf("SetModelUpstream nil prices: %v", err)
+	// Unknown prices record a marker, so the old snapshot stops applying.
+	if err := db.SetModelUpstream(m.ID, "third-model", Prices{}, 0, 0, false, nil); err != nil {
+		t.Fatalf("SetModelUpstream unknown prices: %v", err)
 	}
 	at, err = db.PricesAt(m.ID, time.Now().UTC())
-	if err != nil || !at.Known || at.Prompt != 1e-6 {
-		t.Fatalf("prices after nil update = %+v, %v; want the old snapshot kept", at, err)
+	if err != nil || at.Known {
+		t.Fatalf("prices after unknown update = %+v, %v; want unknown", at, err)
 	}
 
-	if err := db.SetModelUpstream(9999, "x", &prices, 0, 0, false, nil); !errors.Is(err, ErrNotFound) {
+	if err := db.SetModelUpstream(9999, "x", prices, 0, 0, false, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("SetModelUpstream missing: err = %v, want ErrNotFound", err)
 	}
 }
