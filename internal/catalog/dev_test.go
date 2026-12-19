@@ -17,7 +17,7 @@ const devFixture = `{
   "openrouter": {"id":"openrouter","name":"OpenRouter","api":"https://openrouter.ai/api/v1",
     "npm":"@openrouter/ai-sdk-provider",
     "models":{
-      "z-ai/glm-4.6":{"id":"z-ai/glm-4.6","reasoning":true,
+      "z-ai/glm-4.6":{"id":"z-ai/glm-4.6","reasoning":true,"temperature":false,
         "reasoning_options":[{"type":"toggle"}],
         "limit":{"context":200000,"output":131072},
         "cost":{"input":0.6,"output":2.2}},
@@ -27,7 +27,7 @@ const devFixture = `{
   "deepseek": {"id":"deepseek","name":"DeepSeek","api":"https://api.deepseek.com",
     "npm":"@ai-sdk/openai-compatible",
     "models":{
-      "deepseek-chat":{"id":"deepseek-chat","reasoning":true,
+      "deepseek-chat":{"id":"deepseek-chat","reasoning":true,"temperature":true,
         "reasoning_options":[{"type":"effort","values":["low","medium","high"]}],
         "limit":{"context":128000,"output":8192},
         "cost":{"input":0.28,"output":0.42,"cache_read":0.028,"cache_write":0.35}},
@@ -114,6 +114,9 @@ func TestDevSourceFiltersAndDecodes(t *testing.T) {
 	if !chat.Reasoning {
 		t.Fatal("deepseek-chat reasoning = false")
 	}
+	if !chat.Temperature {
+		t.Fatal("deepseek-chat temperature = false, want true")
+	}
 	if !slices.Equal(chat.Effort, []string{"low", "medium", "high"}) {
 		t.Fatalf("deepseek-chat effort = %v", chat.Effort)
 	}
@@ -126,6 +129,9 @@ func TestDevSourceFiltersAndDecodes(t *testing.T) {
 	glm := devModelByID(t, openrouter.Models, "z-ai/glm-4.6")
 	if !glm.Reasoning || len(glm.Effort) != 0 {
 		t.Fatalf("glm-4.6 reasoning = %v, effort = %v", glm.Reasoning, glm.Effort)
+	}
+	if glm.Temperature {
+		t.Fatal("glm-4.6 temperature = true, want false")
 	}
 	if glm.Prices.CacheReadKnown || glm.Prices.CacheWriteKnown {
 		t.Fatalf("glm-4.6 cache prices = %+v, want unknown", glm.Prices)

@@ -49,6 +49,10 @@ type modelsData struct {
 	// overwrites their reasoning or token limits: unlinked providers, and
 	// IDs the snapshot lacks. Only those offer reasoning and limits forms.
 	Manual map[int64]bool
+	// TempSupport is the models.dev temperature support of each exposed model,
+	// by model id: "supported", "not supported", or absent for a model the
+	// snapshot cannot describe, where the admin decides.
+	TempSupport map[int64]string
 	// Notice explains a normal empty catalog (unlinked provider, cold
 	// snapshot, or a manual provider's /models list that is still loading).
 	// It is not an error and renders without the error style.
@@ -730,7 +734,7 @@ func (a *Admin) providerModelsPage(w http.ResponseWriter, r *http.Request) {
 // renderModels renders the catalog page for one provider.
 func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request, provider storage.Provider, errMsg, endpointFor string) {
 	user, _ := userFrom(r)
-	data := modelsData{Provider: provider, Err: errMsg, EndpointFor: endpointFor, Manual: map[int64]bool{}}
+	data := modelsData{Provider: provider, Err: errMsg, EndpointFor: endpointFor, Manual: map[int64]bool{}, TempSupport: map[int64]string{}}
 
 	if models, err := a.db.ListModels(false); err == nil {
 		for _, m := range models {
@@ -783,9 +787,16 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 				data.Upstream = dev.Models
 				a.refreshCatalog(data.Models, dev.Models)
 				for _, m := range data.Models {
-					if slices.IndexFunc(dev.Models, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID }) < 0 {
+					i := slices.IndexFunc(dev.Models, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID })
+					if i < 0 {
 						data.Manual[m.ID] = true
+						continue
 					}
+					support := "not supported"
+					if dev.Models[i].Temperature {
+						support = "supported"
+					}
+					data.TempSupport[m.ID] = support
 				}
 			} else {
 				data.Notice = notLinkedMsg

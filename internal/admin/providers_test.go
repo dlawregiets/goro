@@ -30,11 +30,11 @@ const devSnapshot = `{
   "openrouter": {"id":"openrouter","name":"OpenRouter","api":"https://openrouter.ai/api/v1",
     "npm":"@openrouter/ai-sdk-provider",
     "models":{
-      "z-ai/glm-4.6":{"id":"z-ai/glm-4.6","reasoning":true,
+      "z-ai/glm-4.6":{"id":"z-ai/glm-4.6","reasoning":true,"temperature":true,
         "reasoning_options":[{"type":"effort","values":["low","medium","high"]}],
         "limit":{"context":200000,"output":131072},
         "cost":{"input":0.6,"output":2.2}},
-      "z-ai/glm-4.5":{"id":"z-ai/glm-4.5","reasoning":true,
+      "z-ai/glm-4.5":{"id":"z-ai/glm-4.5","reasoning":true,"temperature":false,
         "reasoning_options":[{"type":"toggle"}],
         "limit":{"context":100000,"output":65536},
         "cost":{"input":0.3,"output":1.1}}
@@ -322,6 +322,8 @@ func TestModelsPageShowsCatalogAndEndpoints(t *testing.T) {
 		"200000", "131072", // context and output cap
 		"reasoning (low, medium, high)",
 		"<span>Reasoning</span>reasoning</div>", // a toggle-only model still says it reasons
+		"<span>Temperature</span>supported</div>",
+		"<span>Temperature</span>not supported</div>",
 		`value="openrouter/glm-4.6"`,
 	} {
 		if !strings.Contains(page, want) {
@@ -1767,6 +1769,7 @@ func TestModelTemperature(t *testing.T) {
 	for _, want := range []string{
 		`action="/admin/models/` + itoa(m.ID) + `/temperature"`,
 		`name="temperature" type="number" min="0" max="2" step="0.05" size="8" placeholder="client's choice" value="0.7"`,
+		`<span>Temperature</span>—</div>`, // not from models.dev: the admin decides
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("models page lacks %q: %s", want, page)
@@ -1795,6 +1798,42 @@ func TestModelTemperature(t *testing.T) {
 	resp.Body.Close()
 	if got, _ := f.db.ModelByID(m.ID); got.Temperature != nil {
 		t.Fatalf("temperature after clear = %v, want nil", *got.Temperature)
+	}
+
+	// On a models.dev provider the snapshot says whether the model supports a
+	// temperature: the supported model offers the form, the unsupported one
+	// does not.
+	resp = f.post(t, "/admin/providers", url.Values{
+		"csrf_token": {token}, "dev_id": {"openrouter"}, "api_key": {"sk"},
+	}, session)
+	resp.Body.Close()
+	providers, _ := f.db.ListProviders()
+	linked := providers[len(providers)-1]
+	linkedExpose := "/admin/providers/" + itoa(linked.ID) + "/models"
+	for _, form := range []url.Values{
+		{"csrf_token": {token}, "upstream_id": {"z-ai/glm-4.6"}, "alias": {"or/yes"}},
+		{"csrf_token": {token}, "upstream_id": {"z-ai/glm-4.5"}, "alias": {"or/no"}},
+	} {
+		resp = f.post(t, linkedExpose, form, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("linked expose %v: status = %d, want 303", form["alias"], resp.StatusCode)
+		}
+	}
+	yes, err := f.db.ModelByAlias("or/yes")
+	if err != nil {
+		t.Fatalf("ModelByAlias or/yes: %v", err)
+	}
+	no, err := f.db.ModelByAlias("or/no")
+	if err != nil {
+		t.Fatalf("ModelByAlias or/no: %v", err)
+	}
+	page = f.body(t, f.get(t, linkedExpose, session))
+	if !strings.Contains(page, `action="/admin/models/`+itoa(yes.ID)+`/temperature"`) {
+		t.Fatalf("supported catalog model lacks the temperature form: %s", page)
+	}
+	if strings.Contains(page, `action="/admin/models/`+itoa(no.ID)+`/temperature"`) {
+		t.Fatalf("unsupported catalog model offers the temperature form: %s", page)
 	}
 }
 

@@ -40,6 +40,8 @@ type DevModel struct {
 	MaxOutputTokens int
 	Reasoning       bool
 	Effort          []string
+	// Temperature reports whether the model accepts a sampling temperature.
+	Temperature bool
 }
 
 // DevProvider is one provider in the models.dev snapshot.
@@ -98,6 +100,7 @@ func (c *devCost) prices() storage.Prices {
 type devModel struct {
 	ID               string `json:"id"`
 	Reasoning        bool   `json:"reasoning"`
+	Temperature      bool   `json:"temperature"`
 	ReasoningOptions []struct {
 		Type   string   `json:"type"`
 		Values []string `json:"values"`
@@ -125,6 +128,7 @@ func (m devModel) model() DevModel {
 		MaxOutputTokens: m.Limit.Output,
 		Reasoning:       m.Reasoning,
 		Effort:          effort,
+		Temperature:     m.Temperature,
 	}
 }
 
