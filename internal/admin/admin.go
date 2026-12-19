@@ -155,6 +155,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("POST /admin/models/{id}/headers", a.requireAdmin(http.HandlerFunc(a.setModelExtraHeaders)))
 	mux.Handle("POST /admin/models/{id}/reasoning", a.requireAdmin(http.HandlerFunc(a.setModelReasoning)))
 	mux.Handle("POST /admin/models/{id}/limits", a.requireAdmin(http.HandlerFunc(a.setModelLimits)))
+	mux.Handle("POST /admin/models/{id}/temperature", a.requireAdmin(http.HandlerFunc(a.setModelTemperature)))
 	mux.Handle("POST /admin/models/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleModel)))
 	mux.Handle("POST /admin/models/{id}/delete", a.requireAdmin(http.HandlerFunc(a.deleteModel)))
 	return mux

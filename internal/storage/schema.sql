@@ -43,7 +43,10 @@ CREATE TABLE IF NOT EXISTS models (
 	reasoning_effort TEXT,
 	-- extra_headers is a JSON object of static headers sent on every upstream
 	-- request for this model; NULL when it sets none.
-	extra_headers      TEXT
+	extra_headers      TEXT,
+	-- temperature is the default sampling temperature Goro sends when the
+	-- client sends none; NULL when unset.
+	temperature        REAL
 );
 
 CREATE TABLE IF NOT EXISTS price_snapshots (

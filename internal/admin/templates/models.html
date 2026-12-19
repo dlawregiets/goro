@@ -51,6 +51,16 @@
       </div>
       {{end}}
       <div>
+        <label>Temperature</label>
+        <form class="row" method="post" action="/admin/models/{{.ID}}/temperature">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <div><label>Default</label>
+            <input name="temperature" type="number" min="0" max="2" step="0.05" size="8" placeholder="client's choice" value="{{with .Temperature}}{{.}}{{end}}"></div>
+          <button class="secondary" type="submit">Set</button>
+          <div class="wide"><p class="muted hint">Sent only when a request has no temperature of its own; blank clears it. Models with fixed sampling, such as many reasoning models, reject it.</p></div>
+        </form>
+      </div>
+      <div>
         <label>Extra headers</label>
         <form method="post" action="/admin/models/{{.ID}}/headers">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">

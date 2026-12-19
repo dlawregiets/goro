@@ -821,6 +821,41 @@ func TestRewriteBodyPreservesNumbers(t *testing.T) {
 	}
 }
 
+// TestRewriteBodyModelTemperature covers the per-model default temperature: it
+// is added when the client sends none, a client's own value wins, and a model
+// without one leaves the body alone.
+func TestRewriteBodyModelTemperature(t *testing.T) {
+	temp := 0.3
+	cases := []struct {
+		name  string
+		body  string
+		model storage.Model
+		want  string
+		notIn string
+	}{
+		{"absent gets the model's value", `{"model":"alias"}`, storage.Model{UpstreamID: "m", Temperature: &temp},
+			`"temperature":0.3`, ""},
+		{"client value wins", `{"model":"alias","temperature":0.9}`, storage.Model{UpstreamID: "m", Temperature: &temp},
+			`"temperature":0.9`, `"temperature":0.3`},
+		{"unset model adds none", `{"model":"alias"}`, storage.Model{UpstreamID: "m"},
+			`"model":"m"`, `"temperature"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, _, err := (&Proxy{}).rewriteBody([]byte(tc.body), tc.model, storage.Provider{Kind: "openai"}, false)
+			if err != nil {
+				t.Fatalf("rewriteBody: %v", err)
+			}
+			if !strings.Contains(string(out), tc.want) {
+				t.Fatalf("rewritten body lacks %s: %s", tc.want, out)
+			}
+			if tc.notIn != "" && strings.Contains(string(out), tc.notIn) {
+				t.Fatalf("rewritten body must not contain %s: %s", tc.notIn, out)
+			}
+		})
+	}
+}
+
 // TestReadCapped refuses an oversized body instead of silently truncating it: a
 // cut-off JSON body would reach the client as a 200 with broken JSON.
 func TestReadCapped(t *testing.T) {

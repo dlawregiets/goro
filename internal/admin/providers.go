@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -421,6 +422,49 @@ func (a *Admin) setModelLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "limits-saved"), http.StatusSeeOther)
+}
+
+// setModelTemperature replaces a model's default sampling temperature.
+func (a *Admin) setModelTemperature(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	model, err := a.db.ModelByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	temperature, msg := parseModelTemperature(r.PostFormValue("temperature"))
+	if msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+	if err := a.db.SetModelTemperature(id, temperature); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the temperature.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "temperature-saved"), http.StatusSeeOther)
+}
+
+// parseModelTemperature reads the model's default sampling temperature. Blank
+// clears it; a number must be within the range OpenAI-compatible providers
+// accept.
+func parseModelTemperature(value string) (*float64, string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, ""
+	}
+	temperature, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(temperature) || math.IsInf(temperature, 0) || temperature < 0 || temperature > 2 {
+		return nil, "Temperature must be a number from 0 to 2, or blank for no default."
+	}
+	return &temperature, ""
 }
 
 // parseModelLimits reads the context and output-cap fields shared by the

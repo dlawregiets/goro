@@ -1735,6 +1735,69 @@ func TestManualModelReasoning(t *testing.T) {
 	}
 }
 
+// TestModelTemperature covers setting, showing, clearing and refusing the
+// per-model default sampling temperature on the models page.
+func TestModelTemperature(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Gateway", Slug: "gateway",
+		BaseURL: upstream.URL, Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "gw-model", "gateway/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	expose := "/admin/providers/" + itoa(p.ID) + "/models"
+
+	resp := f.post(t, "/admin/models/"+itoa(m.ID)+"/temperature", url.Values{
+		"csrf_token": {token}, "temperature": {"0.7"},
+	}, session)
+	resp.Body.Close()
+	if got, want := resp.Header.Get("Location"), expose+"?ok=temperature-saved"; got != want {
+		t.Fatalf("temperature redirect = %q, want %q", got, want)
+	}
+	if got, _ := f.db.ModelByID(m.ID); got.Temperature == nil || *got.Temperature != 0.7 {
+		t.Fatalf("temperature = %v, want 0.7", got.Temperature)
+	}
+	page := f.body(t, f.get(t, expose, session))
+	for _, want := range []string{
+		`action="/admin/models/` + itoa(m.ID) + `/temperature"`,
+		`name="temperature" type="number" min="0" max="2" step="0.05" size="8" placeholder="client's choice" value="0.7"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("models page lacks %q: %s", want, page)
+		}
+	}
+
+	// An out-of-range or non-numeric value is refused and leaves the stored
+	// temperature alone.
+	for _, bad := range []string{"-0.1", "2.5", "NaN", "hot"} {
+		resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/temperature", url.Values{
+			"csrf_token": {token}, "temperature": {bad},
+		}, session)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid temperature %q status = %d, want 400", bad, resp.StatusCode)
+		}
+		if got, _ := f.db.ModelByID(m.ID); got.Temperature == nil || *got.Temperature != 0.7 {
+			t.Fatalf("rejected temperature %q changed stored value to %v", bad, got.Temperature)
+		}
+	}
+
+	// Blank clears it.
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/temperature", url.Values{
+		"csrf_token": {token},
+	}, session)
+	resp.Body.Close()
+	if got, _ := f.db.ModelByID(m.ID); got.Temperature != nil {
+		t.Fatalf("temperature after clear = %v, want nil", *got.Temperature)
+	}
+}
+
 // TestManualModelLimits covers setting and editing the context window and
 // output cap for manually added models: set on the typed-ID expose form,
 // edited from the exposed row, cleared again. A catalog model keeps the
