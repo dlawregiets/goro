@@ -427,6 +427,7 @@ var flashes = map[string]string{
 	"model-toggled":    "Model updated.",
 	"model-deleted":    "Model removed.",
 	"allowlist-saved":  "Provider allowlist saved.",
+	"upstream-saved":   "Upstream model saved.",
 	"headers-saved":    "Model headers saved.",
 	"reasoning-saved":  "Reasoning levels saved.",
 	"limits-saved":     "Context limits saved.",

@@ -220,14 +220,12 @@ func (db *DB) DeleteModel(id int64) error {
 }
 
 // SavePrices records a price snapshot, skipping the insert when the pricing
-// has not changed since the latest snapshot. Unknown pricing (nothing the
-// upstream published) never becomes a row: no snapshot means a blank cost.
-// The compare-and-insert runs in one transaction so two concurrent catalog
-// refreshes cannot both decide they are the latest and both write.
+// has not changed since the latest snapshot. Unknown pricing records no row on
+// a model that never had one, but does record a marker when earlier prices were
+// known, so a model moved to an unknown upstream stops being billed at its old
+// prices. The compare-and-insert runs in one transaction so two concurrent
+// catalog refreshes cannot both decide they are the latest and both write.
 func (db *DB) SavePrices(modelID int64, p Prices) error {
-	if !p.Known {
-		return nil
-	}
 	return db.withTx(func(tx *sql.Tx) error {
 		var (
 			prompt, completion, cacheRead, cacheWrite float64
@@ -237,6 +235,9 @@ func (db *DB) SavePrices(modelID int64, p Prices) error {
 			`SELECT prompt, completion, cache_read, cache_write, known, cache_read_known, cache_write_known
 			 FROM price_snapshots WHERE model_id = ? ORDER BY ts DESC LIMIT 1`, modelID).
 			Scan(&prompt, &completion, &cacheRead, &cacheWrite, &known, &cacheReadKnown, &cacheWriteKnown)
+		if errors.Is(err, sql.ErrNoRows) && !p.Known {
+			return nil
+		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

@@ -60,7 +60,7 @@ func (db *DB) ListRequestsNewer(userID int64, alias string, after time.Time, aft
 // listRequests runs one audit page: the cursor comparison and its argument
 // pair, plus the sort direction the two callers differ on.
 func (db *DB) listRequests(userID int64, alias, cursor string, cursorTS time.Time, cursorID int64, order string, limit int) ([]Request, error) {
-	query := `SELECT id, ts, user_id, api_key_id, model_id, alias, upstream_model,
+	query := `SELECT id, ts, user_id, api_key_id, model_id, provider_id, alias, upstream_model,
 		tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, cost, latency_ms, status, error
 		FROM requests`
 	conds := []string{}
@@ -95,7 +95,7 @@ func (db *DB) listRequests(userID int64, alias, cursor string, cursorTS time.Tim
 			r  Request
 			ts string
 		)
-		if err := rows.Scan(&r.ID, &ts, &r.UserID, &r.APIKeyID, &r.ModelID, &r.Alias, &r.UpstreamModel,
+		if err := rows.Scan(&r.ID, &ts, &r.UserID, &r.APIKeyID, &r.ModelID, &r.ProviderID, &r.Alias, &r.UpstreamModel,
 			&r.TokensIn, &r.TokensOut, &r.TokensCacheRead, &r.TokensCacheWrite, &r.Cost, &r.LatencyMS, &r.Status, &r.Error); err != nil {
 			return nil, err
 		}

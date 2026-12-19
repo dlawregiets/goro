@@ -429,6 +429,28 @@ func TestSavePricesKnownVsUnknown(t *testing.T) {
 	if at.CacheWrite != 1.5e-6 || !at.CacheWriteKnown {
 		t.Fatalf("updated cache-write price = %+v, want 1.5e-06 known", at)
 	}
+
+	// Unknown pricing on a model that had known prices records a marker so the
+	// old prices stop applying to new requests, and repeating it writes nothing.
+	if err := db.SavePrices(m.ID, Prices{}); err != nil {
+		t.Fatalf("SavePrices unknown after known: %v", err)
+	}
+	if err := db.SavePrices(m.ID, Prices{}); err != nil {
+		t.Fatalf("SavePrices unknown repeat: %v", err)
+	}
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM price_snapshots WHERE model_id = ?`, m.ID).Scan(&rows); err != nil {
+		t.Fatalf("count snapshots: %v", err)
+	}
+	if rows != 3 {
+		t.Fatalf("snapshot rows after unknown change = %d, want 3", rows)
+	}
+	at, err = db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt unknown: %v", err)
+	}
+	if at.Known {
+		t.Fatalf("prices after unknown change = %+v, want unknown", at)
+	}
 }
 
 // TestSetModelUpstreamID covers pointing an alias at another upstream model

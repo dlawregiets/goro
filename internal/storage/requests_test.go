@@ -29,7 +29,7 @@ func TestInsertAndList(t *testing.T) {
 	withCost := 0.25
 	want := Request{
 		TS: time.Now().UTC().Truncate(time.Millisecond), UserID: u.ID, APIKeyID: key.ID, ModelID: m.ID,
-		Alias: m.Alias, UpstreamModel: m.UpstreamID, TokensIn: 100, TokensOut: 50,
+		ProviderID: m.ProviderID, Alias: m.Alias, UpstreamModel: m.UpstreamID, TokensIn: 100, TokensOut: 50,
 		TokensCacheRead: 10, TokensCacheWrite: 7,
 		Cost: &withCost, LatencyMS: 1234, Status: 200,
 	}
@@ -52,6 +52,9 @@ func TestInsertAndList(t *testing.T) {
 	if r.ID == 0 || !r.TS.Equal(want.TS) || r.TokensIn != 100 || r.TokensOut != 50 ||
 		r.TokensCacheRead != 10 || r.TokensCacheWrite != 7 || r.LatencyMS != 1234 || r.Status != 200 {
 		t.Fatalf("round-trip mismatch: %+v", r)
+	}
+	if r.ProviderID != m.ProviderID {
+		t.Fatalf("ProviderID = %d, want %d", r.ProviderID, m.ProviderID)
 	}
 	if r.Cost == nil || *r.Cost != withCost {
 		t.Fatalf("Cost = %v, want %v", r.Cost, withCost)

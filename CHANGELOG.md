@@ -25,7 +25,9 @@ Sections marked as generated were built from commit subjects, not release prose.
   still be cleared; a provider entered by hand leaves the choice to the admin.
 - An exposed model's upstream model ID can be changed from its row, keeping the
   alias, user grants and usage history; new requests go to the new upstream
-  model.
+  model and take its prices, token limits and reasoning. An ID the catalog or
+  the provider's model list does not know clears them, so the old model's
+  prices no longer bill the new upstream.
 
 ### Changed
 
