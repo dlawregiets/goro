@@ -1969,8 +1969,9 @@ func TestChangeModelUpstream(t *testing.T) {
 }
 
 // TestChangeModelUpstreamBeforeManualList covers a manual provider whose
-// /models list has not loaded yet: changing the upstream ID keeps the stored
-// metadata and prices until the next page view refreshes them.
+// /models list has not loaded yet: re-submitting the current ID is a no-op
+// that keeps the stored prices, while a real change keeps the stored metadata
+// and clears the old prices before the page view refreshes them.
 func TestChangeModelUpstreamBeforeManualList(t *testing.T) {
 	f := newFixture(t)
 	upstream := devServer(t)
@@ -1992,7 +1993,24 @@ func TestChangeModelUpstreamBeforeManualList(t *testing.T) {
 		t.Fatalf("SetModelReasoning: %v", err)
 	}
 
+	// Re-submitting the prefilled current ID before the list loads must not
+	// touch the stored prices or metadata.
 	resp := f.post(t, "/admin/models/"+itoa(m.ID)+"/upstream", url.Values{
+		"csrf_token": {token}, "upstream_id": {"gw-model"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("unchanged upstream status = %d, want 303", resp.StatusCode)
+	}
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || !prices.Known || prices.Prompt != 5e-6 {
+		t.Fatalf("prices after resubmitting the same ID = %+v, %v; want the stored snapshot kept", prices, err)
+	}
+	if got, _ := f.db.ModelByID(m.ID); got.ContextLength != 64000 || !got.Reasoning {
+		t.Fatalf("model after resubmitting the same ID = %+v, want metadata kept", got)
+	}
+
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/upstream", url.Values{
 		"csrf_token": {token}, "upstream_id": {"gw-model-2"},
 	}, session)
 	resp.Body.Close()
@@ -2007,7 +2025,7 @@ func TestChangeModelUpstreamBeforeManualList(t *testing.T) {
 		!got.Reasoning || len(got.ReasoningEffort) != 1 {
 		t.Fatalf("model before manual list = %+v, want metadata kept until the list loads", got)
 	}
-	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	prices, err = f.db.PricesAt(m.ID, time.Now().UTC())
 	if err != nil || prices.Known {
 		t.Fatalf("prices before manual list = %+v, %v; want unknown, not the old model's", prices, err)
 	}

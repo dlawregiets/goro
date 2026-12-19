@@ -335,6 +335,12 @@ func (a *Admin) setModelUpstream(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, "An upstream model ID is required.")
 		return
 	}
+	if upstreamID == model.UpstreamID {
+		// The form is prefilled with the current ID: re-submitting it is a
+		// no-op, not a reason to rebuild prices and metadata from scratch.
+		http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "upstream-saved"), http.StatusSeeOther)
+		return
+	}
 	provider, err := a.db.ProviderByID(model.ProviderID)
 	if err != nil {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot load the provider.")
