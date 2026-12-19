@@ -801,6 +801,9 @@ func TestChatCompletionsWithoutPrices(t *testing.T) {
 	if requests[0].TokensIn != 100 || requests[0].TokensOut != 40 {
 		t.Fatalf("tokens = %d/%d, want 100/40", requests[0].TokensIn, requests[0].TokensOut)
 	}
+	if requests[0].ProviderID != p.ID {
+		t.Fatalf("audit ProviderID = %d, want %d", requests[0].ProviderID, p.ID)
+	}
 }
 
 // TestRewriteBodyPreservesNumbers guards the alias swap against re-encoding

@@ -151,6 +151,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("POST /admin/providers/{id}/toggle", a.requireAdmin(http.HandlerFunc(a.toggleProvider)))
 	mux.Handle("GET /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.providerModelsPage)))
 	mux.Handle("POST /admin/providers/{id}/models", a.requireAdmin(http.HandlerFunc(a.createModel)))
+	mux.Handle("POST /admin/models/{id}/upstream", a.requireAdmin(http.HandlerFunc(a.setModelUpstream)))
 	mux.Handle("POST /admin/models/{id}/allowlist", a.requireAdmin(http.HandlerFunc(a.setModelAllowlist)))
 	mux.Handle("POST /admin/models/{id}/headers", a.requireAdmin(http.HandlerFunc(a.setModelExtraHeaders)))
 	mux.Handle("POST /admin/models/{id}/reasoning", a.requireAdmin(http.HandlerFunc(a.setModelReasoning)))
@@ -418,24 +419,26 @@ func saveError(err error, taken string) string {
 // flashes maps a redirect code to the confirmation shown on the next page. Only
 // these fixed strings are ever rendered, so the query string cannot inject text.
 var flashes = map[string]string{
-	"provider-added":   "Provider added.",
-	"provider-updated": "Provider saved.",
-	"provider-toggled": "Provider updated.",
-	"provider-deleted": "Provider deleted.",
-	"model-added":      "Model exposed. Copy the alias into your harness.",
-	"model-toggled":    "Model updated.",
-	"model-deleted":    "Model removed.",
-	"allowlist-saved":  "Provider allowlist saved.",
-	"headers-saved":    "Model headers saved.",
-	"reasoning-saved":  "Reasoning levels saved.",
-	"limits-saved":     "Context limits saved.",
-	"user-added":       "User added.",
-	"user-disabled":    "User disabled. Their keys were revoked; their history is kept.",
-	"user-enabled":     "User enabled.",
-	"models-saved":     "Model access saved.",
-	"password-reset":   "Password reset. The user must choose a new one at next sign-in.",
-	"key-revoked":      "Key revoked.",
-	"password-changed": "Password updated.",
+	"provider-added":    "Provider added.",
+	"provider-updated":  "Provider saved.",
+	"provider-toggled":  "Provider updated.",
+	"provider-deleted":  "Provider deleted.",
+	"model-added":       "Model exposed. Copy the alias into your harness.",
+	"model-toggled":     "Model updated.",
+	"model-deleted":     "Model removed.",
+	"allowlist-saved":   "Provider allowlist saved.",
+	"upstream-saved":    "Upstream model saved.",
+	"headers-saved":     "Model headers saved.",
+	"reasoning-saved":   "Reasoning levels saved.",
+	"limits-saved":      "Context limits saved.",
+	"temperature-saved": "Temperature saved.",
+	"user-added":        "User added.",
+	"user-disabled":     "User disabled. Their keys were revoked; their history is kept.",
+	"user-enabled":      "User enabled.",
+	"models-saved":      "Model access saved.",
+	"password-reset":    "Password reset. The user must choose a new one at next sign-in.",
+	"key-revoked":       "Key revoked.",
+	"password-changed":  "Password updated.",
 }
 
 // flash resolves the confirmation message for the current request.

@@ -498,6 +498,95 @@ func TestMigrateAddsModelTemperature(t *testing.T) {
 	}
 }
 
+// TestMigrateBackfillsRequestProvider covers a v12 database whose requests had
+// no provider snapshot: a request whose model still exists takes its provider
+// from the model row, one whose model was already deleted falls back to the
+// provider whose slug prefixes the alias, and an unplaceable one stays 0.
+func TestMigrateBackfillsRequestProvider(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v12.db")
+
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open old db: %v", err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE providers (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			name        TEXT NOT NULL,
+			slug        TEXT NOT NULL UNIQUE,
+			base_url    TEXT NOT NULL,
+			api_key_enc BLOB NOT NULL,
+			kind        TEXT NOT NULL CHECK (kind IN ('openai', 'openrouter'))
+		);
+		INSERT INTO providers (name, slug, base_url, api_key_enc, kind)
+			VALUES ('First', 'first', 'https://a.test/v1', x'01', 'openai');
+		INSERT INTO providers (name, slug, base_url, api_key_enc, kind)
+			VALUES ('Second', 'second', 'https://b.test/v1', x'02', 'openai');
+		CREATE TABLE models (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			provider_id INTEGER NOT NULL,
+			upstream_id TEXT NOT NULL,
+			alias       TEXT NOT NULL UNIQUE,
+			enabled     INTEGER NOT NULL DEFAULT 1,
+			allowlist   TEXT
+		);
+		INSERT INTO models (provider_id, upstream_id, alias) VALUES (1, 'm', 'first/model');
+		CREATE TABLE requests (
+			id               INTEGER PRIMARY KEY AUTOINCREMENT,
+			ts               TEXT NOT NULL,
+			user_id          INTEGER NOT NULL,
+			api_key_id       INTEGER NOT NULL,
+			model_id         INTEGER NOT NULL,
+			alias            TEXT NOT NULL,
+			upstream_model   TEXT NOT NULL,
+			tokens_in        INTEGER NOT NULL DEFAULT 0,
+			tokens_out       INTEGER NOT NULL DEFAULT 0,
+			tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+			cost             REAL,
+			latency_ms       INTEGER NOT NULL DEFAULT 0,
+			status           INTEGER NOT NULL,
+			error            TEXT NOT NULL DEFAULT ''
+		);
+		INSERT INTO requests (ts, user_id, api_key_id, model_id, alias, upstream_model, status)
+			VALUES ('2026-01-01T00:00:00.000000000Z', 1, 1, 1, 'first/model', 'm', 200);
+		INSERT INTO requests (ts, user_id, api_key_id, model_id, alias, upstream_model, status)
+			VALUES ('2026-01-01T00:00:00.000000000Z', 1, 1, 999, 'second/gone', 'old', 200);
+		INSERT INTO requests (ts, user_id, api_key_id, model_id, alias, upstream_model, status)
+			VALUES ('2026-01-01T00:00:00.000000000Z', 1, 1, 999, 'other/gone', 'old', 200);
+		PRAGMA user_version = 12;`); err != nil {
+		t.Fatalf("seed old schema: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close old db: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	rows, err := db.sql.Query(`SELECT alias, provider_id FROM requests ORDER BY id`)
+	if err != nil {
+		t.Fatalf("query requests: %v", err)
+	}
+	defer rows.Close()
+	want := map[string]int64{"first/model": 1, "second/gone": 2, "other/gone": 0}
+	for rows.Next() {
+		var alias string
+		var providerID int64
+		if err := rows.Scan(&alias, &providerID); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		if providerID != want[alias] {
+			t.Fatalf("request %q provider_id = %d, want %d", alias, providerID, want[alias])
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+}
+
 // TestOpenSetsPrivateFileMode covers the local disclosure surface: the database
 // holds password hashes, sealed provider keys and session digests, so its file
 // permissions must not depend on the ambient umask.

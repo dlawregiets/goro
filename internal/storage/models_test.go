@@ -429,6 +429,72 @@ func TestSavePricesKnownVsUnknown(t *testing.T) {
 	if at.CacheWrite != 1.5e-6 || !at.CacheWriteKnown {
 		t.Fatalf("updated cache-write price = %+v, want 1.5e-06 known", at)
 	}
+
+	// Unknown pricing on a model that had known prices records a marker so the
+	// old prices stop applying to new requests, and repeating it writes nothing.
+	if err := db.SavePrices(m.ID, Prices{}); err != nil {
+		t.Fatalf("SavePrices unknown after known: %v", err)
+	}
+	if err := db.SavePrices(m.ID, Prices{}); err != nil {
+		t.Fatalf("SavePrices unknown repeat: %v", err)
+	}
+	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM price_snapshots WHERE model_id = ?`, m.ID).Scan(&rows); err != nil {
+		t.Fatalf("count snapshots: %v", err)
+	}
+	if rows != 3 {
+		t.Fatalf("snapshot rows after unknown change = %d, want 3", rows)
+	}
+	at, err = db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PricesAt unknown: %v", err)
+	}
+	if at.Known {
+		t.Fatalf("prices after unknown change = %+v, want unknown", at)
+	}
+}
+
+// TestSetModelUpstream covers pointing an alias at another upstream model and
+// recording its metadata in one transaction, with a nil prices leaving the
+// stored price snapshot alone.
+func TestSetModelUpstream(t *testing.T) {
+	db := newTestDB(t)
+	p := mustProvider(t, db)
+	m, err := db.CreateModel(p.ID, "old-model", "up/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	prices := Prices{Prompt: 1e-6, Known: true}
+	if err := db.SetModelUpstream(m.ID, "new-model", prices, 64000, 4096, true, []string{"low"}); err != nil {
+		t.Fatalf("SetModelUpstream: %v", err)
+	}
+	got, err := db.ModelByAlias("up/model")
+	if err != nil {
+		t.Fatalf("ModelByAlias: %v", err)
+	}
+	if got.ID != m.ID || got.UpstreamID != "new-model" || got.ProviderID != p.ID {
+		t.Fatalf("model after upstream change = %+v, want the same alias on new-model", got)
+	}
+	if got.ContextLength != 64000 || got.MaxOutputTokens != 4096 || !got.Reasoning ||
+		len(got.ReasoningEffort) != 1 || got.ReasoningEffort[0] != "low" {
+		t.Fatalf("metadata after upstream change = %+v, want 64000/4096 reasoning [low]", got)
+	}
+	at, err := db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || !at.Known || at.Prompt != 1e-6 {
+		t.Fatalf("prices after upstream change = %+v, %v; want known 1e-6", at, err)
+	}
+
+	// Unknown prices record a marker, so the old snapshot stops applying.
+	if err := db.SetModelUpstream(m.ID, "third-model", Prices{}, 0, 0, false, nil); err != nil {
+		t.Fatalf("SetModelUpstream unknown prices: %v", err)
+	}
+	at, err = db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || at.Known {
+		t.Fatalf("prices after unknown update = %+v, %v; want unknown", at, err)
+	}
+
+	if err := db.SetModelUpstream(9999, "x", prices, 0, 0, false, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetModelUpstream missing: err = %v, want ErrNotFound", err)
+	}
 }
 
 // TestModelExtraHeaders covers the per-model static header round-trip: a set

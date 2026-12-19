@@ -312,6 +312,88 @@ func (a *Admin) updateProvider(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/providers", "provider-updated"), http.StatusSeeOther)
 }
 
+// setModelUpstream points an exposed alias at a different upstream model. The
+// alias, its grants and its usage history stay as they are; new requests go to
+// the new model.
+func (a *Admin) setModelUpstream(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	model, err := a.db.ModelByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	upstreamID := strings.TrimSpace(r.PostFormValue("upstream_id"))
+	if upstreamID == "" {
+		a.renderProviders(w, http.StatusBadRequest, r, "An upstream model ID is required.")
+		return
+	}
+	if upstreamID == model.UpstreamID {
+		// The form is prefilled with the current ID: re-submitting it is a
+		// no-op, not a reason to rebuild prices and metadata from scratch.
+		http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "upstream-saved"), http.StatusSeeOther)
+		return
+	}
+	provider, err := a.db.ProviderByID(model.ProviderID)
+	if err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot load the provider.")
+		return
+	}
+	if err := a.applyUpstreamMetadata(model, provider, upstreamID); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the upstream model.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "upstream-saved"), http.StatusSeeOther)
+}
+
+// applyUpstreamMetadata points the model at upstreamID and records that
+// upstream's prices, limits and reasoning in the same transaction. A catalog
+// provider takes every figure from the snapshot and clears them for an ID it
+// does not list. A manual provider keeps the admin's reasoning and any
+// non-zero limits, following refreshManualPrices' rule, and clears the old
+// prices even when its /models list has not loaded yet, so the new upstream
+// never bills at the old model's prices.
+func (a *Admin) applyUpstreamMetadata(model storage.Model, provider storage.Provider, upstreamID string) error {
+	contextLength, maxOutputTokens := model.ContextLength, model.MaxOutputTokens
+	reasoning, effort := model.Reasoning, model.ReasoningEffort
+	var prices storage.Prices
+
+	if provider.DevID == "" {
+		if upstream, _, ok := a.manual.get(provider.ID); ok {
+			if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+				u := upstream[i]
+				prices = u.Prices
+				if contextLength == 0 {
+					contextLength = u.ContextLength
+				}
+				if maxOutputTokens == 0 {
+					maxOutputTokens = u.MaxOutputTokens
+				}
+			}
+		}
+		return a.db.SetModelUpstream(model.ID, upstreamID, prices, contextLength, maxOutputTokens, reasoning, effort)
+	}
+
+	contextLength, maxOutputTokens = 0, 0
+	reasoning, effort = false, nil
+	if dev, ok := a.dev.Provider(provider.DevID); ok {
+		if i := slices.IndexFunc(dev.Models, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+			u := dev.Models[i]
+			prices = u.Prices
+			contextLength, maxOutputTokens = u.ContextLength, u.MaxOutputTokens
+			reasoning, effort = u.Reasoning, u.Effort
+		}
+	}
+	return a.db.SetModelUpstream(model.ID, upstreamID, prices, contextLength, maxOutputTokens, reasoning, effort)
+}
+
 // setModelAllowlist replaces an exposed model's upstream provider allowlist.
 func (a *Admin) setModelAllowlist(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
