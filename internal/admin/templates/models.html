@@ -23,7 +23,7 @@
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <div><input name="upstream_id" type="text" size="32" value="{{.UpstreamID}}" required></div>
           <button class="secondary" type="submit">Set</button>
-          <div class="wide"><p class="muted hint">Keeps the alias, user grants and usage history; new requests go to this upstream model.</p></div>
+          <div class="wide"><p class="muted hint">Keeps the alias, user grants and usage history. Prices, limits and reasoning are replaced from the new model's catalog or model-list entry and cleared when it is unknown; a provider entered by hand keeps your reasoning and limits.</p></div>
         </form>
       </div>
       <div>
@@ -66,7 +66,7 @@
         <form class="row" method="post" action="/admin/models/{{.ID}}/temperature">
           <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
           <div><label>Default</label>
-            <input name="temperature" type="number" min="0" max="2" step="0.05" size="8" placeholder="client's choice" value="{{with .Temperature}}{{.}}{{end}}"></div>
+            <input name="temperature" type="number" min="0" max="2" step="any" size="8" placeholder="client's choice" value="{{with .Temperature}}{{.}}{{end}}"></div>
           <button class="secondary" type="submit">Set</button>
           <div class="wide"><p class="muted hint">Sent only when a request has no temperature of its own; blank clears it. Models with fixed sampling, such as many reasoning models, reject it.</p></div>
         </form>

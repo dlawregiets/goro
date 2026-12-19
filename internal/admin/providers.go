@@ -335,63 +335,58 @@ func (a *Admin) setModelUpstream(w http.ResponseWriter, r *http.Request) {
 		a.renderProviders(w, http.StatusBadRequest, r, "An upstream model ID is required.")
 		return
 	}
-	if err := a.db.SetModelUpstreamID(id, upstreamID); err != nil {
-		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the upstream model.")
-		return
-	}
 	provider, err := a.db.ProviderByID(model.ProviderID)
 	if err != nil {
 		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot load the provider.")
 		return
 	}
-	a.applyUpstreamMetadata(model.ID, provider, upstreamID)
+	if err := a.applyUpstreamMetadata(model, provider, upstreamID); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the upstream model.")
+		return
+	}
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "upstream-saved"), http.StatusSeeOther)
 }
 
-// upstreamMetadata finds the models.dev or cached manual provider entry for an
-// upstream model.
-func (a *Admin) upstreamMetadata(provider storage.Provider, upstreamID string) (catalog.DevModel, bool) {
-	if provider.DevID != "" {
-		if dev, ok := a.dev.Provider(provider.DevID); ok {
-			if i := slices.IndexFunc(dev.Models, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
-				return dev.Models[i], true
+// applyUpstreamMetadata points the model at upstreamID and records that
+// upstream's prices, limits and reasoning in the same transaction. A catalog
+// provider takes every figure from the snapshot and clears them for an ID it
+// does not list. A manual provider keeps the admin's reasoning and any
+// non-zero limits, following refreshManualPrices' rule, and skips metadata
+// entirely until its /models list has loaded.
+func (a *Admin) applyUpstreamMetadata(model storage.Model, provider storage.Provider, upstreamID string) error {
+	contextLength, maxOutputTokens := model.ContextLength, model.MaxOutputTokens
+	reasoning, effort := model.Reasoning, model.ReasoningEffort
+	var prices storage.Prices
+
+	if provider.DevID == "" {
+		upstream, _, ok := a.manual.get(provider.ID)
+		if !ok {
+			return a.db.SetModelUpstream(model.ID, upstreamID, nil, contextLength, maxOutputTokens, reasoning, effort)
+		}
+		if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+			u := upstream[i]
+			prices = u.Prices
+			if contextLength == 0 {
+				contextLength = u.ContextLength
+			}
+			if maxOutputTokens == 0 {
+				maxOutputTokens = u.MaxOutputTokens
 			}
 		}
-		return catalog.DevModel{}, false
+		return a.db.SetModelUpstream(model.ID, upstreamID, &prices, contextLength, maxOutputTokens, reasoning, effort)
 	}
-	if upstream, _, ok := a.manual.get(provider.ID); ok {
-		if i := slices.IndexFunc(upstream, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
-			return upstream[i], true
+
+	contextLength, maxOutputTokens = 0, 0
+	reasoning, effort = false, nil
+	if dev, ok := a.dev.Provider(provider.DevID); ok {
+		if i := slices.IndexFunc(dev.Models, func(m catalog.DevModel) bool { return m.ID == upstreamID }); i >= 0 {
+			u := dev.Models[i]
+			prices = u.Prices
+			contextLength, maxOutputTokens = u.ContextLength, u.MaxOutputTokens
+			reasoning, effort = u.Reasoning, u.Effort
 		}
 	}
-	return catalog.DevModel{}, false
-}
-
-// applyUpstreamMetadata replaces a model's prices, limits and reasoning with
-// what its new upstream model lists. An ID neither source knows clears them, so
-// the old model's prices and limits never apply to the new upstream.
-func (a *Admin) applyUpstreamMetadata(modelID int64, provider storage.Provider, upstreamID string) {
-	u, found := a.upstreamMetadata(provider, upstreamID)
-	var prices storage.Prices
-	if found {
-		prices = u.Prices
-	}
-	if err := a.db.SavePrices(modelID, prices); err != nil {
-		log.Printf("goro: save prices for upstream change: %v", err)
-	}
-	var contextLength, maxOutputTokens int
-	var reasoning bool
-	var effort []string
-	if found {
-		contextLength, maxOutputTokens = u.ContextLength, u.MaxOutputTokens
-		reasoning, effort = u.Reasoning, u.Effort
-	}
-	if err := a.db.SetModelLimits(modelID, contextLength, maxOutputTokens); err != nil {
-		log.Printf("goro: save limits for upstream change: %v", err)
-	}
-	if err := a.db.SetModelReasoning(modelID, reasoning, effort); err != nil {
-		log.Printf("goro: save reasoning for upstream change: %v", err)
-	}
+	return a.db.SetModelUpstream(model.ID, upstreamID, &prices, contextLength, maxOutputTokens, reasoning, effort)
 }
 
 // setModelAllowlist replaces an exposed model's upstream provider allowlist.

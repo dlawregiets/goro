@@ -141,14 +141,30 @@ func (db *DB) SetModelReasoning(id int64, reasoning bool, effort []string) error
 	return requireAffected(res)
 }
 
-// SetModelUpstreamID points an exposed alias at a different upstream model,
-// keeping the alias, its grants and its usage history.
-func (db *DB) SetModelUpstreamID(id int64, upstreamID string) error {
-	res, err := db.sql.Exec(`UPDATE models SET upstream_id = ? WHERE id = ?`, upstreamID, id)
+// SetModelUpstream points an exposed alias at a different upstream model and
+// records that upstream's metadata in the same transaction, keeping the alias,
+// its grants and its usage history. A nil prices leaves the price snapshot
+// alone, for a manual provider whose model list has not loaded yet.
+func (db *DB) SetModelUpstream(id int64, upstreamID string, prices *Prices, contextLength, maxOutputTokens int, reasoning bool, effort []string) error {
+	encoded, err := encodeStrings(effort)
 	if err != nil {
 		return err
 	}
-	return requireAffected(res)
+	return db.withTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			`UPDATE models SET upstream_id = ?, context_length = ?, max_output_tokens = ?, reasoning = ?, reasoning_effort = ? WHERE id = ?`,
+			upstreamID, contextLength, maxOutputTokens, reasoning, encoded, id)
+		if err != nil {
+			return err
+		}
+		if err := requireAffected(res); err != nil {
+			return err
+		}
+		if prices == nil {
+			return nil
+		}
+		return savePricesTx(tx, id, *prices)
+	})
 }
 
 // SetModelEnabled turns an alias on or off.
@@ -227,34 +243,39 @@ func (db *DB) DeleteModel(id int64) error {
 // catalog refreshes cannot both decide they are the latest and both write.
 func (db *DB) SavePrices(modelID int64, p Prices) error {
 	return db.withTx(func(tx *sql.Tx) error {
-		var (
-			prompt, completion, cacheRead, cacheWrite float64
-			known, cacheReadKnown, cacheWriteKnown    int
-		)
-		err := tx.QueryRow(
-			`SELECT prompt, completion, cache_read, cache_write, known, cache_read_known, cache_write_known
+		return savePricesTx(tx, modelID, p)
+	})
+}
+
+// savePricesTx is SavePrices inside an existing transaction.
+func savePricesTx(tx *sql.Tx, modelID int64, p Prices) error {
+	var (
+		prompt, completion, cacheRead, cacheWrite float64
+		known, cacheReadKnown, cacheWriteKnown    int
+	)
+	err := tx.QueryRow(
+		`SELECT prompt, completion, cache_read, cache_write, known, cache_read_known, cache_write_known
 			 FROM price_snapshots WHERE model_id = ? ORDER BY ts DESC LIMIT 1`, modelID).
-			Scan(&prompt, &completion, &cacheRead, &cacheWrite, &known, &cacheReadKnown, &cacheWriteKnown)
-		if errors.Is(err, sql.ErrNoRows) && !p.Known {
-			return nil
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if err == nil && prompt == p.Prompt && completion == p.Completion &&
-			cacheRead == p.CacheRead && cacheWrite == p.CacheWrite &&
-			(known == 1) == p.Known && (cacheReadKnown == 1) == p.CacheReadKnown &&
-			(cacheWriteKnown == 1) == p.CacheWriteKnown {
-			return nil
-		}
-		_, err = tx.Exec(
-			`INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read, cache_write,
+		Scan(&prompt, &completion, &cacheRead, &cacheWrite, &known, &cacheReadKnown, &cacheWriteKnown)
+	if errors.Is(err, sql.ErrNoRows) && !p.Known {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && prompt == p.Prompt && completion == p.Completion &&
+		cacheRead == p.CacheRead && cacheWrite == p.CacheWrite &&
+		(known == 1) == p.Known && (cacheReadKnown == 1) == p.CacheReadKnown &&
+		(cacheWriteKnown == 1) == p.CacheWriteKnown {
+		return nil
+	}
+	_, err = tx.Exec(
+		`INSERT INTO price_snapshots (model_id, ts, prompt, completion, cache_read, cache_write,
 				known, cache_read_known, cache_write_known)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			modelID, formatTime(time.Now().UTC()), p.Prompt, p.Completion, p.CacheRead, p.CacheWrite,
-			p.Known, p.CacheReadKnown, p.CacheWriteKnown)
-		return err
-	})
+		modelID, formatTime(time.Now().UTC()), p.Prompt, p.Completion, p.CacheRead, p.CacheWrite,
+		p.Known, p.CacheReadKnown, p.CacheWriteKnown)
+	return err
 }
 
 // PricesAt returns the pricing in effect at ts, or the zero Prices if none.

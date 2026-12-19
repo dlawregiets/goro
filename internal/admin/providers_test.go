@@ -1768,7 +1768,7 @@ func TestModelTemperature(t *testing.T) {
 	page := f.body(t, f.get(t, expose, session))
 	for _, want := range []string{
 		`action="/admin/models/` + itoa(m.ID) + `/temperature"`,
-		`name="temperature" type="number" min="0" max="2" step="0.05" size="8" placeholder="client's choice" value="0.7"`,
+		`name="temperature" type="number" min="0" max="2" step="any" size="8" placeholder="client's choice" value="0.7"`,
 		`<span>Temperature</span>—</div>`, // not from models.dev: the admin decides
 	} {
 		if !strings.Contains(page, want) {
@@ -1917,11 +1917,12 @@ func TestChangeModelUpstream(t *testing.T) {
 	if !prices.Known || prices.Prompt != 1e-6 || prices.Completion != 2e-6 {
 		t.Fatalf("prices after upstream change = %+v, want the listed 1e-6/2e-6", prices)
 	}
-	if got.ContextLength != 4096 || got.MaxOutputTokens != 0 {
-		t.Fatalf("limits after upstream change = %d/%d, want the listed 4096/0", got.ContextLength, got.MaxOutputTokens)
+	// A manual provider keeps reasoning and non-zero limits the admin set.
+	if got.ContextLength != 64000 || got.MaxOutputTokens != 4096 {
+		t.Fatalf("limits after upstream change = %d/%d, want the admin's 64000/4096 kept", got.ContextLength, got.MaxOutputTokens)
 	}
-	if got.Reasoning || len(got.ReasoningEffort) != 0 {
-		t.Fatalf("reasoning after upstream change = %v, %v; want the listed none", got.Reasoning, got.ReasoningEffort)
+	if !got.Reasoning || len(got.ReasoningEffort) != 1 || got.ReasoningEffort[0] != "low" {
+		t.Fatalf("reasoning after upstream change = %v, %v; want the admin's [low] kept", got.Reasoning, got.ReasoningEffort)
 	}
 	page := f.body(t, f.get(t, expose, session))
 	for _, want := range []string{
@@ -1943,8 +1944,8 @@ func TestChangeModelUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelByID: %v", err)
 	}
-	if got.UpstreamID != "gw-model-2" || got.ContextLength != 0 || got.MaxOutputTokens != 0 || got.Reasoning {
-		t.Fatalf("model after unknown upstream change = %+v, want cleared limits and reasoning", got)
+	if got.UpstreamID != "gw-model-2" || got.ContextLength != 64000 || got.MaxOutputTokens != 4096 || !got.Reasoning {
+		t.Fatalf("model after unknown upstream change = %+v, want the admin's limits and reasoning kept", got)
 	}
 	prices, err = f.db.PricesAt(m.ID, time.Now().UTC())
 	if err != nil {
@@ -1964,6 +1965,106 @@ func TestChangeModelUpstream(t *testing.T) {
 	}
 	if got, _ := f.db.ModelByID(m.ID); got.UpstreamID != "gw-model-2" {
 		t.Fatalf("rejected edit changed upstream model to %q", got.UpstreamID)
+	}
+}
+
+// TestChangeModelUpstreamBeforeManualList covers a manual provider whose
+// /models list has not loaded yet: changing the upstream ID keeps the stored
+// metadata and prices until the next page view refreshes them.
+func TestChangeModelUpstreamBeforeManualList(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	p := seedProvider(t, f, storage.Provider{Name: "Gateway", Slug: "gateway",
+		BaseURL: upstream.URL, Kind: "openai"})
+	m, err := f.db.CreateModel(p.ID, "gw-model", "gateway/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 5e-6, Known: true}); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+	if err := f.db.SetModelLimits(m.ID, 64000, 4096); err != nil {
+		t.Fatalf("SetModelLimits: %v", err)
+	}
+	if err := f.db.SetModelReasoning(m.ID, true, []string{"low"}); err != nil {
+		t.Fatalf("SetModelReasoning: %v", err)
+	}
+
+	resp := f.post(t, "/admin/models/"+itoa(m.ID)+"/upstream", url.Values{
+		"csrf_token": {token}, "upstream_id": {"gw-model-2"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("upstream status = %d, want 303", resp.StatusCode)
+	}
+	got, err := f.db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if got.UpstreamID != "gw-model-2" || got.ContextLength != 64000 || got.MaxOutputTokens != 4096 ||
+		!got.Reasoning || len(got.ReasoningEffort) != 1 {
+		t.Fatalf("model before manual list = %+v, want metadata kept until the list loads", got)
+	}
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || !prices.Known || prices.Prompt != 5e-6 {
+		t.Fatalf("prices before manual list = %+v, %v; want the stored snapshot kept", prices, err)
+	}
+}
+
+// TestChangeModelUpstreamCatalog covers a models.dev provider: changing the
+// upstream ID brings in the new snapshot entry's prices, limits and reasoning,
+// and an ID the snapshot lacks clears them so the old model's figures do not
+// apply to the new upstream.
+func TestChangeModelUpstreamCatalog(t *testing.T) {
+	f := newFixture(t)
+	upstream := devServer(t)
+	session, token := setupProviders(t, f, upstream)
+
+	p := seedProvider(t, f, storage.Provider{Name: "OpenRouter", Slug: "openrouter",
+		BaseURL: upstream.URL, Kind: "openrouter", DevID: "openrouter"})
+	m, err := f.db.CreateModel(p.ID, "z-ai/glm-4.6", "or/glm", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 0.6 / 1e6, Completion: 2.2 / 1e6, Known: true}); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+
+	resp := f.post(t, "/admin/models/"+itoa(m.ID)+"/upstream", url.Values{
+		"csrf_token": {token}, "upstream_id": {"z-ai/glm-4.5"},
+	}, session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("upstream status = %d, want 303", resp.StatusCode)
+	}
+	got, err := f.db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if got.UpstreamID != "z-ai/glm-4.5" || got.ContextLength != 100000 || got.MaxOutputTokens != 65536 || !got.Reasoning {
+		t.Fatalf("catalog model after upstream change = %+v, want glm-4.5's limits and reasoning", got)
+	}
+	prices, err := f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || !prices.Known || prices.Prompt != 0.3/1e6 || prices.Completion != 1.1/1e6 {
+		t.Fatalf("prices after catalog change = %+v, %v; want glm-4.5's 0.3/1.1", prices, err)
+	}
+
+	resp = f.post(t, "/admin/models/"+itoa(m.ID)+"/upstream", url.Values{
+		"csrf_token": {token}, "upstream_id": {"gw-model"},
+	}, session)
+	resp.Body.Close()
+	got, err = f.db.ModelByID(m.ID)
+	if err != nil {
+		t.Fatalf("ModelByID: %v", err)
+	}
+	if got.UpstreamID != "gw-model" || got.ContextLength != 0 || got.MaxOutputTokens != 0 || got.Reasoning {
+		t.Fatalf("catalog model after unknown upstream = %+v, want cleared limits and reasoning", got)
+	}
+	prices, err = f.db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || prices.Known {
+		t.Fatalf("prices after unknown catalog upstream = %+v, %v; want unknown", prices, err)
 	}
 }
 

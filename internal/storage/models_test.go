@@ -453,17 +453,19 @@ func TestSavePricesKnownVsUnknown(t *testing.T) {
 	}
 }
 
-// TestSetModelUpstreamID covers pointing an alias at another upstream model
-// without touching the alias, its grants or its stored metadata.
-func TestSetModelUpstreamID(t *testing.T) {
+// TestSetModelUpstream covers pointing an alias at another upstream model and
+// recording its metadata in one transaction, with a nil prices leaving the
+// stored price snapshot alone.
+func TestSetModelUpstream(t *testing.T) {
 	db := newTestDB(t)
 	p := mustProvider(t, db)
 	m, err := db.CreateModel(p.ID, "old-model", "up/model", nil)
 	if err != nil {
 		t.Fatalf("CreateModel: %v", err)
 	}
-	if err := db.SetModelUpstreamID(m.ID, "new-model"); err != nil {
-		t.Fatalf("SetModelUpstreamID: %v", err)
+	prices := Prices{Prompt: 1e-6, Known: true}
+	if err := db.SetModelUpstream(m.ID, "new-model", &prices, 64000, 4096, true, []string{"low"}); err != nil {
+		t.Fatalf("SetModelUpstream: %v", err)
 	}
 	got, err := db.ModelByAlias("up/model")
 	if err != nil {
@@ -472,8 +474,26 @@ func TestSetModelUpstreamID(t *testing.T) {
 	if got.ID != m.ID || got.UpstreamID != "new-model" || got.ProviderID != p.ID {
 		t.Fatalf("model after upstream change = %+v, want the same alias on new-model", got)
 	}
-	if err := db.SetModelUpstreamID(9999, "x"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("SetModelUpstreamID missing: err = %v, want ErrNotFound", err)
+	if got.ContextLength != 64000 || got.MaxOutputTokens != 4096 || !got.Reasoning ||
+		len(got.ReasoningEffort) != 1 || got.ReasoningEffort[0] != "low" {
+		t.Fatalf("metadata after upstream change = %+v, want 64000/4096 reasoning [low]", got)
+	}
+	at, err := db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || !at.Known || at.Prompt != 1e-6 {
+		t.Fatalf("prices after upstream change = %+v, %v; want known 1e-6", at, err)
+	}
+
+	// A nil prices keeps the snapshot in place.
+	if err := db.SetModelUpstream(m.ID, "third-model", nil, 0, 0, false, nil); err != nil {
+		t.Fatalf("SetModelUpstream nil prices: %v", err)
+	}
+	at, err = db.PricesAt(m.ID, time.Now().UTC())
+	if err != nil || !at.Known || at.Prompt != 1e-6 {
+		t.Fatalf("prices after nil update = %+v, %v; want the old snapshot kept", at, err)
+	}
+
+	if err := db.SetModelUpstream(9999, "x", &prices, 0, 0, false, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetModelUpstream missing: err = %v, want ErrNotFound", err)
 	}
 }
 
