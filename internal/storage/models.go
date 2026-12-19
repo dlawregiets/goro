@@ -52,6 +52,10 @@ type Model struct {
 	// ExtraHeaders are static headers sent on every upstream request for this
 	// model, on top of its provider's. The model's value wins on a shared name.
 	ExtraHeaders map[string]string
+
+	// Temperature is the default sampling temperature Goro sends when a client
+	// request has none. Nil means Goro sends none of its own.
+	Temperature *float64
 }
 
 // CreateModel exposes an upstream model under a client-facing alias.
@@ -76,19 +80,19 @@ func (db *DB) CreateModel(providerID int64, upstreamID, alias string, allowlist 
 // ModelByAlias resolves a client-facing alias.
 func (db *DB) ModelByAlias(alias string) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers FROM models WHERE alias = ?`,
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers, temperature FROM models WHERE alias = ?`,
 		alias))
 }
 
 // ModelByID looks a model up by id.
 func (db *DB) ModelByID(id int64) (Model, error) {
 	return scanModel(db.sql.QueryRow(
-		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers FROM models WHERE id = ?`, id))
+		`SELECT id, provider_id, upstream_id, alias, enabled, allowlist, context_length, max_output_tokens, reasoning, reasoning_effort, extra_headers, temperature FROM models WHERE id = ?`, id))
 }
 
 // ListModels returns all models, or only enabled ones on enabled providers.
 func (db *DB) ListModels(enabledOnly bool) ([]Model, error) {
-	query := `SELECT m.id, m.provider_id, m.upstream_id, m.alias, m.enabled, m.allowlist, m.context_length, m.max_output_tokens, m.reasoning, m.reasoning_effort, m.extra_headers FROM models m`
+	query := `SELECT m.id, m.provider_id, m.upstream_id, m.alias, m.enabled, m.allowlist, m.context_length, m.max_output_tokens, m.reasoning, m.reasoning_effort, m.extra_headers, m.temperature FROM models m`
 	if enabledOnly {
 		query += ` JOIN providers p ON p.id = m.provider_id WHERE m.enabled = 1 AND p.enabled = 1`
 	}
@@ -182,6 +186,20 @@ func (db *DB) SetModelExtraHeaders(id int64, headers map[string]string) error {
 	return requireAffected(res)
 }
 
+// SetModelTemperature sets or clears the default sampling temperature Goro
+// sends when a client request has none.
+func (db *DB) SetModelTemperature(id int64, temperature *float64) error {
+	var value sql.NullFloat64
+	if temperature != nil {
+		value = sql.NullFloat64{Float64: *temperature, Valid: true}
+	}
+	res, err := db.sql.Exec(`UPDATE models SET temperature = ? WHERE id = ?`, value, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
 // DeleteModel removes an alias.
 func (db *DB) DeleteModel(id int64) error {
 	res, err := db.sql.Exec(`DELETE FROM models WHERE id = ?`, id)
@@ -258,14 +276,15 @@ type rowScanner interface {
 
 func scanModel(s rowScanner) (Model, error) {
 	var (
-		m         Model
-		allowlist sql.NullString
-		effort    sql.NullString
-		headers   sql.NullString
-		reasoning int
+		m           Model
+		allowlist   sql.NullString
+		effort      sql.NullString
+		headers     sql.NullString
+		reasoning   int
+		temperature sql.NullFloat64
 	)
 	err := s.Scan(&m.ID, &m.ProviderID, &m.UpstreamID, &m.Alias, &m.Enabled, &allowlist,
-		&m.ContextLength, &m.MaxOutputTokens, &reasoning, &effort, &headers)
+		&m.ContextLength, &m.MaxOutputTokens, &reasoning, &effort, &headers, &temperature)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Model{}, ErrNotFound
 	}
@@ -273,6 +292,9 @@ func scanModel(s rowScanner) (Model, error) {
 		return Model{}, err
 	}
 	m.Reasoning = reasoning != 0
+	if temperature.Valid {
+		m.Temperature = &temperature.Float64
+	}
 	if allowlist.Valid && allowlist.String != "" {
 		if err := json.Unmarshal([]byte(allowlist.String), &m.Allowlist); err != nil {
 			return Model{}, fmt.Errorf("decode allowlist: %w", err)

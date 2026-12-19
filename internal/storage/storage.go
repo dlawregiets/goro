@@ -198,6 +198,10 @@ var migrations = []struct {
 	{"providers", "session_header",
 		`ALTER TABLE providers ADD COLUMN session_header TEXT NOT NULL DEFAULT ''`,
 		`UPDATE providers SET session_header = 'x-opencode-session' WHERE opencode_session = 1`},
+	// Schema v13: a model may set a default sampling temperature Goro sends
+	// when the client request has none.
+	{"models", "temperature",
+		`ALTER TABLE models ADD COLUMN temperature REAL`, ""},
 }
 
 // currentSchemaVersion is the newest PRAGMA user_version this build writes, and
@@ -206,7 +210,7 @@ var migrations = []struct {
 // rewrite, not only a column in migrations above — must bump this and add the
 // step that carries an existing database along, or an api process will accept a
 // file that is missing what this build expects.
-const currentSchemaVersion = 12
+const currentSchemaVersion = 13
 
 // setSchemaVersion writes it. PRAGMA takes no bind parameter, so the number has
 // to be part of the SQL text; it is built once from the constant above.

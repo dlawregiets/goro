@@ -17,6 +17,12 @@ Sections marked as generated were built from commit subjects, not release prose.
 - A model added by typing its upstream ID can set its context window and
   output cap on the expose form and edit them later from its row; listed
   models keep taking theirs from the snapshot.
+- A model can set a default sampling temperature, sent only when a request
+  carries none of its own; set it on the model's row on the models page. On a
+  models.dev provider the row shows whether the model supports a temperature
+  (or a dash when the snapshot does not say), and a model the snapshot calls
+  unsupported hides the form unless a temperature is already stored, so it can
+  still be cleared; a provider entered by hand leaves the choice to the admin.
 
 ### Changed
 

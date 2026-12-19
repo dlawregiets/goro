@@ -15,6 +15,7 @@
         <div><span>Context</span>{{.ContextLength}}</div>
         <div><span>Output cap</span>{{.MaxOutputTokens}}</div>
         <div><span>Reasoning</span>{{if .Reasoning}}reasoning{{with .ReasoningEffort}} ({{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}){{end}}{{else}}—{{end}}</div>
+        <div><span>Temperature</span>{{with index $.Data.TempSupport .ID}}{{.}}{{else}}—{{end}}</div>
       </div>
       <div>
         <label>Upstream providers</label>
@@ -47,6 +48,18 @@
             <input name="max_output_tokens" type="number" min="0" step="1" size="12" placeholder="unknown" value="{{if .MaxOutputTokens}}{{.MaxOutputTokens}}{{end}}"></div>
           <button class="secondary" type="submit">Set</button>
           <div class="wide"><p class="muted hint">Blank means unknown, and goro leaves unknown figures out of /v1/models. A blank on a provider entered by hand is filled from its own models endpoint on the next view.</p></div>
+        </form>
+      </div>
+      {{end}}
+      {{if or (ne (index $.Data.TempSupport .ID) "not supported") .Temperature}}
+      <div>
+        <label>Temperature</label>
+        <form class="row" method="post" action="/admin/models/{{.ID}}/temperature">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <div><label>Default</label>
+            <input name="temperature" type="number" min="0" max="2" step="0.05" size="8" placeholder="client's choice" value="{{with .Temperature}}{{.}}{{end}}"></div>
+          <button class="secondary" type="submit">Set</button>
+          <div class="wide"><p class="muted hint">Sent only when a request has no temperature of its own; blank clears it. Models with fixed sampling, such as many reasoning models, reject it.</p></div>
         </form>
       </div>
       {{end}}
@@ -102,6 +115,7 @@
         <div><span>Cache read</span>{{if .Prices.CacheRead}}{{mtok .Prices.CacheRead}}{{else}}—{{end}}</div>
         <div><span>Cache write</span>{{if .Prices.CacheWrite}}{{mtok .Prices.CacheWrite}}{{else}}—{{end}}</div>
         <div><span>Reasoning</span>{{if .Reasoning}}reasoning{{with .Effort}} ({{range $i, $e := .}}{{if $i}}, {{end}}{{$e}}{{end}}){{end}}{{else}}—{{end}}</div>
+        <div><span>Temperature</span>{{with .TemperatureSupport}}{{.}}{{else}}—{{end}}</div>
       </div>
       <form class="row" method="post" action="/admin/providers/{{$.Data.Provider.ID}}/models">
         <input type="hidden" name="csrf_token" value="{{$.CSRF}}">

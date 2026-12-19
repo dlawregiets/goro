@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -48,6 +49,10 @@ type modelsData struct {
 	// overwrites their reasoning or token limits: unlinked providers, and
 	// IDs the snapshot lacks. Only those offer reasoning and limits forms.
 	Manual map[int64]bool
+	// TempSupport is the models.dev temperature support of each exposed model,
+	// by model id: "supported", "not supported", or absent for a model the
+	// snapshot cannot describe, where the admin decides.
+	TempSupport map[int64]string
 	// Notice explains a normal empty catalog (unlinked provider, cold
 	// snapshot, or a manual provider's /models list that is still loading).
 	// It is not an error and renders without the error style.
@@ -423,6 +428,49 @@ func (a *Admin) setModelLimits(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "limits-saved"), http.StatusSeeOther)
 }
 
+// setModelTemperature replaces a model's default sampling temperature.
+func (a *Admin) setModelTemperature(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	model, err := a.db.ModelByID(id)
+	if err != nil {
+		a.renderProviders(w, http.StatusNotFound, r, "Unknown model.")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.renderProviders(w, http.StatusBadRequest, r, "Malformed form submission.")
+		return
+	}
+	temperature, msg := parseModelTemperature(r.PostFormValue("temperature"))
+	if msg != "" {
+		a.renderProviders(w, http.StatusBadRequest, r, msg)
+		return
+	}
+	if err := a.db.SetModelTemperature(id, temperature); err != nil {
+		a.renderProviders(w, http.StatusInternalServerError, r, "Cannot update the temperature.")
+		return
+	}
+	http.Redirect(w, r, okWith("/admin/providers/"+itoa(model.ProviderID)+"/models", "temperature-saved"), http.StatusSeeOther)
+}
+
+// parseModelTemperature reads the model's default sampling temperature. Blank
+// clears it; a number must be within the range OpenAI-compatible providers
+// accept.
+func parseModelTemperature(value string) (*float64, string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, ""
+	}
+	temperature, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(temperature) || math.IsInf(temperature, 0) || temperature < 0 || temperature > 2 {
+		return nil, "Temperature must be a number from 0 to 2, or blank for no default."
+	}
+	return &temperature, ""
+}
+
 // parseModelLimits reads the context and output-cap fields shared by the
 // typed-ID expose form and the limits edit form. Blank means unknown (0), the
 // value goro already stores and omits from /v1/models; a manual provider's own
@@ -686,7 +734,7 @@ func (a *Admin) providerModelsPage(w http.ResponseWriter, r *http.Request) {
 // renderModels renders the catalog page for one provider.
 func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request, provider storage.Provider, errMsg, endpointFor string) {
 	user, _ := userFrom(r)
-	data := modelsData{Provider: provider, Err: errMsg, EndpointFor: endpointFor, Manual: map[int64]bool{}}
+	data := modelsData{Provider: provider, Err: errMsg, EndpointFor: endpointFor, Manual: map[int64]bool{}, TempSupport: map[int64]string{}}
 
 	if models, err := a.db.ListModels(false); err == nil {
 		for _, m := range models {
@@ -739,8 +787,17 @@ func (a *Admin) renderModels(w http.ResponseWriter, status int, r *http.Request,
 				data.Upstream = dev.Models
 				a.refreshCatalog(data.Models, dev.Models)
 				for _, m := range data.Models {
-					if slices.IndexFunc(dev.Models, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID }) < 0 {
+					i := slices.IndexFunc(dev.Models, func(u catalog.DevModel) bool { return u.ID == m.UpstreamID })
+					if i < 0 {
 						data.Manual[m.ID] = true
+						continue
+					}
+					if dev.Models[i].Temperature != nil {
+						support := "not supported"
+						if *dev.Models[i].Temperature {
+							support = "supported"
+						}
+						data.TempSupport[m.ID] = support
 					}
 				}
 			} else {

@@ -166,6 +166,14 @@ func (p *Proxy) rewriteBody(body []byte, model storage.Model, provider storage.P
 		return nil, false, err
 	}
 
+	// A model's configured temperature is a default: a client that sends its
+	// own keeps control.
+	if _, ok := payload["temperature"]; !ok && model.Temperature != nil {
+		if payload["temperature"], err = json.Marshal(*model.Temperature); err != nil {
+			return nil, false, err
+		}
+	}
+
 	// Ask for usage on streams so the audit has token counts. A client that set
 	// stream_options itself keeps full control of the field.
 	if stream {

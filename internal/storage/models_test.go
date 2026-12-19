@@ -485,3 +485,49 @@ func TestModelExtraHeaders(t *testing.T) {
 		t.Fatalf("SetModelExtraHeaders missing: err = %v, want ErrNotFound", err)
 	}
 }
+
+// TestModelTemperature covers the per-model default sampling temperature: a
+// set value reads back on every path, clearing it returns to nil, and zero is
+// a real value distinct from unset.
+func TestModelTemperature(t *testing.T) {
+	db := newTestDB(t)
+	p := mustProvider(t, db)
+	m, err := db.CreateModel(p.ID, "up-model", "up/model", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if m.Temperature != nil {
+		t.Fatalf("new model temperature = %v, want nil", *m.Temperature)
+	}
+
+	zero := 0.0
+	if err := db.SetModelTemperature(m.ID, &zero); err != nil {
+		t.Fatalf("SetModelTemperature(0): %v", err)
+	}
+	if got, err := db.ModelByID(m.ID); err != nil || got.Temperature == nil || *got.Temperature != 0 {
+		t.Fatalf("temperature = %v, %v; want a stored 0", got.Temperature, err)
+	}
+
+	temp := 0.7
+	if err := db.SetModelTemperature(m.ID, &temp); err != nil {
+		t.Fatalf("SetModelTemperature(0.7): %v", err)
+	}
+	byAlias, err := db.ModelByAlias("up/model")
+	if err != nil || byAlias.Temperature == nil || *byAlias.Temperature != 0.7 {
+		t.Fatalf("ModelByAlias temperature = %v, %v; want 0.7", byAlias.Temperature, err)
+	}
+	listed, err := db.ListModels(false)
+	if err != nil || len(listed) != 1 || listed[0].Temperature == nil || *listed[0].Temperature != 0.7 {
+		t.Fatalf("ListModels temperature = %v, %v; want 0.7", listed, err)
+	}
+
+	if err := db.SetModelTemperature(m.ID, nil); err != nil {
+		t.Fatalf("SetModelTemperature clear: %v", err)
+	}
+	if got, _ := db.ModelByID(m.ID); got.Temperature != nil {
+		t.Fatalf("temperature after clear = %v, want nil", *got.Temperature)
+	}
+	if err := db.SetModelTemperature(9999, &temp); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetModelTemperature missing: err = %v, want ErrNotFound", err)
+	}
+}
