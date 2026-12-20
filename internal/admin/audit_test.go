@@ -745,6 +745,13 @@ func TestStatsAdminScopesToOneUser(t *testing.T) {
 			t.Fatalf("range %s link dropped the user filter (%q): %s", slug, want, page)
 		}
 	}
+	// The hourly and forever windows honour the same user scope.
+	for _, rng := range []string{"14h", "forever"} {
+		page = f.body(t, f.get(t, "/stats?range="+rng+"&user="+itoa(bob.ID), session))
+		if !strings.Contains(page, "<strong>45</strong>") || strings.Contains(page, "<strong>75</strong>") {
+			t.Fatalf("range %s did not scope to bob: %s", rng, page)
+		}
+	}
 }
 
 // TestStatsUserFilterNeverWidens covers regular users, junk ids and unknown ids.
@@ -778,6 +785,9 @@ func TestStatsUserFilterNeverWidens(t *testing.T) {
 		page := f.body(t, f.get(t, "/stats?user="+raw, adminSession))
 		if !strings.Contains(page, "No traffic in this window") || !strings.Contains(page, "for unknown user") {
 			t.Fatalf("user=%s did not filter to nothing: %s", raw, page)
+		}
+		if !strings.Contains(page, "No traffic for unknown user") || !strings.Contains(page, "All users to see everyone") {
+			t.Fatalf("user=%s empty state does not name the filter: %s", raw, page)
 		}
 		for _, total := range []string{"<strong>75</strong>", "<strong>30</strong>", "<strong>45</strong>"} {
 			if strings.Contains(page, total) {

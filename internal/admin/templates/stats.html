@@ -32,7 +32,9 @@
 {{if not .Data.Totals.Requests}}
 <div class="card">
   <p><strong>No traffic {{if .Data.Range.All}}yet{{else}}in this window{{end}}.</strong></p>
-  {{if not .Data.Range.All}}
+  {{if .Data.UserFilter}}
+  <p class="muted">No traffic for {{.Data.UserLabel}} {{if .Data.Range.All}}yet{{else}}in this window{{end}}. {{if not .Data.Range.All}}Pick a longer range, or choose {{else}}Choose {{end}}All users to see everyone.</p>
+  {{else if not .Data.Range.All}}
   <p class="muted">Pick a longer range{{if .Data.IsAdmin}}, or check that a provider is enabled{{end}}.</p>
   {{else if .Data.IsAdmin}}
   <p class="muted">Check that a provider is enabled.</p>
