@@ -700,3 +700,105 @@ func TestDisabledUserStaysInHistory(t *testing.T) {
 		t.Fatalf("dashboard dropped the disabled user's traffic: %s", dashboard)
 	}
 }
+
+// TestStatsAdminScopesToOneUser pins the admin picker: all users by default,
+// one account when picked, and links that keep each other's selection.
+func TestStatsAdminScopesToOneUser(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw-long-enough")
+	admin, _ := f.db.UserByUsername("admin")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	f.seedRequests(t, admin, m, 2, nil) // 30 tokens
+	f.seedRequests(t, bob, m, 3, nil)   // 45 tokens
+	session := f.login(t, "admin", "pw-long-enough")
+
+	// Default: all users, 5 rows * 15 tokens = 75.
+	page := f.body(t, f.get(t, "/stats", session))
+	for _, want := range []string{"across all users", "<strong>75</strong>", `<select id="user" name="user">`, `>bob</option>`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("default admin stats lack %q: %s", want, page)
+		}
+	}
+
+	// Picked bob: only bob's 45 tokens, named in the lede.
+	page = f.body(t, f.get(t, "/stats?range=30d&user="+itoa(bob.ID), session))
+	for _, want := range []string{"for bob", "<strong>45</strong>", `name="range" value="30d"`, `<option value="` + itoa(bob.ID) + `" selected>`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("bob-scoped stats lack %q: %s", want, page)
+		}
+	}
+	if strings.Contains(page, "<strong>75</strong>") {
+		t.Fatalf("bob-scoped stats include admin traffic: %s", page)
+	}
+	// Range links keep bob.
+	for _, slug := range []string{"14h", "14d", "30d", "forever"} {
+		want := `href="/stats?range=` + slug + `&amp;user=` + itoa(bob.ID) + `"`
+		if !strings.Contains(page, want) {
+			t.Fatalf("range %s link dropped the user filter (%q): %s", slug, want, page)
+		}
+	}
+}
+
+// TestStatsUserFilterNeverWidens covers regular users, junk ids and unknown ids.
+func TestStatsUserFilterNeverWidens(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw-long-enough")
+	admin, _ := f.db.UserByUsername("admin")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
+	p, err := f.db.CreateProvider(storage.Provider{Name: "Up", Slug: "up", BaseURL: "http://127.0.0.1:1", Kind: "openai", APIKeyEnc: []byte{1}})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := f.db.CreateModel(p.ID, "model-a", "up/model-a", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	f.seedRequests(t, admin, m, 2, nil) // 30 tokens
+	f.seedRequests(t, bob, m, 3, nil)   // 45 tokens
+
+	// bob asking for the admin's numbers still sees only his own, and no picker.
+	bobPage := f.body(t, f.get(t, "/stats?user="+itoa(admin.ID), f.login(t, "bob", "pw-long-enough")))
+	if !strings.Contains(bobPage, "<strong>45</strong>") || strings.Contains(bobPage, "<strong>30</strong>") {
+		t.Fatalf("bob widened his scope: %s", bobPage)
+	}
+	if strings.Contains(bobPage, `<select id="user"`) {
+		t.Fatalf("regular user got the user picker: %s", bobPage)
+	}
+
+	adminSession := f.login(t, "admin", "pw-long-enough")
+	for _, raw := range []string{"junk", "999999"} {
+		page := f.body(t, f.get(t, "/stats?user="+raw, adminSession))
+		if !strings.Contains(page, "No traffic in this window") || !strings.Contains(page, "for unknown user") {
+			t.Fatalf("user=%s did not filter to nothing: %s", raw, page)
+		}
+		for _, total := range []string{"<strong>75</strong>", "<strong>30</strong>", "<strong>45</strong>"} {
+			if strings.Contains(page, total) {
+				t.Fatalf("user=%s leaked other users' totals: %s", raw, page)
+			}
+		}
+	}
+}
+
+// TestStatsPickerEscapesUsername keeps markup out of the picker and the lede.
+func TestStatsPickerEscapesUsername(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw-long-enough")
+	evil := f.addUser(t, "evil<b>x", "pw-long-enough", "user")
+	session := f.login(t, "admin", "pw-long-enough")
+
+	page := f.body(t, f.get(t, "/stats?user="+itoa(evil.ID), session))
+	if !strings.Contains(page, "evil&lt;b&gt;x") {
+		t.Fatalf("username not escaped: %s", page)
+	}
+	if strings.Contains(page, "<b>x") {
+		t.Fatalf("raw markup in stats page: %s", page)
+	}
+}
