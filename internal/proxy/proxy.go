@@ -249,18 +249,13 @@ type usageSummaryTokens struct {
 }
 
 // usageSummary returns the key owner's usage for the current UTC day.
+// apiKeyFrom already carries the validated owner id, so no user lookup is needed.
 func (p *Proxy) usageSummary(w http.ResponseWriter, r *http.Request) {
-	user, err := p.keyUser(r)
+	b, err := p.db.TodayUsage(apiKeyFrom(r).UserID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
 		return
 	}
-	buckets, err := p.db.DailyUsage(user.ID, 1)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
-		return
-	}
-	b := buckets[0]
 	writeJSON(w, http.StatusOK, usageSummaryResponse{
 		Date:     b.Bucket,
 		Requests: b.Requests,
