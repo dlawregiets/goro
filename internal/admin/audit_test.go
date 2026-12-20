@@ -722,7 +722,7 @@ func TestStatsAdminScopesToOneUser(t *testing.T) {
 
 	// Default: all users, 5 rows * 15 tokens = 75.
 	page := f.body(t, f.get(t, "/stats", session))
-	for _, want := range []string{"across all users", "<strong>75</strong>", `<select id="user" name="user">`, `>bob</option>`} {
+	for _, want := range []string{"across all users", "<strong>75</strong>", `<select id="user" name="user">`, `>bob</option>`, `href="/stats?range=14h"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("default admin stats lack %q: %s", want, page)
 		}

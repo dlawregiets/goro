@@ -46,17 +46,7 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	// Regular users cannot widen the scope by passing a user id.
-	scope := user.ID
-	if user.Role == "admin" {
-		scope = 0
-		if v := query.Get("user"); v != "" {
-			if id, ok := parseID(v); ok {
-				scope = id
-			} else {
-				scope = -1 // unparseable filter: match no row, never widen
-			}
-		}
-	}
+	scope := usageScope(user, query.Get("user"))
 	alias := query.Get("model")
 	before, beforeID := parseAuditCursor(query.Get("before"))
 	after, afterID := parseAuditCursor(query.Get("after"))
@@ -195,25 +185,33 @@ func parseID(s string) (int64, bool) {
 	return id, true
 }
 
+// usageScope returns the user id a page may read: the signed-in user's own id
+// for regular users; for admins, 0 for all users, the parsed id, or -1 when
+// the filter is unparseable so it matches no row and never widens.
+func usageScope(user storage.User, raw string) int64 {
+	if user.Role != "admin" {
+		return user.ID
+	}
+	if raw == "" {
+		return 0
+	}
+	if id, ok := parseID(raw); ok {
+		return id
+	}
+	return -1
+}
+
 // statsPage shows the dashboard charts over a window the reader picks.
 func (a *Admin) statsPage(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r)
 	rng := usageRangeFor(r.URL.Query().Get("range"))
 
-	scope := user.ID
 	isAdmin := user.Role == "admin"
 	rawUser := ""
 	if isAdmin {
-		scope = 0
 		rawUser = r.URL.Query().Get("user")
-		if rawUser != "" {
-			if id, ok := parseID(rawUser); ok {
-				scope = id
-			} else {
-				scope = -1 // unparseable filter: match no row, never widen
-			}
-		}
 	}
+	scope := usageScope(user, rawUser)
 
 	data := statsData{Range: rng, Ranges: usageRanges, IsAdmin: isAdmin, UserFilter: rawUser}
 	if isAdmin {
