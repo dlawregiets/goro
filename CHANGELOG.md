@@ -29,6 +29,8 @@ Sections marked as generated were built from commit subjects, not release prose.
   the old prices so they no longer bill the new upstream and, on a models.dev
   provider, clears limits and reasoning too; a provider entered by hand keeps
   its stored reasoning levels and limits.
+- Admins can pick one user on the stats page to see that account's charts and
+  totals, and each user row on the users page links to that user's stats.
 
 ### Changed
 
