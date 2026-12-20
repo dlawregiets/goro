@@ -45,6 +45,9 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Fixed
 
+- `GET /v1/usage` reports fresh input tokens, not the prompt total that
+  already includes cache reads and writes, so summing the four token counts
+  matches the dashboard total instead of double-counting cache.
 - Deleting a model no longer hides its traffic from its provider's usage
   graphs: requests snapshot the provider, and the upgrade recovers the
   provider of earlier requests. A request whose model was already deleted is

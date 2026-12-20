@@ -261,7 +261,9 @@ func (p *Proxy) usageSummary(w http.ResponseWriter, r *http.Request) {
 		Requests: b.Requests,
 		Cost:     b.Cost,
 		Tokens: usageSummaryTokens{
-			Input:      b.TokensIn,
+			// Upstreams report the prompt total with cache reads and writes
+			// inside it; report the four counts disjoint so callers can sum them.
+			Input:      max(b.TokensIn-b.TokensCacheRead-b.TokensCacheWrite, 0),
 			Output:     b.TokensOut,
 			CacheRead:  b.TokensCacheRead,
 			CacheWrite: b.TokensCacheWrite,
