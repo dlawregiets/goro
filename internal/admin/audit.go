@@ -46,17 +46,7 @@ func (a *Admin) auditPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	// Regular users cannot widen the scope by passing a user id.
-	scope := user.ID
-	if user.Role == "admin" {
-		scope = 0
-		if v := query.Get("user"); v != "" {
-			if id, ok := parseID(v); ok {
-				scope = id
-			} else {
-				scope = -1 // unparseable filter: match no row, never widen
-			}
-		}
-	}
+	scope := usageScope(user, query.Get("user"))
 	alias := query.Get("model")
 	before, beforeID := parseAuditCursor(query.Get("before"))
 	after, afterID := parseAuditCursor(query.Get("after"))
@@ -195,17 +185,54 @@ func parseID(s string) (int64, bool) {
 	return id, true
 }
 
+// usageScope returns the user id a page may read: the signed-in user's own id
+// for regular users; for admins, 0 for all users, the parsed id, or -1 when
+// the filter is unparseable so it matches no row and never widens.
+func usageScope(user storage.User, raw string) int64 {
+	if user.Role != "admin" {
+		return user.ID
+	}
+	if raw == "" {
+		return 0
+	}
+	if id, ok := parseID(raw); ok {
+		return id
+	}
+	return -1
+}
+
 // statsPage shows the dashboard charts over a window the reader picks.
 func (a *Admin) statsPage(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r)
 	rng := usageRangeFor(r.URL.Query().Get("range"))
 
-	scope := user.ID
-	if user.Role == "admin" {
-		scope = 0
+	isAdmin := user.Role == "admin"
+	rawUser := ""
+	if isAdmin {
+		rawUser = r.URL.Query().Get("user")
 	}
+	scope := usageScope(user, rawUser)
 
-	data := statsData{Range: rng, Ranges: usageRanges, IsAdmin: user.Role == "admin"}
+	data := statsData{Range: rng, Ranges: usageRanges, IsAdmin: isAdmin, UserFilter: rawUser}
+	if isAdmin {
+		users, err := a.db.ListUsers()
+		if err != nil {
+			a.render(w, http.StatusInternalServerError, "error.html", viewData{User: user, Error: "Cannot load users."})
+			return
+		}
+		data.Users = users
+		if rawUser != "" {
+			data.UserLabel = "unknown user"
+			if id, ok := parseID(rawUser); ok {
+				for _, u := range users {
+					if u.ID == id {
+						data.UserLabel = u.Username
+						break
+					}
+				}
+			}
+		}
+	}
 	if rng.All {
 		// Forever shows the headline totals only, so no charts are built.
 		total, err := a.db.TotalUsage(scope)
@@ -272,8 +299,11 @@ func usageRangeFor(slug string) usageRange {
 // window, without the per-model table, plus the filter buttons.
 type statsData struct {
 	dashboardData
-	Range  usageRange
-	Ranges []usageRange
+	Range      usageRange
+	Ranges     []usageRange
+	Users      []storage.User // admin picker options; nil for regular users
+	UserFilter string         // raw ?user= for admins; empty for all users
+	UserLabel  string         // admin lede label; empty for all users
 }
 
 // dashboard shows the usage charts.

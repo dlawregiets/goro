@@ -646,3 +646,16 @@ func mustListKeysIncludingExpired(t *testing.T, db *storage.DB, userID int64) []
 	}
 	return keys
 }
+
+// TestUsersPageLinksToPerUserStats gives the admin a direct jump from a user row
+// to that user's stats.
+func TestUsersPageLinksToPerUserStats(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAdmin(t, "pw-long-enough")
+	bob := f.addUser(t, "bob", "pw-long-enough", "user")
+	page := f.body(t, f.get(t, "/admin/users", f.login(t, "admin", "pw-long-enough")))
+	want := `<a href="/stats?user=` + itoa(bob.ID) + `">stats</a>`
+	if !strings.Contains(page, want) {
+		t.Fatalf("users page lacks %q: %s", want, page)
+	}
+}

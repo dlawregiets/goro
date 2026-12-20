@@ -1,10 +1,25 @@
 {{define "stats.html"}}{{template "header" .}}
 <h1>Stats</h1>
-<p class="lede">{{if .Data.Range.All}}All time{{else}}Last {{.Data.Range.Label}}{{end}}{{if .Data.IsAdmin}}, across all users{{end}}. Costs appear only where the upstream reports pricing.</p>
+<p class="lede">{{if .Data.Range.All}}All time{{else}}Last {{.Data.Range.Label}}{{end}}{{if .Data.UserLabel}} for {{.Data.UserLabel}}{{else if .Data.IsAdmin}}, across all users{{end}}. Costs appear only where the upstream reports pricing.</p>
+
+{{if .Data.IsAdmin}}
+<form class="row" method="get" action="/stats">
+  <input type="hidden" name="range" value="{{.Data.Range.Slug}}">
+  <div><label for="user">User</label>
+    <select id="user" name="user">
+      <option value="">All users</option>
+      {{range .Data.Users}}
+      <option value="{{.ID}}" {{if eq $.Data.UserFilter (printf "%d" .ID)}}selected{{end}}>{{.Username}}</option>
+      {{end}}
+    </select>
+  </div>
+  <button class="secondary" type="submit">show</button>
+</form>
+{{end}}
 
 <p class="row">
 {{range .Data.Ranges}}
-  <a class="btn{{if eq .Slug $.Data.Range.Slug}} active{{end}}" href="/stats?range={{.Slug}}">{{.Slug}}</a>
+  <a class="btn{{if eq .Slug $.Data.Range.Slug}} active{{end}}" href="/stats?range={{.Slug}}{{if $.Data.UserFilter}}&amp;user={{$.Data.UserFilter | urlquery}}{{end}}">{{.Slug}}</a>
 {{end}}
 </p>
 
@@ -17,7 +32,9 @@
 {{if not .Data.Totals.Requests}}
 <div class="card">
   <p><strong>No traffic {{if .Data.Range.All}}yet{{else}}in this window{{end}}.</strong></p>
-  {{if not .Data.Range.All}}
+  {{if .Data.UserFilter}}
+  <p class="muted">No traffic for {{.Data.UserLabel}} {{if .Data.Range.All}}yet{{else}}in this window{{end}}. {{if not .Data.Range.All}}Pick a longer range, or choose {{else}}Choose {{end}}All users to see everyone.</p>
+  {{else if not .Data.Range.All}}
   <p class="muted">Pick a longer range{{if .Data.IsAdmin}}, or check that a provider is enabled{{end}}.</p>
   {{else if .Data.IsAdmin}}
   <p class="muted">Check that a provider is enabled.</p>

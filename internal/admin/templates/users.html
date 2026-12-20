@@ -39,6 +39,7 @@
       <td>{{.Role}}</td>
       <td>
         <a href="/admin/users/{{.ID}}/models">models</a>
+        <a href="/stats?user={{.ID}}">stats</a>
         <form class="inline" method="post" action="/admin/users/{{.ID}}/password"
               data-confirm-title="Set a temporary password for {{.Username}}?"
               data-confirm="They must change it at next sign-in."
