@@ -11,6 +11,7 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Added
 
+- `GET /v1/usage` returns the API key owner's usage for the current UTC day.
 - A provider entered by hand lists its upstream models from its own `/models`
   endpoint using the stored API key; exposing one snapshots its prices and
   limits from that list.

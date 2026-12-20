@@ -126,6 +126,7 @@ func New(db *storage.DB, c *crypto.Cipher, allowPrivateProviders bool) *Proxy {
 func (p *Proxy) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/models", p.auth(http.HandlerFunc(p.listModels)))
+	mux.Handle("GET /v1/usage", p.auth(http.HandlerFunc(p.usageSummary)))
 	mux.Handle("POST /v1/chat/completions", p.auth(http.HandlerFunc(p.chatCompletions)))
 	return mux
 }
@@ -231,6 +232,46 @@ func (p *Proxy) listModels(w http.ResponseWriter, r *http.Request) {
 			Reasoning: m.Reasoning, ReasoningEfforts: m.ReasoningEffort})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+type usageSummaryResponse struct {
+	Date     string             `json:"date"`
+	Requests int                `json:"requests"`
+	Cost     float64            `json:"cost"`
+	Tokens   usageSummaryTokens `json:"tokens"`
+}
+
+type usageSummaryTokens struct {
+	Input      int `json:"input"`
+	Output     int `json:"output"`
+	CacheRead  int `json:"cache_read"`
+	CacheWrite int `json:"cache_write"`
+}
+
+// usageSummary returns the key owner's usage for the current UTC day.
+func (p *Proxy) usageSummary(w http.ResponseWriter, r *http.Request) {
+	user, err := p.keyUser(r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
+	buckets, err := p.db.DailyUsage(user.ID, 1)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+		return
+	}
+	b := buckets[0]
+	writeJSON(w, http.StatusOK, usageSummaryResponse{
+		Date:     b.Bucket,
+		Requests: b.Requests,
+		Cost:     b.Cost,
+		Tokens: usageSummaryTokens{
+			Input:      b.TokensIn,
+			Output:     b.TokensOut,
+			CacheRead:  b.TokensCacheRead,
+			CacheWrite: b.TokensCacheWrite,
+		},
+	})
 }
 
 // errorBody is the OpenAI error envelope.

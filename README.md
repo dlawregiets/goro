@@ -300,6 +300,9 @@ restricted key gets `model_not_found` for anything outside the grant, and
   environment: sealed provider keys never transit an env-configured proxy,
   and provider names resolving to private addresses are refused at dial time
   (see `GORO_ALLOW_PRIVATE_PROVIDERS`).
+- `GET /v1/usage` returns the API key owner's usage for the current UTC day:
+  requests, recorded cost, and input/output/cache-read/cache-write tokens.
+  pi-bar's `goro` segment reads it.
 
 ## Development
 
