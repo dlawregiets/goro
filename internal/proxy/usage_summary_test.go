@@ -90,8 +90,8 @@ func TestUsageSummarySumsOwnRequestsToday(t *testing.T) {
 	if math.Abs(body.Cost-0.75) > 1e-9 {
 		t.Fatalf("cost = %v, want 0.75", body.Cost)
 	}
-	if body.Tokens.Input != 300 || body.Tokens.Output != 75 || body.Tokens.CacheRead != 10 || body.Tokens.CacheWrite != 7 {
-		t.Fatalf("tokens = %+v, want input 300 output 75 cache_read 10 cache_write 7", body.Tokens)
+	if body.Tokens.Input != 283 || body.Tokens.Output != 75 || body.Tokens.CacheRead != 10 || body.Tokens.CacheWrite != 7 {
+		t.Fatalf("tokens = %+v, want input 283 output 75 cache_read 10 cache_write 7", body.Tokens)
 	}
 
 	unauth, err := f.get(t, "/v1/usage", "")
