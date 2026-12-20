@@ -123,6 +123,48 @@ func TestDailyUsage(t *testing.T) {
 	}
 }
 
+func TestTodayUsage(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	other := mustUser(t, db, "bob")
+	m := mustModel(t, db)
+	now := time.Now().UTC()
+	cost := 0.25
+
+	rows := []Request{
+		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 10, TokensOut: 1, TokensCacheRead: 2, TokensCacheWrite: 3, Cost: &cost, Status: 200},
+		{TS: now, UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 20, TokensOut: 2, Cost: &cost, Status: 200},
+		{TS: now.AddDate(0, 0, -1), UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 99, Status: 200},
+		{TS: now.AddDate(0, 0, 1), UserID: u.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 99, Status: 200},
+		{TS: now, UserID: other.ID, ModelID: m.ID, Alias: m.Alias, TokensIn: 99, Status: 200},
+	}
+	for _, r := range rows {
+		if err := db.InsertRequest(r); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	today, err := db.TodayUsage(u.ID)
+	if err != nil {
+		t.Fatalf("TodayUsage: %v", err)
+	}
+	if today.Bucket != now.Format("2006-01-02") {
+		t.Fatalf("Bucket = %q, want today %q", today.Bucket, now.Format("2006-01-02"))
+	}
+	if today.Requests != 2 || today.TokensIn != 30 || today.TokensOut != 3 ||
+		today.TokensCacheRead != 2 || today.TokensCacheWrite != 3 || today.Cost != 0.5 {
+		t.Fatalf("today = %+v, want only alice's 2 requests from today", today)
+	}
+
+	empty, err := db.TodayUsage(other.ID + 100)
+	if err != nil {
+		t.Fatalf("TodayUsage empty: %v", err)
+	}
+	if empty.Bucket != now.Format("2006-01-02") || empty.Requests != 0 || empty.Cost != 0 {
+		t.Fatalf("empty = %+v, want a zero bucket labelled today", empty)
+	}
+}
+
 func TestHourlyUsage(t *testing.T) {
 	db := newTestDB(t)
 	u := mustUser(t, db, "alice")

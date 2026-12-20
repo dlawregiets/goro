@@ -181,6 +181,21 @@ func (db *DB) DailyUsage(userID int64, days int) ([]UsageBucket, error) {
 	return db.usageBuckets(userID, 0, start, days, 24*time.Hour, "DATE(requests.ts)", "2006-01-02")
 }
 
+// TodayUsage returns one bucket with a single user's totals for the current
+// UTC day, labelled with the day. Unlike DailyUsage it reads one bounded index
+// range with no grouping, which keeps the frequently polled /v1/usage cheap.
+func (db *DB) TodayUsage(userID int64) (UsageBucket, error) {
+	start := time.Now().UTC().Truncate(24 * time.Hour)
+	u := UsageBucket{Bucket: start.Format("2006-01-02")}
+	err := db.sql.QueryRow(`SELECT COUNT(*), COALESCE(SUM(tokens_in), 0),
+		COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cache_read), 0),
+		COALESCE(SUM(tokens_cache_write), 0), COALESCE(SUM(cost), 0)
+		FROM requests WHERE user_id = ? AND ts >= ? AND ts < ?`,
+		userID, formatTime(start), formatTime(start.Add(24*time.Hour))).
+		Scan(&u.Requests, &u.TokensIn, &u.TokensOut, &u.TokensCacheRead, &u.TokensCacheWrite, &u.Cost)
+	return u, err
+}
+
 // DailyUsageForProvider returns per-day totals for one provider's models.
 func (db *DB) DailyUsageForProvider(providerID int64, days int) ([]UsageBucket, error) {
 	start := time.Now().UTC().AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
