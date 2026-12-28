@@ -128,6 +128,7 @@ func (p *Proxy) Handler() http.Handler {
 	mux.Handle("GET /v1/models", p.auth(http.HandlerFunc(p.listModels)))
 	mux.Handle("GET /v1/usage", p.auth(http.HandlerFunc(p.usageSummary)))
 	mux.Handle("POST /v1/chat/completions", p.auth(http.HandlerFunc(p.chatCompletions)))
+	mux.Handle("POST /v1/messages", p.auth(http.HandlerFunc(p.messages)))
 	return mux
 }
 

@@ -4,7 +4,13 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"net/http"
 	"strings"
+	"time"
+	"uuid"
+
+	"github.com/dlawregiets/goro/internal/storage"
 )
 
 // anthropicRequest is the subset of an Anthropic Messages request Goro reads.
@@ -327,4 +333,257 @@ func (c *anthropicToolChoice) chat() any {
 		return choice
 	}
 	return nil
+}
+
+// chatResponse is the subset of an OpenAI chat-completions response Goro reads.
+type chatResponse struct {
+	ID      string `json:"id"`
+	Choices []struct {
+		Message struct {
+			Content   string `json:"content"`
+			ToolCalls []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *usageFields `json:"usage"`
+}
+
+type anthropicTextBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type anthropicToolUseBlock struct {
+	Type  string         `json:"type"`
+	ID    string         `json:"id"`
+	Name  string         `json:"name"`
+	Input map[string]any `json:"input"`
+}
+
+type anthropicUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+}
+
+type anthropicResponse struct {
+	ID           string         `json:"id"`
+	Type         string         `json:"type"`
+	Role         string         `json:"role"`
+	Model        string         `json:"model"`
+	Content      []any          `json:"content"`
+	StopReason   string         `json:"stop_reason"`
+	StopSequence *string        `json:"stop_sequence"`
+	Usage        anthropicUsage `json:"usage"`
+}
+
+type anthropicErrorBody struct {
+	Type  string `json:"type"`
+	Error struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// messages serves POST /v1/messages: Anthropic Messages in, OpenAI chat
+// completions upstream, Anthropic Messages out.
+func (p *Proxy) messages(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	key := apiKeyFrom(r)
+
+	body, err := readCapped(r.Body, maxRequestBody)
+	if errors.Is(err, errResponseTooLarge) {
+		writeAnthropicError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request body too large")
+		return
+	}
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "cannot read request body")
+		return
+	}
+	req, err := parseAnthropicRequest(body)
+	if err != nil || req.Model == "" {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON request body")
+		return
+	}
+
+	user, err := p.keyUser(r)
+	if err != nil {
+		writeAnthropicError(w, http.StatusInternalServerError, "api_error", "internal error")
+		return
+	}
+	model, provider, err := p.route(req.Model, user)
+	if errors.Is(err, storage.ErrNotFound) {
+		writeAnthropicError(w, http.StatusNotFound, "not_found_error", "model "+req.Model+" not found")
+		return
+	}
+	if err != nil {
+		writeAnthropicError(w, http.StatusInternalServerError, "api_error", "internal error")
+		return
+	}
+
+	chatReq, err := req.chatBody()
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid request body")
+		return
+	}
+	upstreamBody, _, err := p.rewriteBody(chatReq, model, provider, req.Stream)
+	if err != nil {
+		writeAnthropicError(w, http.StatusInternalServerError, "api_error", "internal error")
+		return
+	}
+
+	if req.Stream {
+		writeAnthropicError(w, http.StatusNotImplemented, "api_error", "streaming not supported yet")
+		return
+	}
+
+	status, respBody, err := p.forward(r.Context(), model, provider, upstreamBody, r.Header, key.UserID)
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", "upstream request failed")
+		p.audit(key, model, usage{}, nil, start, http.StatusBadGateway, err.Error())
+		return
+	}
+	u, usageFound := extractUsage(respBody)
+	var cost *float64
+	if usageFound {
+		cost = p.priceAt(model.ID, start, u)
+	}
+	errMsg := ""
+	if status >= 400 {
+		errMsg = truncateError(respBody)
+	}
+	p.audit(key, model, u, cost, start, status, errMsg)
+	if status >= 400 {
+		writeAnthropicUpstreamError(w, status, respBody)
+		return
+	}
+	out, err := chatToAnthropic(respBody, req.Model)
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadGateway, "api_error", "invalid upstream response")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(out)
+}
+
+// chatToAnthropic converts an OpenAI chat-completions response into an
+// Anthropic message, reporting the alias the client asked for as model.
+func chatToAnthropic(respBody []byte, alias string) ([]byte, error) {
+	var resp chatResponse
+	if err := json.Unmarshal(respBody, &resp); err != nil {
+		return nil, err
+	}
+	out := anthropicResponse{
+		ID:         resp.ID,
+		Type:       "message",
+		Role:       "assistant",
+		Model:      alias,
+		Content:    []any{},
+		StopReason: "end_turn",
+	}
+	if out.ID == "" {
+		out.ID = "msg_" + uuid.New().String()
+	}
+	if len(resp.Choices) > 0 {
+		choice := resp.Choices[0]
+		if choice.Message.Content != "" {
+			out.Content = append(out.Content, anthropicTextBlock{Type: "text", Text: choice.Message.Content})
+		}
+		for _, tc := range choice.Message.ToolCalls {
+			id := tc.ID
+			if id == "" {
+				id = "toolu_" + uuid.New().String()
+			}
+			out.Content = append(out.Content, anthropicToolUseBlock{
+				Type: "tool_use", ID: id, Name: tc.Function.Name, Input: toolInput(tc.Function.Arguments),
+			})
+		}
+		out.StopReason = anthropicStopReason(choice.FinishReason)
+	}
+	if resp.Usage != nil {
+		u := resp.Usage.usage()
+		out.Usage = anthropicUsage{
+			InputTokens:              max(u.In-u.CacheRead-u.CacheWrite, 0),
+			OutputTokens:             u.Out,
+			CacheReadInputTokens:     u.CacheRead,
+			CacheCreationInputTokens: u.CacheWrite,
+		}
+	}
+	return json.Marshal(out)
+}
+
+// toolInput parses a tool call's arguments JSON into an object, falling back to
+// an empty object so the Anthropic block always carries one.
+func toolInput(args string) map[string]any {
+	var input map[string]any
+	if err := json.Unmarshal([]byte(args), &input); err != nil || input == nil {
+		return map[string]any{}
+	}
+	return input
+}
+
+// anthropicStopReason maps an OpenAI finish_reason to an Anthropic stop_reason.
+func anthropicStopReason(reason string) string {
+	switch reason {
+	case "length":
+		return "max_tokens"
+	case "tool_calls":
+		return "tool_use"
+	default:
+		return "end_turn"
+	}
+}
+
+// anthropicErrorType maps an HTTP status to an Anthropic error type.
+func anthropicErrorType(status int) string {
+	switch {
+	case status == http.StatusBadRequest:
+		return "invalid_request_error"
+	case status == http.StatusUnauthorized:
+		return "authentication_error"
+	case status == http.StatusForbidden:
+		return "permission_error"
+	case status == http.StatusNotFound:
+		return "not_found_error"
+	case status == http.StatusTooManyRequests:
+		return "rate_limit_error"
+	case status == 529:
+		return "overloaded_error"
+	case status >= 500:
+		return "api_error"
+	default:
+		return "invalid_request_error"
+	}
+}
+
+// writeAnthropicError writes an Anthropic-shaped error response.
+func writeAnthropicError(w http.ResponseWriter, status int, typ, msg string) {
+	var body anthropicErrorBody
+	body.Type = "error"
+	body.Error.Type = typ
+	body.Error.Message = msg
+	writeJSON(w, status, body)
+}
+
+// writeAnthropicUpstreamError converts an upstream OpenAI error body into the
+// Anthropic error envelope, keeping the upstream status.
+func writeAnthropicUpstreamError(w http.ResponseWriter, status int, body []byte) {
+	msg := truncateError(body)
+	var envelope struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Error.Message != "" {
+		msg = envelope.Error.Message
+	}
+	writeAnthropicError(w, status, anthropicErrorType(status), msg)
 }
