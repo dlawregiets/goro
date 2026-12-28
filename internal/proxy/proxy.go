@@ -143,6 +143,10 @@ func (p *Proxy) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || token == "" {
+			// Anthropic SDK clients send the key in x-api-key instead.
+			token = r.Header.Get("x-api-key")
+		}
+		if token == "" {
 			writeError(w, http.StatusUnauthorized, "missing API key", "invalid_request_error", "invalid_api_key")
 			return
 		}
