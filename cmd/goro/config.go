@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/dlawregiets/goro/internal/catalog"
@@ -28,6 +29,9 @@ type config struct {
 	// (GORO_TRUST_FORWARDED_HOST=1, for proxies that rewrite Host). Loopback
 	// mode implies it: that mode only exists behind a TLS proxy.
 	trustForwardedHost bool
+	// requestRetentionDays deletes requests older than this many days
+	// (GORO_REQUEST_RETENTION_DAYS); 0 keeps every row.
+	requestRetentionDays int
 	// mode is the resolved running mode: admin, api or serve. runWithArgs sets
 	// it, because a subcommand wins over GORO_MODE.
 	mode string
@@ -55,6 +59,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 		insecureHTTP:          getenv("GORO_INSECURE_HTTP") == "1",
 		allowPrivateProviders: getenv("GORO_ALLOW_PRIVATE_PROVIDERS") == "1",
 		trustForwardedHost:    getenv("GORO_TRUST_FORWARDED_HOST") == "1",
+	}
+
+	if v := strings.TrimSpace(getenv("GORO_REQUEST_RETENTION_DAYS")); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil || days < 0 {
+			return config{}, fmt.Errorf("GORO_REQUEST_RETENTION_DAYS: %q is not a non-negative number of days", v)
+		}
+		cfg.requestRetentionDays = days
 	}
 
 	if cfg.masterKey == "" {

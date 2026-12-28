@@ -14,6 +14,9 @@ Sections marked as generated were built from commit subjects, not release prose.
 - The docker-compose backup job prunes old timestamped snapshots after each
   run, keeping the newest `GORO_BACKUP_KEEP` (default 14) and leaving other
   files in the backup directory alone.
+- `GORO_REQUEST_RETENTION_DAYS` deletes audit rows older than the given number
+  of days, at startup and once a day in the admin app; unset or `0` keeps every
+  row.
 - `GET /v1/usage` returns the API key owner's usage for the current UTC day.
 - A provider entered by hand lists its upstream models from its own `/models`
   endpoint using the stored API key; exposing one snapshots its prices and

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,31 @@ func (db *DB) InsertRequest(r Request) error {
 		formatTime(r.TS), r.UserID, r.APIKeyID, r.ModelID, r.ProviderID, r.Alias, r.UpstreamModel,
 		r.TokensIn, r.TokensOut, r.TokensCacheRead, r.TokensCacheWrite, r.Cost, r.LatencyMS, r.Status, r.Error)
 	return err
+}
+
+// DeleteRequestsBefore deletes audit rows older than cutoff and returns how
+// many were removed. Rows go in batches so a large cleanup does not hold the
+// write lock long enough to block the proxy's inserts.
+func (db *DB) DeleteRequestsBefore(cutoff time.Time) (int64, error) {
+	const batch = 1000
+	ts := formatTime(cutoff)
+	var total int64
+	for {
+		res, err := db.sql.Exec(
+			`DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE ts < ? LIMIT ?)`,
+			ts, batch)
+		if err != nil {
+			return total, fmt.Errorf("delete requests before %s: %w", ts, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return total, fmt.Errorf("delete requests before %s: %w", ts, err)
+		}
+		total += n
+		if n < batch {
+			return total, nil
+		}
+	}
 }
 
 // ListRequests returns audit rows newest first: all users when userID is 0,

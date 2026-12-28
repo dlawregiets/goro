@@ -569,3 +569,84 @@ func TestUsageForProvider(t *testing.T) {
 		t.Fatalf("today after delete = %+v, want the deleted model's traffic kept", today)
 	}
 }
+
+func TestDeleteRequestsBefore(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	key, _, err := db.CreateAPIKey(u.ID, "k")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	m := mustModel(t, db)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	cutoff := base.Add(30 * 24 * time.Hour)
+	for _, ts := range []time.Time{cutoff.Add(-time.Second), cutoff, cutoff.Add(time.Second)} {
+		if err := db.InsertRequest(Request{TS: ts, UserID: u.ID, APIKeyID: key.ID, ModelID: m.ID,
+			ProviderID: m.ProviderID, Alias: m.Alias, UpstreamModel: m.UpstreamID, Status: 200}); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	n, err := db.DeleteRequestsBefore(cutoff)
+	if err != nil {
+		t.Fatalf("DeleteRequestsBefore: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("deleted %d rows, want 1 (only the row older than the cutoff)", n)
+	}
+	got, err := db.ListRequests(0, "", time.Time{}, 0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("remaining rows = %d, want 2", len(got))
+	}
+	for _, r := range got {
+		if r.TS.Before(cutoff) {
+			t.Fatalf("row at %s survived a cutoff of %s", r.TS, cutoff)
+		}
+	}
+
+	n, err = db.DeleteRequestsBefore(cutoff)
+	if err != nil || n != 0 {
+		t.Fatalf("second delete = %d, %v; want 0, nil", n, err)
+	}
+}
+
+func TestDeleteRequestsBeforeBatches(t *testing.T) {
+	db := newTestDB(t)
+	u := mustUser(t, db, "alice")
+	key, _, err := db.CreateAPIKey(u.ID, "k")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	m := mustModel(t, db)
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	fresh := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	const oldRows = 1005 // more than one delete batch
+	for range oldRows {
+		if err := db.InsertRequest(Request{TS: old, UserID: u.ID, APIKeyID: key.ID, ModelID: m.ID,
+			ProviderID: m.ProviderID, Alias: m.Alias, UpstreamModel: m.UpstreamID, Status: 200}); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+	if err := db.InsertRequest(Request{TS: fresh, UserID: u.ID, APIKeyID: key.ID, ModelID: m.ID,
+		ProviderID: m.ProviderID, Alias: m.Alias, UpstreamModel: m.UpstreamID, Status: 200}); err != nil {
+		t.Fatalf("InsertRequest fresh: %v", err)
+	}
+
+	n, err := db.DeleteRequestsBefore(fresh)
+	if err != nil {
+		t.Fatalf("DeleteRequestsBefore: %v", err)
+	}
+	if n != oldRows {
+		t.Fatalf("deleted %d rows, want %d", n, oldRows)
+	}
+	got, err := db.ListRequests(0, "", time.Time{}, 0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(got) != 1 || !got[0].TS.Equal(fresh) {
+		t.Fatalf("remaining = %d rows, want only the fresh one", len(got))
+	}
+}

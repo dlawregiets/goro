@@ -33,6 +33,10 @@ func main() {
 // long, long enough to stay off the provider's radar.
 const priceRefreshInterval = 12 * time.Hour
 
+// requestRetentionInterval is how often old request rows are pruned when
+// GORO_REQUEST_RETENTION_DAYS is set.
+const requestRetentionInterval = 24 * time.Hour
+
 // shutdownGracePeriod is how long SIGTERM waits for in-flight streams. Ten
 // seconds cut paid generations mid-response; this outlasts any generation a
 // harness runs.
@@ -163,19 +167,15 @@ func runWithArgs(args []string) int {
 	if cfg.mode != modeAPI || cfg.resetPassword {
 		refresherCtx, stopRefresher := context.WithCancel(context.Background())
 		defer stopRefresher()
-		go func() {
-			app.admin.RefreshPrices(refresherCtx)
-			tick := time.NewTicker(priceRefreshInterval)
-			defer tick.Stop()
-			for {
-				select {
-				case <-refresherCtx.Done():
-					return
-				case <-tick.C:
-					app.admin.RefreshPrices(refresherCtx)
-				}
-			}
-		}()
+		go every(refresherCtx, priceRefreshInterval, func() { app.admin.RefreshPrices(refresherCtx) })
+	}
+
+	// Request retention runs in the admin app, which owns the database; an
+	// api-only process leaves the file as it found it.
+	if cfg.requestRetentionDays > 0 && cfg.mode != modeAPI {
+		pruneCtx, stopPrune := context.WithCancel(context.Background())
+		defer stopPrune()
+		go every(pruneCtx, requestRetentionInterval, func() { pruneRequests(app.db, cfg.requestRetentionDays) })
 	}
 
 	srv := &http.Server{
@@ -240,6 +240,34 @@ func runWithArgs(args []string) int {
 		}
 	}
 	return 0
+}
+
+// every runs fn now and then once per interval until ctx is done.
+func every(ctx context.Context, interval time.Duration, fn func()) {
+	fn()
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			fn()
+		}
+	}
+}
+
+// pruneRequests deletes request rows older than days and logs how many went.
+func pruneRequests(db *storage.DB, days int) {
+	cutoff := time.Now().AddDate(0, 0, -days)
+	n, err := db.DeleteRequestsBefore(cutoff)
+	if err != nil {
+		log.Printf("goro: prune requests: %v", err)
+		return
+	}
+	if n > 0 {
+		log.Printf("goro: pruned %d requests older than %s", n, cutoff.UTC().Format(time.RFC3339))
+	}
 }
 
 // app holds the wired components.
