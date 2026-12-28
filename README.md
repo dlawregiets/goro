@@ -76,7 +76,10 @@ read-only to reach the container. Both jobs run as the container user
 (`GORO_UID`/`GORO_GID`) and write mode 0600 files, since a snapshot holds every
 sealed upstream key; on start the compose file hands `/backups` to that user, so
 snapshots taken as root before that need a one-time
-`sudo chown -R "$(id -u):$(id -g)" backups`. Nothing prunes old snapshots yet.
+`sudo chown -R "$(id -u):$(id -g)" backups`. After each snapshot the job keeps
+the newest `GORO_BACKUP_KEEP` snapshots (default 14) and deletes older
+timestamped snapshots (`goro-YYYYMMDDTHHMMSS.db`); other files in the directory
+are left alone.
 
 ### Prebuilt binary
 

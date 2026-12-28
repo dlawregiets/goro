@@ -1,8 +1,17 @@
-# One timestamped sqlite snapshot of the live database. Used by the ofelia job
-# and by the pre_stop hook. Written by the container user, owner-only (umask
-# 077): it holds every sealed key.
+# One timestamped sqlite snapshot of the live database, then prune snapshots
+# beyond GORO_BACKUP_KEEP (default 14). Used by the ofelia job and by the
+# pre_stop hook. Written by the container user, owner-only (umask 077): it
+# holds every sealed key.
 x-backup-command: &backup-command >-
-  sh -c 'umask 077; sqlite3 /data/goro.db ".backup /backups/goro-$(date +%Y%m%dT%H%M%S).db"'
+  sh -c 'umask 077;
+  sqlite3 /data/goro.db ".backup /backups/goro-$(date +%Y%m%dT%H%M%S).db" &&
+  keep=$${GORO_BACKUP_KEEP:-14} &&
+  { [ "$$keep" -ge 1 ] 2>/dev/null || keep=14; } &&
+  p=/backups/goro- &&
+  d='[0-9]' &&
+  ls -1r $$p$$d$$d$$d$$d$$d$$d$$d$${d}T$$d$$d$$d$$d$$d$$d.db 2>/dev/null |
+  tail -n +$$((keep + 1)) |
+  xargs -r rm -f --'
 
 services:
   goro:
@@ -26,6 +35,9 @@ services:
       - no-new-privileges:true
     # GORO_MASTER_KEY and GORO_ADMIN_PASSWORD (see .env.example).
     env_file: .env
+    environment:
+      # Snapshots kept by the backup job; older ones are pruned after each run.
+      GORO_BACKUP_KEEP: "${GORO_BACKUP_KEEP:-14}"
     # Run as the host user that owns GORO_DATA_DIR, so the database and
     # cert.pem/key.pem stay owned by you instead of uid 10001.
     user: "${GORO_UID:-10001}:${GORO_GID:-10001}"
