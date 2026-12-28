@@ -489,3 +489,33 @@ func TestMessagesStreamingAudit(t *testing.T) {
 		t.Fatalf("audit cost = %v, want %v", r.Cost, wantCost)
 	}
 }
+
+func TestMessagesAuthErrorEnvelope(t *testing.T) {
+	f := newFixture(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.srv.URL+"/v1/messages", strings.NewReader(`{"model":"x","max_tokens":1,"messages":[]}`))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("x-api-key", "goro-not-a-real-key")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /v1/messages: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+	var got struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Type != "error" || got.Error.Type != "authentication_error" || got.Error.Message == "" {
+		t.Fatalf("error body = %+v", got)
+	}
+}
