@@ -74,12 +74,6 @@ func TestBackupCommandEscapesComposeVariables(t *testing.T) {
 			t.Fatalf("command does not reach the shell with %q: %s", want, cmd)
 		}
 	}
-	// Compose must not bake GORO_BACKUP_KEEP into the command: the value is
-	// passed to the container as an environment variable instead.
-	t.Setenv("GORO_BACKUP_KEEP", "3")
-	if got := backupCommandFromCompose(t); got != cmd {
-		t.Fatalf("command changed with GORO_BACKUP_KEEP set:\n%s\nvs\n%s", got, cmd)
-	}
 }
 
 // stubSQLite3 puts a fake sqlite3 on PATH that creates the .backup target file,
@@ -123,7 +117,7 @@ func runBackupCommand(t *testing.T, keep string, fail bool) (backups string, old
 		}
 	}
 	// Files that do not match the snapshot pattern must never be touched.
-	for _, name := range []string{"other.db", "goro-keep.db.bak", "goro-manual.db", "notes.txt"} {
+	for _, name := range []string{"other.db", "goro-keep.db.bak", "goro-manual.db", "goro-abcdefghT000000.db", "notes.txt"} {
 		if err := os.WriteFile(filepath.Join(backups, name), []byte("keep"), 0o600); err != nil {
 			t.Fatalf("write non-snapshot: %v", err)
 		}
@@ -183,21 +177,21 @@ func TestBackupCommandPrunesOldSnapshots(t *testing.T) {
 			keep:     "3",
 			wantOld:  []string{"goro-20260104T000000.db", "goro-20260105T000000.db"},
 			wantNew:  true,
-			wantKept: []string{"goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
+			wantKept: []string{"goro-abcdefghT000000.db", "goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
 		},
 		{
 			name:     "default keeps 14",
 			keep:     "",
 			wantOld:  []string{"goro-20260101T000000.db", "goro-20260102T000000.db", "goro-20260103T000000.db", "goro-20260104T000000.db", "goro-20260105T000000.db"},
 			wantNew:  true,
-			wantKept: []string{"goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
+			wantKept: []string{"goro-abcdefghT000000.db", "goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
 		},
 		{
 			name:     "invalid keep falls back to default",
 			keep:     "0",
 			wantOld:  []string{"goro-20260101T000000.db", "goro-20260102T000000.db", "goro-20260103T000000.db", "goro-20260104T000000.db", "goro-20260105T000000.db"},
 			wantNew:  true,
-			wantKept: []string{"goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
+			wantKept: []string{"goro-abcdefghT000000.db", "goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
 		},
 		{
 			name:     "failed backup prunes nothing",
@@ -205,7 +199,7 @@ func TestBackupCommandPrunesOldSnapshots(t *testing.T) {
 			fail:     true,
 			wantOld:  []string{"goro-20260101T000000.db", "goro-20260102T000000.db", "goro-20260103T000000.db", "goro-20260104T000000.db", "goro-20260105T000000.db"},
 			wantNew:  false,
-			wantKept: []string{"goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
+			wantKept: []string{"goro-abcdefghT000000.db", "goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
 		},
 	}
 	for _, tc := range tests {

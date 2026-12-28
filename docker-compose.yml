@@ -7,7 +7,9 @@ x-backup-command: &backup-command >-
   sqlite3 /data/goro.db ".backup /backups/goro-$(date +%Y%m%dT%H%M%S).db" &&
   keep=$${GORO_BACKUP_KEEP:-14} &&
   { [ "$$keep" -ge 1 ] 2>/dev/null || keep=14; } &&
-  ls -1r /backups/goro-????????T??????.db 2>/dev/null |
+  p=/backups/goro- &&
+  d='[0-9]' &&
+  ls -1r $$p$$d$$d$$d$$d$$d$$d$$d$${d}T$$d$$d$$d$$d$$d$$d.db 2>/dev/null |
   tail -n +$$((keep + 1)) |
   xargs -r rm -f --'
 
