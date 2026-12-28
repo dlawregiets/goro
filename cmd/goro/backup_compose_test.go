@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// backupCommandFromCompose reads the shell command the compose backup job runs
-// (the x-backup-command anchor), so the test exercises the real text.
-func backupCommandFromCompose(t *testing.T) string {
+// rawBackupCommandFromCompose reads the shell command the compose backup job
+// runs (the x-backup-command anchor) before Compose interpolation.
+func rawBackupCommandFromCompose(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docker-compose.yml"))
 	if err != nil {
@@ -41,6 +41,45 @@ func backupCommandFromCompose(t *testing.T) string {
 		t.Fatal("x-backup-command anchor is empty")
 	}
 	return cmd
+}
+
+// backupCommandFromCompose returns the command the container shell actually
+// runs. Compose interpolates $name and ${name} in YAML values before the shell
+// sees them, and turns $$ into a literal $. An unescaped reference would be
+// eaten by Compose, so the test fails on one instead of running a command
+// Compose never executes.
+func backupCommandFromCompose(t *testing.T) string {
+	t.Helper()
+	raw := rawBackupCommandFromCompose(t)
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '$' {
+			continue
+		}
+		if i+1 < len(raw) && raw[i+1] == '$' {
+			i++
+			continue
+		}
+		if i+1 < len(raw) && (raw[i+1] == '{' || raw[i+1] == '_' ||
+			(raw[i+1] >= 'A' && raw[i+1] <= 'Z') || (raw[i+1] >= 'a' && raw[i+1] <= 'z')) {
+			t.Fatalf("x-backup-command has an unescaped Compose variable reference %q; write $$ to pass a $ to the shell", raw[i:])
+		}
+	}
+	return strings.ReplaceAll(raw, "$$", "$")
+}
+
+func TestBackupCommandEscapesComposeVariables(t *testing.T) {
+	cmd := backupCommandFromCompose(t)
+	for _, want := range []string{"${GORO_BACKUP_KEEP:-14}", "$keep", "$((keep + 1))"} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("command does not reach the shell with %q: %s", want, cmd)
+		}
+	}
+	// Compose must not bake GORO_BACKUP_KEEP into the command: the value is
+	// passed to the container as an environment variable instead.
+	t.Setenv("GORO_BACKUP_KEEP", "3")
+	if got := backupCommandFromCompose(t); got != cmd {
+		t.Fatalf("command changed with GORO_BACKUP_KEEP set:\n%s\nvs\n%s", got, cmd)
+	}
 }
 
 // stubSQLite3 puts a fake sqlite3 on PATH that creates the .backup target file,
@@ -84,7 +123,7 @@ func runBackupCommand(t *testing.T, keep string, fail bool) (backups string, old
 		}
 	}
 	// Files that do not match the snapshot pattern must never be touched.
-	for _, name := range []string{"other.db", "goro-keep.db.bak", "notes.txt"} {
+	for _, name := range []string{"other.db", "goro-keep.db.bak", "goro-manual.db", "notes.txt"} {
 		if err := os.WriteFile(filepath.Join(backups, name), []byte("keep"), 0o600); err != nil {
 			t.Fatalf("write non-snapshot: %v", err)
 		}
@@ -144,21 +183,21 @@ func TestBackupCommandPrunesOldSnapshots(t *testing.T) {
 			keep:     "3",
 			wantOld:  []string{"goro-20260104T000000.db", "goro-20260105T000000.db"},
 			wantNew:  true,
-			wantKept: []string{"goro-keep.db.bak", "notes.txt", "other.db"},
+			wantKept: []string{"goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
 		},
 		{
 			name:     "default keeps 14",
 			keep:     "",
 			wantOld:  []string{"goro-20260101T000000.db", "goro-20260102T000000.db", "goro-20260103T000000.db", "goro-20260104T000000.db", "goro-20260105T000000.db"},
 			wantNew:  true,
-			wantKept: []string{"goro-keep.db.bak", "notes.txt", "other.db"},
+			wantKept: []string{"goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
 		},
 		{
 			name:     "invalid keep falls back to default",
 			keep:     "0",
 			wantOld:  []string{"goro-20260101T000000.db", "goro-20260102T000000.db", "goro-20260103T000000.db", "goro-20260104T000000.db", "goro-20260105T000000.db"},
 			wantNew:  true,
-			wantKept: []string{"goro-keep.db.bak", "notes.txt", "other.db"},
+			wantKept: []string{"goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
 		},
 		{
 			name:     "failed backup prunes nothing",
@@ -166,7 +205,7 @@ func TestBackupCommandPrunesOldSnapshots(t *testing.T) {
 			fail:     true,
 			wantOld:  []string{"goro-20260101T000000.db", "goro-20260102T000000.db", "goro-20260103T000000.db", "goro-20260104T000000.db", "goro-20260105T000000.db"},
 			wantNew:  false,
-			wantKept: []string{"goro-keep.db.bak", "notes.txt", "other.db"},
+			wantKept: []string{"goro-keep.db.bak", "goro-manual.db", "notes.txt", "other.db"},
 		},
 	}
 	for _, tc := range tests {
@@ -187,7 +226,8 @@ func TestBackupCommandPrunesOldSnapshots(t *testing.T) {
 				// The fresh snapshot is the one snapshot name not in the
 				// pre-created set.
 				for _, name := range got {
-					if strings.HasPrefix(name, "goro-") && strings.HasSuffix(name, ".db") && !slices.Contains(allOld, name) {
+					if strings.HasPrefix(name, "goro-") && strings.HasSuffix(name, ".db") &&
+						!slices.Contains(allOld, name) && !slices.Contains(tc.wantKept, name) {
 						want = append(want, name)
 					}
 				}
