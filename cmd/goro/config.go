@@ -4,11 +4,17 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/dlawregiets/goro/internal/catalog"
 	"github.com/dlawregiets/goro/internal/crypto"
 )
+
+// maxRequestRetentionDays bounds GORO_REQUEST_RETENTION_DAYS (100 years):
+// larger values overflow time.AddDate and can turn the cutoff into a far-future
+// date that deletes every audit row.
+const maxRequestRetentionDays = 36500
 
 // config is Goro's runtime configuration, read from the environment.
 type config struct {
@@ -28,6 +34,9 @@ type config struct {
 	// (GORO_TRUST_FORWARDED_HOST=1, for proxies that rewrite Host). Loopback
 	// mode implies it: that mode only exists behind a TLS proxy.
 	trustForwardedHost bool
+	// requestRetentionDays deletes requests older than this many days
+	// (GORO_REQUEST_RETENTION_DAYS); 0 keeps every row.
+	requestRetentionDays int
 	// mode is the resolved running mode: admin, api or serve. runWithArgs sets
 	// it, because a subcommand wins over GORO_MODE.
 	mode string
@@ -55,6 +64,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 		insecureHTTP:          getenv("GORO_INSECURE_HTTP") == "1",
 		allowPrivateProviders: getenv("GORO_ALLOW_PRIVATE_PROVIDERS") == "1",
 		trustForwardedHost:    getenv("GORO_TRUST_FORWARDED_HOST") == "1",
+	}
+
+	if v := strings.TrimSpace(getenv("GORO_REQUEST_RETENTION_DAYS")); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil || days < 0 || days > maxRequestRetentionDays {
+			return config{}, fmt.Errorf("GORO_REQUEST_RETENTION_DAYS: %q is not a number of days between 0 and %d", v, maxRequestRetentionDays)
+		}
+		cfg.requestRetentionDays = days
 	}
 
 	if cfg.masterKey == "" {

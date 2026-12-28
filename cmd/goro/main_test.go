@@ -937,3 +937,88 @@ func TestHandlerServesSecurityHeaders(t *testing.T) {
 		t.Errorf("app.handler() X-Frame-Options = %q, want DENY", rec.Header().Get("X-Frame-Options"))
 	}
 }
+
+func TestLoadConfigRequestRetention(t *testing.T) {
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		name string
+		val  string
+		want int
+		err  bool
+	}{
+		{"unset", "", 0, false},
+		{"zero disables", "0", 0, false},
+		{"days", "30", 30, false},
+		{"max", "36500", 36500, false},
+		{"negative", "-1", 0, true},
+		{"not a number", "soon", 0, true},
+		{"too large", "36501", 0, true},
+		{"absurd", "999999999999999999", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadConfig(func(k string) string {
+				switch k {
+				case "GORO_MASTER_KEY":
+					return key
+				case "GORO_REQUEST_RETENTION_DAYS":
+					return tc.val
+				}
+				return ""
+			})
+			if tc.err {
+				if err == nil || !strings.Contains(err.Error(), "GORO_REQUEST_RETENTION_DAYS") {
+					t.Fatalf("err = %v, want an error naming GORO_REQUEST_RETENTION_DAYS", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadConfig: %v", err)
+			}
+			if cfg.requestRetentionDays != tc.want {
+				t.Fatalf("requestRetentionDays = %d, want %d", cfg.requestRetentionDays, tc.want)
+			}
+		})
+	}
+}
+
+func TestPruneRequests(t *testing.T) {
+	db, err := storage.Open(filepath.Join(t.TempDir(), "goro.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	u, err := db.CreateUser("alice", "hash", "user")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	key, _, err := db.CreateAPIKey(u.ID, "k")
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	p, err := db.CreateProvider(storage.Provider{Name: "p", Slug: "p", BaseURL: "https://example.com", APIKeyEnc: []byte("x"), Kind: "openai"})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	m, err := db.CreateModel(p.ID, "up", "p/up", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	old := time.Now().AddDate(0, 0, -40)
+	fresh := time.Now().AddDate(0, 0, -5)
+	for _, ts := range []time.Time{old, fresh} {
+		if err := db.InsertRequest(storage.Request{TS: ts, UserID: u.ID, APIKeyID: key.ID, ModelID: m.ID,
+			ProviderID: p.ID, Alias: m.Alias, UpstreamModel: m.UpstreamID, Status: 200}); err != nil {
+			t.Fatalf("InsertRequest: %v", err)
+		}
+	}
+
+	pruneRequests(db, 30)
+
+	got, err := db.ListRequests(0, "", time.Time{}, 0, 10)
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(got) != 1 || !got[0].TS.Equal(fresh) {
+		t.Fatalf("remaining = %+v, want only the 5-day-old row", got)
+	}
+}
