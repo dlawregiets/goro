@@ -433,14 +433,14 @@ func (p *Proxy) messages(w http.ResponseWriter, r *http.Request) {
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid request body")
 		return
 	}
-	upstreamBody, _, err := p.rewriteBody(chatReq, model, provider, req.Stream)
+	upstreamBody, injected, err := p.rewriteBody(chatReq, model, provider, req.Stream)
 	if err != nil {
 		writeAnthropicError(w, http.StatusInternalServerError, "api_error", "internal error")
 		return
 	}
 
 	if req.Stream {
-		writeAnthropicError(w, http.StatusNotImplemented, "api_error", "streaming not supported yet")
+		p.streamAnthropic(w, r, model, provider, upstreamBody, injected, req.Model, start)
 		return
 	}
 

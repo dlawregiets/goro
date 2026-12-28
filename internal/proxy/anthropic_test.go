@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json/v2"
+	"io"
 	"math"
 	"net/http"
 	"strings"
@@ -296,6 +297,184 @@ func TestMessagesUsageExcludesCache(t *testing.T) {
 	if got.Usage.InputTokens != 50 || got.Usage.OutputTokens != 20 ||
 		got.Usage.CacheReadInput != 40 || got.Usage.CacheCreationInput != 10 {
 		t.Fatalf("usage = %+v, want input 50, output 20, cache read 40, cache write 10", got.Usage)
+	}
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("ListRequests = %v, %v; want 1", requests, err)
+	}
+	r := requests[0]
+	if r.TokensIn != 100 || r.TokensOut != 20 || r.TokensCacheRead != 40 || r.TokensCacheWrite != 10 {
+		t.Fatalf("audit tokens = %+v", r)
+	}
+	wantCost := 50*1e-6 + 40*0.1e-6 + 10*1.25e-6 + 20*2e-6
+	if r.Cost == nil || math.Abs(*r.Cost-wantCost) > 1e-12 {
+		t.Fatalf("audit cost = %v, want %v", r.Cost, wantCost)
+	}
+}
+
+func TestMessagesStreamingText(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, ""+
+		"data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hel\"}}]}\n\n"+
+		"data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"}}]}\n\n"+
+		"data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"+
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\n"+
+		"data: [DONE]\n\n")
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "up/m", "claude/test", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/messages", `{"model":"claude/test","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if err != nil {
+		t.Fatalf("POST /v1/messages: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	s := string(raw)
+	for _, want := range []string{
+		"event: message_start",
+		`"type":"text_delta","text":"hel"`,
+		`"type":"text_delta","text":"lo"`,
+		"event: content_block_stop",
+		"event: message_delta",
+		`"stop_reason":"end_turn"`,
+		`"output_tokens":5`,
+		"event: message_stop",
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("stream missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestMessagesStreamingToolCall(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, ""+
+		"data: {\"id\":\"chatcmpl-2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"weather\",\"arguments\":\"\"}}]}}]}\n\n"+
+		"data: {\"id\":\"chatcmpl-2\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\":\"}}]}}]}\n\n"+
+		"data: {\"id\":\"chatcmpl-2\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"Oslo\\\"}\"}}]}}]}\n\n"+
+		"data: {\"id\":\"chatcmpl-2\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"+
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":7}}\n\n"+
+		"data: [DONE]\n\n")
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "up/m", "claude/test", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/messages", `{"model":"claude/test","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"weather?"}]}`)
+	if err != nil {
+		t.Fatalf("POST /v1/messages: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	s := string(raw)
+	for _, want := range []string{
+		`"type":"tool_use","id":"call_1","name":"weather","input":{}`,
+		`"type":"input_json_delta","partial_json":"{\"city\":"`,
+		`"type":"input_json_delta","partial_json":"\"Oslo\"}"`,
+		`"stop_reason":"tool_use"`,
+		`"output_tokens":7`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("stream missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestMessagesStreamingToolNameLater(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, ""+
+		"data: {\"id\":\"chatcmpl-3\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_9\",\"function\":{\"arguments\":\"{\\\"a\\\":\"}}]}}]}\n\n"+
+		"data: {\"id\":\"chatcmpl-3\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"lookup\",\"arguments\":\"1}\"}}]}}]}\n\n"+
+		"data: {\"id\":\"chatcmpl-3\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"+
+		"data: [DONE]\n\n")
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "up/m", "claude/test", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/messages", `{"model":"claude/test","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"go"}]}`)
+	if err != nil {
+		t.Fatalf("POST /v1/messages: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	s := string(raw)
+	if !strings.Contains(s, `"type":"tool_use","id":"call_9","name":"lookup","input":{}`) {
+		t.Fatalf("stream missing tool_use start with name:\n%s", s)
+	}
+	if !strings.Contains(s, `"partial_json":"{\"a\":"`) || !strings.Contains(s, `"partial_json":"1}"`) {
+		t.Fatalf("stream missing buffered argument deltas:\n%s", s)
+	}
+}
+
+func TestMessagesStreamingUpstreamError(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusBadRequest, `{"error":{"message":"bad stream","type":"invalid_request_error"}}`)
+	p := f.addProvider(t, u)
+	if _, err := f.db.CreateModel(p.ID, "up/m", "claude/test", nil); err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/messages", `{"model":"claude/test","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if err != nil {
+		t.Fatalf("POST /v1/messages: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	var got struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Type != "error" || got.Error.Type != "invalid_request_error" || got.Error.Message != "bad stream" {
+		t.Fatalf("error body = %+v", got)
+	}
+	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("ListRequests = %v, %v; want 1", requests, err)
+	}
+	if requests[0].Status != http.StatusBadRequest || !strings.Contains(requests[0].Error, "bad stream") {
+		t.Fatalf("audit row = %+v", requests[0])
+	}
+}
+
+func TestMessagesStreamingAudit(t *testing.T) {
+	f := newFixture(t)
+	u := newUpstream(t, http.StatusOK, ""+
+		"data: {\"id\":\"chatcmpl-4\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}]}\n\n"+
+		"data: {\"id\":\"chatcmpl-4\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"+
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":40,\"cache_write_tokens\":10}}}\n\n"+
+		"data: [DONE]\n\n")
+	p := f.addProvider(t, u)
+	m, err := f.db.CreateModel(p.ID, "up/m", "claude/test", nil)
+	if err != nil {
+		t.Fatalf("CreateModel: %v", err)
+	}
+	if err := f.db.SavePrices(m.ID, storage.Prices{Prompt: 1e-6, Completion: 2e-6, CacheRead: 0.1e-6, CacheWrite: 1.25e-6,
+		Known: true, CacheReadKnown: true, CacheWriteKnown: true}); err != nil {
+		t.Fatalf("SavePrices: %v", err)
+	}
+
+	resp, err := f.post(t, "/v1/messages", `{"model":"claude/test","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if err != nil {
+		t.Fatalf("POST /v1/messages: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	s := string(raw)
+	for _, want := range []string{`"input_tokens":50`, `"output_tokens":20`, `"cache_read_input_tokens":40`, `"cache_creation_input_tokens":10`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("stream missing %q:\n%s", want, s)
+		}
 	}
 	requests, err := f.db.ListRequests(0, "", time.Time{}, 0, 10)
 	if err != nil || len(requests) != 1 {
