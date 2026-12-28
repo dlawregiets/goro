@@ -949,8 +949,11 @@ func TestLoadConfigRequestRetention(t *testing.T) {
 		{"unset", "", 0, false},
 		{"zero disables", "0", 0, false},
 		{"days", "30", 30, false},
+		{"max", "36500", 36500, false},
 		{"negative", "-1", 0, true},
 		{"not a number", "soon", 0, true},
+		{"too large", "36501", 0, true},
+		{"absurd", "999999999999999999", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := loadConfig(func(k string) string {

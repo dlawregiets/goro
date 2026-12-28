@@ -11,6 +11,11 @@ import (
 	"github.com/dlawregiets/goro/internal/crypto"
 )
 
+// maxRequestRetentionDays bounds GORO_REQUEST_RETENTION_DAYS (100 years):
+// larger values overflow time.AddDate and can turn the cutoff into a far-future
+// date that deletes every audit row.
+const maxRequestRetentionDays = 36500
+
 // config is Goro's runtime configuration, read from the environment.
 type config struct {
 	masterKey    string
@@ -63,8 +68,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 
 	if v := strings.TrimSpace(getenv("GORO_REQUEST_RETENTION_DAYS")); v != "" {
 		days, err := strconv.Atoi(v)
-		if err != nil || days < 0 {
-			return config{}, fmt.Errorf("GORO_REQUEST_RETENTION_DAYS: %q is not a non-negative number of days", v)
+		if err != nil || days < 0 || days > maxRequestRetentionDays {
+			return config{}, fmt.Errorf("GORO_REQUEST_RETENTION_DAYS: %q is not a number of days between 0 and %d", v, maxRequestRetentionDays)
 		}
 		cfg.requestRetentionDays = days
 	}
