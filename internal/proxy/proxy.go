@@ -128,6 +128,7 @@ func (p *Proxy) Handler() http.Handler {
 	mux.Handle("GET /v1/models", p.auth(http.HandlerFunc(p.listModels)))
 	mux.Handle("GET /v1/usage", p.auth(http.HandlerFunc(p.usageSummary)))
 	mux.Handle("POST /v1/chat/completions", p.auth(http.HandlerFunc(p.chatCompletions)))
+	mux.Handle("POST /v1/messages", p.auth(http.HandlerFunc(p.messages)))
 	return mux
 }
 
@@ -143,7 +144,11 @@ func (p *Proxy) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || token == "" {
-			writeError(w, http.StatusUnauthorized, "missing API key", "invalid_request_error", "invalid_api_key")
+			// Anthropic SDK clients send the key in x-api-key instead.
+			token = r.Header.Get("x-api-key")
+		}
+		if token == "" {
+			writeAuthError(w, r, http.StatusUnauthorized, "missing API key", "invalid_request_error", "invalid_api_key")
 			return
 		}
 		// The lookup runs before the throttle check on purpose: a valid key
@@ -155,19 +160,29 @@ func (p *Proxy) auth(next http.Handler) http.Handler {
 		key, err := p.db.LookupAPIKey(token)
 		if errors.Is(err, storage.ErrNotFound) {
 			if p.authBlocked(ip) {
-				writeError(w, http.StatusTooManyRequests, "too many invalid API key attempts", "rate_limit_error", "rate_limit_exceeded")
+				writeAuthError(w, r, http.StatusTooManyRequests, "too many invalid API key attempts", "rate_limit_error", "rate_limit_exceeded")
 				return
 			}
 			p.recordAuthFail(ip)
-			writeError(w, http.StatusUnauthorized, "invalid API key", "invalid_request_error", "invalid_api_key")
+			writeAuthError(w, r, http.StatusUnauthorized, "invalid API key", "invalid_request_error", "invalid_api_key")
 			return
 		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal error", "server_error", "")
+			writeAuthError(w, r, http.StatusInternalServerError, "internal error", "server_error", "")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxAPIKey, key)))
 	})
+}
+
+// writeAuthError writes the error in the shape the route's clients expect:
+// Anthropic's envelope on /v1/messages, OpenAI's everywhere else.
+func writeAuthError(w http.ResponseWriter, r *http.Request, status int, msg, typ, code string) {
+	if r.URL.Path == "/v1/messages" {
+		writeAnthropicError(w, status, anthropicErrorType(status), msg)
+		return
+	}
+	writeError(w, status, msg, typ, code)
 }
 
 // upstreamURL joins a provider base URL with an API path.

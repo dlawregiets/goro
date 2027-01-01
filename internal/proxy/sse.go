@@ -28,33 +28,41 @@ const maxEventBytes = 16 << 20
 // upstream's transport error when the response was truncated mid-generation.
 func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (usage, bool, error) {
 	var (
-		got    usage
-		found  bool
-		rc     = http.NewResponseController(w)
-		reader = bufio.NewReaderSize(body, 64<<10)
-		event  strings.Builder
+		got   usage
+		found bool
+		rc    = http.NewResponseController(w)
 	)
-
-	// dispatchEvent writes one event followed by the blank line that terminates
-	// it. SSE clients dispatch an event only on that blank line. It reports
-	// whether the client still reads and whether the event was the [DONE] marker.
-	dispatchEvent := func() (ok, done bool) {
-		raw := event.String()
-		event.Reset()
-		if raw == "" {
-			return true, false
-		}
+	err := readEvents(body, func(raw string) (bool, error) {
 		if u, hasUsage, usageOnly := streamChunk(raw); hasUsage {
 			got, found = u, true
 			if usageOnly && !clientWantsUsage {
-				return true, false
+				return false, nil
 			}
 		}
 		if _, err := io.WriteString(w, raw+"\n"); err != nil {
-			return false, false
+			return true, nil
 		}
 		_ = rc.Flush()
-		return true, isDoneEvent(raw)
+		return isDoneEvent(raw), nil
+	})
+	return got, found, err
+}
+
+// readEvents reads SSE events from body and calls fn with each complete event
+// (without the trailing blank line). fn returns stop=true to end the read
+// early, or an error to end it with that error. A final [DONE] fragment without
+// a blank line is still delivered. The reader's own error is returned unless fn
+// stopped early or the stream ended cleanly.
+func readEvents(body io.Reader, fn func(event string) (stop bool, err error)) error {
+	reader := bufio.NewReaderSize(body, 64<<10)
+	var event strings.Builder
+	dispatch := func() (stop bool, err error) {
+		raw := event.String()
+		event.Reset()
+		if raw == "" {
+			return false, nil
+		}
+		return fn(raw)
 	}
 
 	for {
@@ -68,24 +76,22 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 				// breaks the upstream did not send.
 				event.WriteString(string(line))
 				if event.Len() > maxEventBytes {
-					return got, found, fmt.Errorf("SSE event exceeded %d MiB without a blank line", maxEventBytes>>20)
+					return fmt.Errorf("SSE event exceeded %d MiB without a blank line", maxEventBytes>>20)
 				}
 				continue
 			}
 			trimmed := strings.TrimSuffix(string(line), "\n")
 			trimmed = strings.TrimSuffix(trimmed, "\r")
 			if trimmed == "" {
-				ok, done := dispatchEvent()
-				if !ok || done {
-					// A failed write means the client is gone; [DONE] means the
-					// stream is over and no more reading is worth holding it for.
-					return got, found, nil
+				stop, fnErr := dispatch()
+				if stop || fnErr != nil {
+					return fnErr
 				}
 			} else {
 				event.WriteString(trimmed)
 				event.WriteString("\n")
 				if event.Len() > maxEventBytes {
-					return got, found, fmt.Errorf("SSE event exceeded %d MiB without a blank line", maxEventBytes>>20)
+					return fmt.Errorf("SSE event exceeded %d MiB without a blank line", maxEventBytes>>20)
 				}
 			}
 		}
@@ -95,13 +101,13 @@ func streamCopy(w http.ResponseWriter, body io.Reader, clientWantsUsage bool) (u
 			// sends its final [DONE] without the blank line.
 			if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 				if isDoneEvent(event.String()) {
-					dispatchEvent()
+					_, _ = dispatch()
 				}
-				return got, found, nil
+				return nil
 			}
 			// An upstream transport failure truncates the generation; return it
 			// so the audit row can say so instead of recording a clean success.
-			return got, found, err
+			return err
 		}
 	}
 }

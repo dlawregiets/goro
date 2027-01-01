@@ -11,6 +11,9 @@ Sections marked as generated were built from commit subjects, not release prose.
 
 ### Added
 
+- `POST /v1/messages` accepts Anthropic Messages requests, streaming and
+  non-streaming, and translates them to the configured OpenAI-compatible
+  providers; `x-api-key` authenticates like `Authorization: Bearer`.
 - The docker-compose backup job prunes old timestamped snapshots after each
   run, keeping the newest `GORO_BACKUP_KEEP` (default 14) and leaving other
   files in the backup directory alone.

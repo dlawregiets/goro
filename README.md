@@ -304,6 +304,11 @@ restricted key gets `model_not_found` for anything outside the grant, and
   environment: sealed provider keys never transit an env-configured proxy,
   and provider names resolving to private addresses are refused at dial time
   (see `GORO_ALLOW_PRIVATE_PROVIDERS`).
+- `POST /v1/messages` accepts Anthropic Messages requests, streaming and
+  non-streaming, and translates them to the configured OpenAI-compatible
+  providers. `x-api-key` works as well as `Authorization: Bearer`. `top_k`,
+  `metadata` and thinking blocks are dropped, and `GET /v1/models` stays
+  OpenAI-shaped.
 - `GET /v1/usage` returns the API key owner's usage for the current UTC day:
   requests, recorded cost, and input/output/cache-read/cache-write tokens.
   pi-bar's `goro` segment reads it.
